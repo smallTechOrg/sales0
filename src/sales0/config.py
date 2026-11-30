@@ -174,6 +174,8 @@ class Settings(BaseSettings):
     # Accepting an enquiry starts its research (company + enquiry + people) in the background; the "Research active
     # enquiries" button does the same for everything still pending.
     auto_research: bool = True
+    # SMA-69: read new follow-ups / notes into activity events in the background (startup, Metrics, nightly).
+    background_note_reading: bool = True
     # web_search_20250305 = the basic tool (Haiku); the _20260209 dynamic-filtering variant needs Opus/Sonnet.
     research_web_search_tool: str = "web_search_20250305"
     llm_price_web_search_usd_per_1k: float = Field(10.0, ge=0)  # USD per 1,000 web searches

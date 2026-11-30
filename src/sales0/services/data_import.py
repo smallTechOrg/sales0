@@ -50,6 +50,9 @@ SKIP: dict[str, str] = {
     "ai_provider_config": "the hosted admin chooses its own AI provider (its key is encrypted with its own secret)",
     "sheet_sources": "hosted configures its own sheets",
     "sheet_sync_state": "hosted keeps its own sheet-sync cursors",
+    "stage_events": "derived from the timeline on the server (SMA-69)",
+    "activity_events": "derived from the notes on the server (SMA-69)",
+    "note_readings": "derived from the notes on the server (SMA-69)",
 }
 # (table, column) edges cut to break FK cycles; filled in by the second ("link") pass.
 DEFERRED: dict[str, tuple[str, ...]] = {
