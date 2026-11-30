@@ -23,7 +23,7 @@
       <div class="empty-state empty-state--compact" id="pipeline-empty"><p>Nothing matches these filters.</p><a class="btn" href="/pipeline?tab={{ params.tab }}&layout=list">Clear filters</a></div>
     {% else %}
       <div class="empty-state" id="pipeline-empty"><p>No {{ params.tab }} yet{% if params.tab == "prospects" %} - accept an enquiry in the Inbox, or add a company{% endif %}.</p>
-        <div class="row"><a class="btn btn--primary" href="/inbox">Open the Inbox</a><a class="btn" href="#new-company">New company</a></div></div>
+        <div class="row"><a class="btn btn--primary" href="/inbox">Open Enquiries</a><a class="btn" href="#new-company">New company</a></div></div>
     {% endif %}
   </div>
 </section>

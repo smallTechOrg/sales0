@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{# SMA-97: the Inbox. Needs: home (HomeView), everyone (bool), me (TeamMember | None), stuck_days. #}
+{% block title %}Inbox{% endblock %}
+{% block page_header %}
+  <div class="page__header">
+    <div>
+      <h1>Inbox</h1>
+      <p>What needs {{ "the team" if everyone or not me else "you" }} today, highest priority first.
+        {% if me %}{% if everyone %}<a href="/home" id="home-mine">Show only mine</a>{% else %}<a href="/home?everyone=1" id="home-everyone">Show everyone's</a>{% endif %}{% endif %}</p>
+    </div>
+  </div>
+{% endblock %}
+{% block content %}
+{% from "pipeline/_macros.html" import priority_chip %}
+<div class="stack" id="home">
+  {% if home.empty %}
+    <div class="empty-state" id="home-empty"><p>Nothing needs you right now.</p><a class="btn" href="/pipeline">Open the pipeline</a></div>
+  {% endif %}
+
+  {% if home.reviews %}
+  <section class="card" id="home-reviews" aria-labelledby="home-reviews-title">
+    <div class="card__header"><h2 id="home-reviews-title">Waiting for your review</h2><span class="count-pill">{{ home.reviews|length }}</span></div>
+    <div class="card__body">
+      {% for f in home.reviews %}
+        <div class="due-row" id="home-review-{{ f.id }}">
+          <div class="due-row__main"><strong><a href="{{ ('/companies/%d' % f.company_id) if f.company_id else '/pipeline' }}#fu-review-{{ f.id }}">{{ f.who }}</a></strong>
+            <span class="due-date">due {{ f.due_on.strftime("%d %b") }}</span>{% if f.assignee_name %} · for {{ f.assignee_name }}{% endif %}
+            <div class="fu-review"><strong>Review:</strong> {{ f.review_request }}</div></div>
+          <div class="due-row__actions"><a class="btn btn--sm btn--primary" href="{{ ('/companies/%d' % f.company_id) if f.company_id else '/pipeline' }}#fu-review-{{ f.id }}">Review</a></div>
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if home.overdue or home.due_today %}
+  <section class="card" id="home-followups" aria-labelledby="home-fu-title">
+    <div class="card__header"><h2 id="home-fu-title">Follow-ups due</h2>
+      <span class="muted">{{ home.overdue|length }} overdue · {{ home.due_today|length }} today</span></div>
+    <div class="card__body">
+      {% for over, rows in ((true, home.overdue), (false, home.due_today)) %}
+        {% for f in rows %}
+          <div class="due-row{% if over %} due-row--overdue{% endif %}" id="home-fu-{{ f.id }}">
+            <div class="due-row__main"><strong><a href="{{ ('/companies/%d' % f.company_id) if f.company_id else '/pipeline' }}#fu-{{ f.id }}">{{ f.who }}</a></strong>
+              <span class="badge">{{ f.kind_label }}</span> <span class="chip chip--channel">{{ f.planned_channel_label }}</span>
+              <span class="due-date">{{ f.due_on.strftime("%d %b") }}{% if over %} (overdue){% endif %}</span>
+              {% if f.assignee_name and (everyone or not me) %}<span class="badge">{{ f.assignee_name }}</span>{% endif %}
+              {% if f.contact_name %}<span class="muted">with {{ f.contact_name }}</span>{% endif %}
+              {% if f.review_status == "approved" %}<span class="badge badge--genuine">Approved - log the sent date</span>{% elif f.review_status == "requested" %}<span class="badge badge--warn">Waiting for {{ f.reviewer_name }}</span>{% endif %}
+              {% if f.note %}<div class="muted">{{ f.note }}</div>{% endif %}</div>
+            <div class="due-row__actions"><a class="btn btn--sm" href="{{ ('/companies/%d' % f.company_id) if f.company_id else '/pipeline' }}#fu-{{ f.id }}">Open</a></div>
+          </div>
+        {% endfor %}
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if home.enquiries_waiting %}
+  <section class="card" id="home-enquiries" aria-labelledby="home-enq-title">
+    <div class="card__header"><h2 id="home-enq-title">Enquiries to review</h2><span class="count-pill">{{ home.enquiries_waiting }}</span></div>
+    <div class="card__body">
+      {% for e in home.enquiries %}
+        <div class="due-row" id="home-enq-{{ e.id }}">
+          <div class="due-row__main"><a href="/enquiries/{{ e.id }}"><strong>{{ e.requirement_summary or e.author_name or "Enquiry" }}</strong></a> {{ priority_chip(e.priority) }}
+            {% if e.triage_status == "failed" %}<span class="badge badge--warn">AI triage failed</span>{% endif %}</div>
+        </div>
+      {% endfor %}
+      <p><a class="btn btn--sm btn--primary" href="/inbox">Review all {{ home.enquiries_waiting }} in Enquiries</a></p>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if home.insights %}
+  <section class="card" id="home-insights" aria-labelledby="home-ins-title">
+    <div class="card__header"><h2 id="home-ins-title">Insights</h2></div>
+    <div class="card__body">
+      <ul class="item-list">
+        {% for i in home.insights %}
+          <li class="insight insight--{{ i.tone }}" data-kind="{{ i.kind }}"><a href="{{ i.href }}">{{ i.text }}</a> {{ priority_chip(i.priority) }}</li>
+        {% endfor %}
+      </ul>
+      <p class="hint">Worked out from your data: stuck = no activity for {{ stuck_days }} days; numbers are observed counts.</p>
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

@@ -218,9 +218,8 @@ def list_due(db: Session, *, today: date | None = None, member_id: int | None = 
 
     # SMA-57: highest priority first, then the oldest due date
     stmt = _due_query(today).order_by(priority.rank_order(priority.of_prospect()), FollowUp.due_on, FollowUp.id)
-    if member_id is not None:  # SMA-96: theirs = assigned to them, or unassigned on a prospect they work on
-        stmt = stmt.where((FollowUp.assignee_member_id == member_id)
-                          | (FollowUp.assignee_member_id.is_(None) & (Prospect.actor_member_id == member_id)))
+    if member_id is not None:  # SMA-96: theirs = assigned to them, or assigned to nobody yet (anyone can take it)
+        stmt = stmt.where((FollowUp.assignee_member_id == member_id) | FollowUp.assignee_member_id.is_(None))
     views = views_for(db, list(db.scalars(stmt)), today)
     return DuePanel(due_today=[v for v in views if v.due_on == today], overdue=[v for v in views if v.due_on < today],
                     reviews=reviews_waiting(db, member_id=member_id, today=today))

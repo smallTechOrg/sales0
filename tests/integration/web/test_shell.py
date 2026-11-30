@@ -27,8 +27,8 @@ def _main(html: str) -> str:
 def test_app_redirects_to_the_review_inbox_and_root_is_the_landing(client: TestClient) -> None:
     resp = client.get("/app", follow_redirects=False)
     assert resp.status_code == 303
-    assert resp.headers["location"] == "/inbox"
-    assert "Review inbox" in client.get("/app").text
+    assert resp.headers["location"] == "/home"
+    assert 'id="home"' in client.get("/app").text  # SMA-97: the Inbox
     assert "AI-native CRM" in client.get("/").text
 
 
@@ -40,10 +40,10 @@ def test_header_shows_not_connected_light_zero_cost_and_nav_in_order(client: Tes
     assert re.search(r'id="cost-badge".*?AI today <strong>\$0\.00</strong> · month <strong>\$0\.00</strong>', html, re.S)
     nav = html.split('aria-label="Primary"', 1)[1].split("</nav>", 1)[0]
     labels = re.findall(r'<a href="(/[a-z]+)"', nav)
-    assert labels == ["/inbox", "/runs", "/tracked", "/setup", "/pipeline", "/contacts", "/companies", "/competitors", "/import", "/sync", "/outreach", "/replies", "/metrics", "/digest", "/suggestions", "/costs", "/schedule", "/health", "/users", "/whatsapp"]
+    assert labels == ["/home", "/inbox", "/runs", "/tracked", "/setup", "/pipeline", "/contacts", "/companies", "/competitors", "/import", "/sync", "/outreach", "/replies", "/metrics", "/digest", "/suggestions", "/costs", "/schedule", "/health", "/users", "/whatsapp"]
     assert nav.count("site-nav__group-start") == 4  # CRM / outreach / insights / admin dividers
     assert nav.count("badge--stub") == 1  # only WhatsApp (Phase 5) is a stub now; Metrics is real
-    assert 'href="/inbox" aria-current="page"' in nav
+    assert 'href="/inbox" aria-current="page"' in nav and ">Enquiries<" in nav.replace("\n", "").replace(" ", "")
     assert 'id="alert-banner"' not in html
     assert 'id="toasts"' in html and 'aria-live="polite"' in html
     assert "FIXTURE MODE" not in html
@@ -84,7 +84,7 @@ def test_pipeline_nav_shows_a_due_badge_only_while_follow_ups_are_due(client: Te
         followups.add_custom(db, prospect_id=pid, due_on=today + timedelta(days=5))
     html = client.get("/inbox").text
     nav = html.split('aria-label="Primary"', 1)[1].split("</nav>", 1)[0]
-    assert re.search(r'<a href="/pipeline"[^>]*>\s*Pipeline <span class="nav-count" id="due-badge"[^>]*>2</span>', nav)
+    assert re.search(r'<a href="/home"[^>]*>\s*Inbox <span class="nav-count" id="due-badge"[^>]*>2</span>', nav)  # SMA-97
 
 
 def test_connected_light_shows_last_run_age(client: TestClient) -> None:

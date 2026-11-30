@@ -147,6 +147,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(replies.router)
     app.include_router(metrics.router)
     app.include_router(users.router)  # Phase 5: admin Users page
+    from sales0.web.routes import home as home_routes
+
+    app.include_router(home_routes.router)  # SMA-97: the Inbox
     from sales0.web.routes import ai_settings as ai_settings_routes
 
     app.include_router(ai_settings_routes.router)  # SMA-48: admin AI provider settings + Test

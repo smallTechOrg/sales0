@@ -50,7 +50,8 @@ class NavItem:
 
 # (label, href, phase) — phase None = a real page; a number marks a page that is not built (deferred).
 NAV: tuple[tuple[str, str, int | None], ...] = (
-    ("Inbox", "/inbox", None),
+    ("Inbox", "/home", None),  # SMA-97: what needs you today (follow-ups, reviews, enquiries, insights)
+    ("Enquiries", "/inbox", None),  # SMA-97: the review of new enquiries (was "Inbox"; the address is unchanged)
     ("Runs", "/runs", None),
     ("Tracked", "/tracked", None),
     ("Setup", "/setup", None),
@@ -101,10 +102,10 @@ def nav_items(path: str, due: int = 0, *, admin: bool = False) -> list[NavItem]:
         active = path == href or path.startswith(href + "/") or any(
             path == a or path.startswith(a + "/") for a in NAV_ALIASES.get(href, ()))
         shown: str = label
-        if href == "/pipeline" and due > 0:
+        if href == "/home" and due > 0:
             # base.html prints ``item.label``; the count badge rides along as safe markup.
             shown = Markup(  # noqa: S704 - the number is an int, the label a constant
-                f'{label} <span class="nav-count" id="due-badge" title="Follow-ups due today or overdue">{int(due)}</span>'
+                f'{label} <span class="nav-count" id="due-badge" title="Reviews waiting for you and your follow-ups due today or overdue">{int(due)}</span>'
             )
         items.append(NavItem(label=shown, href=href, phase=phase, active=active, group_start=href in NAV_GROUP_STARTS or (href == "/whatsapp" and not admin)))
     return items
@@ -178,7 +179,9 @@ def shell_context(request: Request, db: Session) -> dict[str, Any]:
     login_member = resolution.login
     real = login_member or acting_member  # the real user's rights decide admin pages, not the acted-as member
     is_admin = bool(real is not None and real.role == "admin")
-    due = due_count(db)
+    from sales0.services import home
+
+    due = home.attention_count(db, member=acting_member)  # SMA-97: the Inbox badge is about you
     worker = hosted_worker(db)
     return {
         "hosted": worker is not None,

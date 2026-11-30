@@ -101,7 +101,7 @@ def test_signed_in_member_on_root_sees_the_landing_and_app_goes_to_the_inbox(mak
     assert c.post("/login", data={"email": ADMIN_EMAIL, "password": PASSWORD, "next": ""}).status_code == 303
     _assert_landing(c.get("/").text)
     r = c.get("/app")
-    assert r.status_code == 303 and r.headers["location"] == "/inbox"
+    assert r.status_code == 303 and r.headers["location"] == "/home"
 
 
 def test_app_requires_login_when_accounts_are_configured(make_client: Callable[..., TestClient]) -> None:
@@ -114,7 +114,7 @@ def test_open_mode_root_is_the_landing_and_app_goes_to_the_inbox(make_client: Ca
     c = make_client(locked=False)
     _assert_landing(c.get("/").text)
     r = c.get("/app")
-    assert r.status_code == 303 and r.headers["location"] == "/inbox"
+    assert r.status_code == 303 and r.headers["location"] == "/home"
     r = c.get("/sales-agent")
     assert r.status_code == 308 and r.headers["location"] == "/"
 
