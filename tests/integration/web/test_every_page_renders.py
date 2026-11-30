@@ -361,8 +361,8 @@ def test_every_page_renders_200_with_its_key_text(seeded: tuple[TestClient, Stat
     page(f"/contacts/{ids['contact']}", "Ravi Kumar", ['id="tag-form"'])
     page(f"/competitors/competitor/{ids['competitor']}", "Rival Academy", ['id="link-client-form"'])
     page(f"/import/batches/{ids['batch']}", "Import summary", ['id="import-summary"'])
-    due = page("/pipeline", "Send the agenda", ['id="due-today"', "Chase the quote", 'id="due-badge"'])
-    assert "Nothing due today." not in due, where("/pipeline")
+    page("/home", "Send the agenda", ['id="home-followups"', "Chase the quote", 'id="due-badge"'])
+    assert "Send the agenda" not in _get(client, "/pipeline"), where("/pipeline")  # follow-ups due live on the Inbox
     _assert_contains(_get(client, "/contacts?q=ravi"), ["Ravi Kumar"], where("/contacts?q"))
 
     # Phase 3 outreach pages (the acting member is the seeded admin).

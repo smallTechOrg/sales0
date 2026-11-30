@@ -1,4 +1,4 @@
-"""Follow-up reminders: schedule on contact, due-today panel, complete (with the channel) / reschedule / custom / cancel.
+"""Follow-up reminders: schedule on contact, the due list (shown on the Inbox), complete (with the channel) / reschedule / custom / cancel.
 
 The three auto reminders (Follow-up 1, 2, Final) exist from the first contact on, each with an editable date. Before
 the first contact they are only a PLAN (``plan``: contact day + SALES0_FOLLOWUP_DAYS_*, shown in the Log contact form,

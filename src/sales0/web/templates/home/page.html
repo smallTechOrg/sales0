@@ -38,6 +38,11 @@
     <div class="card__header"><h2 id="home-fu-title">Follow-ups due</h2>
       <span class="muted">{{ home.overdue|length }} overdue · {{ home.due_today|length }} today</span></div>
     <div class="card__body">
+      {% set email_due = (home.overdue + home.due_today)|rejectattr("kind", "equalto", "custom")|selectattr("planned_channel", "equalto", "email")|selectattr("prospect_id")|list %}
+      {% if email_due %}
+        {% from "outreach/_followup_drafts.html" import draft_due_form %}
+        {{ draft_due_form(email_due|length, "/home", id="draft-due-home-form") }}
+      {% endif %}
       {% for over, rows in ((true, home.overdue), (false, home.due_today)) %}
         {% for f in rows %}
           <div class="due-row{% if over %} due-row--overdue{% endif %}" id="home-fu-{{ f.id }}">

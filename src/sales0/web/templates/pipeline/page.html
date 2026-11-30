@@ -12,7 +12,6 @@
 {% block content %}
   <div class="stack">
     {{ flash_banner(flash) }}
-    {% include "pipeline/_due.html" %}
 
     <nav class="tabs" id="pipeline-tabs" aria-label="Pipeline">
       {% for key, label, count in tabs %}

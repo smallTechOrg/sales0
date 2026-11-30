@@ -283,7 +283,7 @@ def pipeline_page(request: Request, db: Session = Depends(get_db)) -> HTMLRespon
     ctx = _pipeline_ctx(db, dict(request.query_params), current_offering_id(request, db))
     if is_htmx(request):
         return HTMLResponse(render_html(request, "pipeline/_body.html", {**_clock_ctx(), **ctx}))
-    ctx.update(due=followups_service.list_due(db), tabs=_tab_counts(db, _offering_id(ctx["params"])))
+    ctx.update(tabs=_tab_counts(db, _offering_id(ctx["params"])))
     return _page(request, db, "pipeline/page.html", ctx)
 
 
@@ -298,10 +298,10 @@ def api_prospect(prospect_id: PathId, db: Session = Depends(get_db)) -> Response
 
 
 def _board_refresh(request: Request, db: Session, next_url: str, message: str) -> HTMLResponse:
-    """After a stage change from a board card: re-render the body the card came from + the Due panel."""
+    """After a stage change from a board card: re-render the body the card came from."""
     raw = dict(parse_qsl(urlsplit(next_url).query))
     ctx = _pipeline_ctx(db, raw, current_offering_id(request, db))
-    parts = [("pipeline/_body.html", ctx), ("pipeline/_due.html", {"due": followups_service.list_due(db)})]
+    parts = [("pipeline/_body.html", ctx)]
     return _fragments(request, parts, message)
 
 
@@ -918,7 +918,7 @@ def _followup_response(request: Request, db: Session, fu: Any, message: str, nex
         back = next_url or (f"/companies/{cid}" if cid else "/pipeline")
     if not is_htmx(request):
         return flash_redirect(back, message)
-    parts: list[tuple[str, dict[str, Any]]] = [("pipeline/_due.html", {"due": followups_service.list_due(db)})]
+    parts: list[tuple[str, dict[str, Any]]] = []
     if fu.prospect_id:
         parts += _prospect_parts(db, fu.prospect_id, get_acting_member_optional(request, db))[1]
         return _fragments(request, parts, message)
