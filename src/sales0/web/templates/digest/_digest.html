@@ -22,7 +22,18 @@
           <ul>
             {% for it in sec.items %}
               {% set href = item_href(it) %}
+              {% if it is mapping and it.insight %}{% set ins = it.insight %}
+              <li class="dg-insight" id="digest-insight-{{ loop.index }}">
+                <div class="dg-insight__hd"><span class="badge">{{ ins.tag }}</span>
+                  <span class="badge {{ 'badge--genuine' if ins.sample_level == 'good' else ('badge--medium' if ins.sample_level == 'warn' else 'badge--discard') }} dg-sample">{{ ins.sample }}</span></div>
+                <strong>{% if href %}<a href="{{ href }}">{{ ins.headline }}</a>{% else %}{{ ins.headline }}{% endif %}</strong>
+                <div class="dg-observed"><span class="dg-label">Observed</span>{% for o in ins.observed %}<div>{{ o }}</div>{% endfor %}</div>
+                <div class="dg-reading"><span class="dg-label">{{ "AI reading" if ins.reading_by == "ai" else "Reading" }}</span>{{ ins.reading }}</div>
+                {% if ins.basis %}<div class="muted dg-basis">Based on: {{ ins.basis }}</div>{% endif %}
+              </li>
+              {% else %}
               <li>{% if href %}<a href="{{ href }}">{{ item_text(it) }}</a>{% else %}{{ item_text(it) }}{% endif %}</li>
+              {% endif %}
             {% endfor %}
           </ul>
         {% else %}<p class="muted">{{ sec.empty_text }}</p>{% endif %}

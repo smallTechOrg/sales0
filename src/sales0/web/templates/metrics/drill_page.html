@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ label }} · Metrics{% endblock %}
+{% block content %}
+<div class="stack">
+  <p><a href="/metrics/outcomes?{{ q }}">← Metrics</a></p>
+  {% include "metrics/_drill.html" %}
+</div>
+{% endblock %}

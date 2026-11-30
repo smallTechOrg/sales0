@@ -71,6 +71,7 @@ HELP: dict[str, str] = {
     "google_revoke_endpoint": "Google revoke endpoint (override for tests/proxies).",
     "research_web_search": "Prospect research also runs Anthropic's server-side web search (news / public mentions) in one extra Haiku request. `false` turns it off.",
     "auto_research": "Accepting an enquiry in the Inbox starts research on its company, the enquiry and the people behind it in the background (about 2 cents with web search). `false` = research only runs from the buttons. Hosted: the work may pause while the instance has no open request; the Pipeline button finishes whatever is left.",
+    "background_note_reading": "Follow-ups, notes and form notes are read into structured activity (channel, direction, what happened) in the background for Metrics and the Digest: at startup, when Metrics opens and nightly. The AI reads them in batches (a fraction of a cent per note); without the AI the rules read them. `false` = only the nightly pass.",
     "research_synthesis": "The final research brief (typed company profile, enquiry analysis, evidence-backed facts, gaps, completeness) is written by `SALES0_RESEARCH_MODEL`; the website reading and web search stay on the default model. `false` = the single-model flow of before.",
     "research_model": "Model for the final research brief only (Sonnet class). Priced with the two `SALES0_RESEARCH_PRICE_*` settings below.",
     "research_price_input_usd_per_mtok": "Input price (USD per 1M tokens) of the research model, used for the spend estimate. Check it against current pricing.",

@@ -84,8 +84,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sql_repository.install()
         crm_digest_sections.register()
         metrics_digest_section.register()  # Phase 4: 'Weekly pulse' digest section
+        from sales0.services.activity import digest_section as activity_digest_section
+
+        activity_digest_section.register()  # SMA-69: what worked / didn't, with sample sizes
         with session_scope() as db:
             crm.startup_backfill(db)  # once per DB (app_meta crm_flags_backfilled_v1)
+        from sales0.services import activity
+
+        activity.install()  # SMA-69: nightly stage events + note reading
+        with session_scope() as db:
+            activity.startup(db)  # stage events backfill (incremental), then the notes in the background
         log.info(
             "app_started",
             mode=settings.mode,

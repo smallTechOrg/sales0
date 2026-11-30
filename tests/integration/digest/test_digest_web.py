@@ -50,7 +50,8 @@ def test_build_now_then_latest_shows_sections_summary_and_history(web: TestClien
     for text in ("New relevant enquiries", "Awaiting review", "Outreach", "Discovery health", "AI cost", "Acme Logistics", "Quiet day."):
         assert text in page.text
     assert 'id="copy-digest"' in page.text and "Create Gmail draft to myself" in page.text
-    assert fake_llm.calls == 1
+    # one summary call (SMA-69: the insight readings may add one call of their own)
+    assert [r.prompt_version for r in fake_llm.requests].count("digest-v1") == 1
     latest = web.get("/digest")
     assert latest.status_code == 200 and 'id="digest-history"' in latest.text and "Acme Logistics" in latest.text
     assert "Rebuild now" in latest.text

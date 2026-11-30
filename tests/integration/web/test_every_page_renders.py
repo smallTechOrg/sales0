@@ -52,6 +52,9 @@ CRM_PAGES = {
     "/import": 'id="csv-form"',
     "/metrics": 'id="weekly-table"',
     "/metrics/analytics": 'id="an-funnel"',
+    "/metrics/outcomes": 'id="oc-outcomes"',  # SMA-69: the rebuilt Metrics page
+    "/metrics/outcomes?period=13w": 'id="oc-funnel"',
+    "/metrics/outcomes/drill/enquiries_added": 'id="oc-drill-table"',
     "/health": 'id="health-table"',
     "/metrics?weeks=4&mode=sheet": 'id="secondary-table"',
     "/users": 'id="users-table"',  # Phase 5 accounts (open mode in this fixture: the acting admin may open it)
@@ -67,7 +70,7 @@ COVERED_PARAMLESS = {"/", "/inbox", "/setup", "/setup/offerings", "/outreach/ins
                     "/sync", "/sync/status", "/login", "/api/pipeline/summary", "/_shell/status-light", "/_shell/banner", "/setup/linkedin/status", "/setup/linkedin/accounts", "/team", "/oauth/google/callback",
                     "/outreach", "/outreach/compose", "/outreach/compose/defaults", "/outreach/compose/contacts", "/outreach/templates", "/outreach/decks",
                     "/digest", "/suggestions", "/costs", "/schedule", "/tracked", "/replies", "/replies/suppressions", "/metrics", "/users", "/settings/ai", "/home", "/account", "/setup/worker",
-                    "/health", "/metrics/analytics",
+                    "/health", "/metrics/analytics", "/metrics/outcomes",
                     # SMA-8 public front page: covered by test_public_pages.py
                     "/sales-agent", "/app", "/robots.txt", "/sitemap.xml"}
 

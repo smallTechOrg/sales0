@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% from "pipeline/_macros.html" import flash_banner %}
+{% block title %}Metrics{% endblock %}
+{% macro drill_link(key, n, label) -%}
+  <a class="oc-num" id="oc-{{ key }}" href="/metrics/outcomes/drill/{{ key }}?{{ q }}" hx-get="/metrics/outcomes/drill/{{ key }}?{{ q }}"
+     hx-target="#oc-drill" hx-swap="innerHTML show:#oc-drill:top" aria-label="Show the companies and people behind {{ label }}">{{ n }}</a>
+{%- endmacro %}
+{% block page_header %}
+  <div class="page__header">
+    <div>
+      <h1 id="metrics-title">Metrics</h1>
+      <p>{{ o.period_label }}, compared with the {{ o.period_label | lower | replace("this month", "month") | replace("last ", "") }} before.
+        Click any number to see the companies and people behind it.
+        <a href="/metrics" id="link-weekly">Weekly figures (team sheet)</a> · <a href="/metrics/analytics" id="link-analytics">Analytics and AI read</a></p>
+    </div>
+    <form method="get" action="/metrics/outcomes" class="inline-form" id="outcomes-controls">
+      <label class="field__label" for="oc-period">Period</label>
+      <select class="select" id="oc-period" name="period" data-autosubmit>
+        {% for key, (label, _days) in periods.items() %}<option value="{{ key }}"{% if key == o.period %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <noscript><button class="btn" type="submit">Show</button></noscript>
+    </form>
+  </div>
+{% endblock %}
+{% block content %}
+<div class="stack" id="outcomes">
+  {{ flash_banner(flash) }}
+  {% if offering_name %}<p class="hint" id="oc-offering">Showing <strong>{{ offering_name }}</strong> only (the offering filter in the header).</p>{% endif %}
+
+  <section class="card" id="oc-outcomes" aria-labelledby="oc-outcomes-title">
+    <div class="card__header"><h2 id="oc-outcomes-title">Business outcomes</h2></div>
+    <div class="card__body stack">
+      <dl class="oc-defs">
+        <div><dt>Contacted</dt><dd>Any first outreach attempt: a LinkedIn connect request, call, text or email.</dd></div>
+        <div><dt>Lead</dt><dd>They reply and show interest, get on a call, or start a chat.</dd></div>
+        <div><dt>Closed</dt><dd>We stop pursuing it, for any reason. For leads this is Lost.</dd></div>
+        <div><dt>Won</dt><dd>A lead that becomes a customer.</dd></div>
+      </dl>
+      {% for group in groups %}
+      <h3 class="oc-group">{{ group }}</h3>
+      <div class="oc-tiles" id="oc-group-{{ loop.index }}">
+        {% for t in o.tiles_in(group) %}
+        <div class="oc-tile" id="oc-tile-{{ t.key }}">
+          <span class="oc-label">{{ t.label }}</span>
+          {{ drill_link(t.key, t.events, t.label) }}
+          <span class="oc-sub">{{ t.companies }} {{ "company" if t.companies == 1 else "companies" }}</span>
+          <span class="oc-delta oc-delta--{{ t.direction }}">{{ "%+d" % t.delta }} vs the period before ({{ t.prev_events }})</span>
+          <span class="oc-src">From: {{ t.source }}</span>
+        </div>
+        {% endfor %}
+        {% if group == "Conversion" %}
+        <div class="oc-tile" id="oc-tile-enquiry-customer">
+          <span class="oc-label">Enquiry to customer</span>
+          <span class="oc-num oc-num--plain">{{ "%.1f" % (100 * o.enquiry_to_customer[0] / o.enquiry_to_customer[1]) if o.enquiry_to_customer[1] else "–" }}%</span>
+          <span class="oc-sub">{{ o.enquiry_to_customer[0] }} of {{ o.enquiry_to_customer[1] }} enquiries added in the period</span>
+          <span class="oc-src">From: enquiry records joined to customers</span>
+        </div>
+        {% endif %}
+        {% if group == "Leads by stage" %}
+        <div class="oc-tile" id="oc-tile-leads-now">
+          <span class="oc-label">Open leads now</span>
+          <span class="oc-num oc-num--plain">{{ o.leads_now | sum(attribute=1) }}</span>
+          <span class="oc-sub">{% for s, n in o.leads_now %}{{ n }} {{ s | lower }}{% if not loop.last %}, {% endif %}{% else %}none{% endfor %}</span>
+          <span class="oc-src">From: the Leads board today</span>
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <div id="oc-drill" aria-live="polite"></div>
+
+  <section class="card" id="oc-funnel" aria-labelledby="oc-funnel-title">
+    <div class="card__header"><h2 id="oc-funnel-title">Funnel and stages</h2></div>
+    <div class="card__body">
+      {% set top = o.funnel | map(attribute='count') | max if o.funnel else 0 %}
+      <ol class="funnel">
+      {% for s in o.funnel %}
+        <li class="funnel__step" id="oc-stage-{{ s.key }}">
+          <div class="funnel__label"><strong>{{ s.label }}</strong> <span class="count-pill">{{ s.count }}</span>
+            {% if s.pct_prev is not none %}<span class="muted">conversion from the stage before {{ s.pct_prev }}%, drop-off {{ 100 - s.pct_prev if s.pct_prev <= 100 else 0 }}%</span>{% endif %}
+            {% if s.median_days is not none %}<span class="muted">· median {{ s.median_days }} days in this stage ({{ s.n_times }} {{ 'company' if s.n_times == 1 else 'companies' }})</span>{% endif %}
+            {% if s.note %}<span class="muted">· {{ s.note }}</span>{% endif %}</div>
+          <div class="funnel__bar" aria-hidden="true"><span style="width: {{ (100 * s.count / top) | round(0) | int if top else 0 }}%"></span></div>
+        </li>
+      {% endfor %}
+      </ol>
+      <p class="hint">Distinct companies (or enquiries without a company) in the period. Time in stage comes from the whole stage history.</p>
+    </div>
+  </section>
+
+  <section class="card" id="oc-breakdowns" aria-labelledby="oc-breakdowns-title">
+    <div class="card__header"><h2 id="oc-breakdowns-title">Performance breakdowns</h2></div>
+    <div class="card__body stack">
+      <p class="hint">Rows with fewer than {{ low_n }} enquiries are flagged, so a small sample is not read as a trend. Reply rate = companies that replied ÷ companies contacted.</p>
+      {% for dim, rows in o.breakdowns.items() %}
+      <details class="oc-dim" id="oc-dim-{{ loop.index }}"{% if loop.first %} open{% endif %}>
+        <summary>By {{ dim | lower }}</summary>
+        <div class="table-wrap">
+        <table class="table"><thead><tr><th scope="col">{{ dim }}</th><th scope="col" class="num">{{ "Sent" if dim == "Outreach channel" else "Enquiries" }}</th>
+          <th scope="col" class="num">Qualified</th><th scope="col" class="num">Reply rate</th><th scope="col" class="num">Meetings</th><th scope="col" class="num">Customers</th></tr></thead>
+        <tbody>
+        {% for r in rows %}
+          <tr class="{{ 'oc-low' if r.low and dim != 'Outreach channel' else '' }}"><td>{{ r.label }}{% if r.low and dim != "Outreach channel" %} <span class="badge badge--medium">low n</span>{% endif %}</td>
+            <td class="num">{{ r.enquiries }}</td>
+            <td class="num">{% if r.qualified is none %}–{% else %}{{ r.qualified }} ({{ (100 * r.qualified / r.enquiries) | round(0) | int if r.enquiries else 0 }}%){% endif %}</td>
+            <td class="num">{% if r.reply_rate is none %}–{% else %}{{ r.reply_rate }}% <span class="muted">({{ r.replied }}/{{ r.contacted }})</span>{% endif %}</td>
+            <td class="num">{{ r.meetings }}</td><td class="num">{{ r.customers }}</td></tr>
+        {% else %}
+          <tr><td colspan="6" class="muted">Nothing in this period.</td></tr>
+        {% endfor %}
+        </tbody></table>
+        </div>
+      </details>
+      {% endfor %}
+    </div>
+  </section>
+
+  <div class="grid-2">
+    <section class="card" id="oc-reasons" aria-labelledby="oc-reasons-title">
+      <div class="card__header"><h2 id="oc-reasons-title">Closed reasons</h2></div>
+      <div class="card__body">
+        <p class="hint">{{ o.closed_total }} closed in the period. The typed reasons are sorted into categories in the background; the text is kept.</p>
+        <table class="table"><tbody>
+        {% for label, n in o.reasons %}<tr><td>{{ label }}</td><td class="num">{{ n }}</td></tr>{% else %}<tr><td class="muted">Nothing closed in this period.</td></tr>{% endfor %}
+        </tbody></table>
+      </div>
+    </section>
+    <section class="card" id="oc-reasons-from" aria-labelledby="oc-reasons-from-title">
+      <div class="card__header"><h2 id="oc-reasons-from-title">Closed, by where it was closed</h2></div>
+      <div class="card__body">
+        <table class="table"><tbody>
+        {% for label, n in o.reasons_from %}<tr><td>{{ label }}</td><td class="num">{{ n }}</td></tr>{% else %}<tr><td class="muted">Nothing closed in this period.</td></tr>{% endfor %}
+        </tbody></table>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" id="oc-targets" aria-labelledby="oc-targets-title">
+    <div class="card__header"><h2 id="oc-targets-title">Targets</h2></div>
+    <div class="card__body stack">
+      <p class="hint">Targets exist for enquiries, prospects and won only (no revenue target). Weekly targets, scaled to the period.</p>
+      {% for t in o.targets %}
+      <div class="oc-target" id="oc-target-{{ t.key }}">
+        <div class="oc-target__row"><strong>{{ t.label }}</strong>
+          <span>{% if t.target %}{{ t.actual }} of {{ t.target }} ({{ t.pct }}%){% else %}{{ t.actual }} · no target set{% endif %}</span></div>
+        {% if t.target %}<div class="funnel__bar" aria-hidden="true"><span style="width: {{ [t.pct, 100] | min }}%"></span></div>{% endif %}
+        <form method="post" action="/metrics/outcomes/targets" class="inline-form">
+          <input type="hidden" name="key" value="{{ t.key }}"><input type="hidden" name="back" value="/metrics/outcomes?{{ q }}">
+          <label class="field__label" for="oc-target-{{ t.key }}-value">Per week</label>
+          <input class="input oc-target__input" id="oc-target-{{ t.key }}-value" name="value" inputmode="decimal" value="{{ '%g' % t.per_week if t.per_week is not none else '' }}">
+          <button class="btn btn--sm" type="submit">Save</button>
+        </form>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="card" id="oc-data" aria-labelledby="oc-data-title">
+    <div class="card__header"><h2 id="oc-data-title">Data behind the numbers</h2></div>
+    <div class="card__body">
+      <p class="hint">Every number is computed from the full record set. Follow-ups and notes keep their text; in the background they are read into channel, direction, what happened, contact and date, and counted like any other record.</p>
+      <div class="table-wrap"><table class="table"><thead><tr><th scope="col">Dataset</th><th scope="col" class="num">Records</th><th scope="col">Feeds</th><th scope="col">Coverage</th></tr></thead>
+      <tbody>{% for c in o.coverage %}<tr><td>{{ c.label }}</td><td class="num">{{ c.records }}</td><td>{{ c.feeds }}</td>
+        <td><span class="badge {{ 'badge--genuine' if c.ok else 'badge--medium' }}">{{ c.status }}</span></td></tr>{% endfor %}</tbody></table></div>
+    </div>
+  </section>
+</div>
+{% endblock %}
