@@ -175,3 +175,78 @@ def analytics_insights(request: Request, db: Session = Depends(get_db), member=D
         db.rollback()
         return _back(request, "/metrics/analytics", exc.message, "error")
     return _back(request, "/metrics/analytics", "The AI read is updated.")
+
+
+# ---------------------------------------------------------------------- SMA-69 outcomes (the rebuilt Metrics page)
+def _outcomes_ctx(request: Request, db: Session, period: str) -> tuple[object, str, str | None]:
+    from urllib.parse import urlencode
+
+    from sales0.services.activity import notes, outcomes
+    from sales0.web.context import current_offering_id
+
+    oid = current_offering_id(request, db)
+    o = outcomes.build(db, period=period, offering_id=oid)
+    notes.read_in_background()  # anything typed since the last pass is read for the next load
+    name = None
+    if oid:
+        from sales0.db.models import Offering
+
+        off = db.get(Offering, oid)
+        name = off.name if off else None
+    return o, urlencode({"period": o.period}), name
+
+
+@router.get("/metrics/outcomes", response_class=HTMLResponse)
+def outcomes_page(request: Request, db: Session = Depends(get_db), period: str = "4w") -> HTMLResponse:
+    from sales0.services.activity import outcomes
+
+    o, q, offering_name = _outcomes_ctx(request, db, period)
+    flash = pop_flash(request)
+    response = render_page(request, db, "metrics/outcomes.html", {
+        "o": o, "q": q, "periods": outcomes.PERIODS, "groups": outcomes.GROUPS, "low_n": outcomes.LOW_N, "flash": flash,
+        "offering_name": offering_name,
+    })
+    if flash:
+        clear_flash(response)
+    return response
+
+
+@router.get("/metrics/outcomes/drill/{metric}", response_class=HTMLResponse)
+def outcomes_drill(request: Request, metric: str, db: Session = Depends(get_db), period: str = "4w") -> Response:
+    """The companies and people behind one number (a panel under the tiles; a page of its own without JavaScript)."""
+    from sales0.services.activity import outcomes
+    from sales0.web.envelope import is_htmx
+    from sales0.web.templating import get_templates
+
+    if metric == "none" and is_htmx(request):
+        return HTMLResponse("")
+    if metric not in outcomes.METRICS:
+        raise DomainError("not_found", "That number no longer exists — refresh the page.", 404)
+    o, q, _name = _outcomes_ctx(request, db, period)
+    rows = o.drill(metric)  # type: ignore[attr-defined]
+    label, _group, source = outcomes.METRICS[metric]
+    ctx = {"label": label, "source": source, "rows": rows, "companies": len({f.key for f in rows}), "q": q,
+           "period_label": o.period_label}  # type: ignore[attr-defined]
+    if is_htmx(request):
+        return get_templates().TemplateResponse(request, "metrics/_drill.html", ctx)
+    return render_page(request, db, "metrics/drill_page.html", ctx)
+
+
+@router.post("/metrics/outcomes/targets")
+def outcomes_target(
+    request: Request, db: Session = Depends(get_db), key: str = Form(...), value: str = Form(""), back: str = Form("/metrics/outcomes"),
+) -> Response:
+    from sales0.services.activity import outcomes
+
+    back = back if back.startswith("/metrics/outcomes") else "/metrics/outcomes"
+    try:
+        try:
+            number = float(value) if value.strip() else None
+        except ValueError:
+            raise DomainError("value_invalid", "Enter a number.", 400) from None
+        outcomes.set_target(db, key, number)
+    except DomainError as exc:
+        if wants_json(request):
+            raise
+        return _back(request, back, exc.message, "error")
+    return _back(request, back, "Target saved." if value.strip() else "Target removed.")

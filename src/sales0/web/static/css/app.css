@@ -812,3 +812,28 @@ details.inline-edit[open] { padding: var(--space-2) 0; }
 /* SMA-97: the Inbox's insights */
 .insight { padding: var(--space-1) 0; }
 .insight--warn::before { content: "! "; color: var(--color-warn, #d97706); font-weight: 600; }
+
+/* ------------------------------------------------------------------ SMA-69 Metrics: outcomes */
+.oc-defs { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--space-2); margin: 0; }
+.oc-defs div { border: 1px solid var(--color-border); border-radius: var(--radius); padding: var(--space-2) var(--space-3); font-size: var(--font-size-sm); }
+.oc-defs dt { font-weight: 600; }
+.oc-defs dd { margin: 0; color: var(--color-muted); }
+.oc-group { margin: var(--space-2) 0 0; font-size: 0.8125rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-muted); }
+.oc-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(12.5rem, 1fr)); gap: var(--space-3); }
+.oc-tile { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius); padding: var(--space-3); background: var(--color-surface, #fff); }
+.oc-label { font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--color-muted); }
+.oc-num { font-size: 1.75rem; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; align-self: flex-start; text-decoration: none; border-bottom: 2px dotted var(--color-primary); color: var(--color-text); }
+.oc-num:hover, .oc-num:focus-visible { color: var(--color-primary); }
+.oc-num--plain { border-bottom: 0; }
+.oc-sub { font-size: var(--font-size-sm); color: var(--color-muted); }
+.oc-delta { font-size: 0.75rem; font-weight: 600; }
+.oc-delta--up { color: var(--color-ok); }
+.oc-delta--down { color: var(--color-danger); }
+.oc-delta--flat { color: var(--color-muted); }
+.oc-src { font-size: 0.6875rem; color: var(--color-muted); border-top: 1px solid var(--color-border); padding-top: var(--space-1); margin-top: auto; }
+.oc-dim summary { cursor: pointer; font-weight: 600; padding: var(--space-1) 0; }
+.oc-low td { color: var(--color-muted); }
+.oc-target { display: flex; flex-direction: column; gap: var(--space-2); }
+.oc-target__row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); }
+.oc-drill-scroll { max-height: 28rem; overflow: auto; }
+.oc-target__input { max-width: 6rem; }

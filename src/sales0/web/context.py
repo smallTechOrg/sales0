@@ -63,7 +63,7 @@ NAV: tuple[tuple[str, str, int | None], ...] = (
     ("Sync", "/sync", None),
     ("Outreach", "/outreach", None),
     ("Replies", "/replies", None),
-    ("Metrics", "/metrics", None),
+    ("Metrics", "/metrics/outcomes", None),
     ("Digest", "/digest", None),
     ("Suggestions", "/suggestions", None),
     ("Costs", "/costs", None),
@@ -74,10 +74,10 @@ NAV: tuple[tuple[str, str, int | None], ...] = (
     ("WhatsApp", "/whatsapp", 5),
 )
 # Pages that live under another nav item (Setup's tabs): the item stays highlighted on them.
-NAV_ALIASES: dict[str, tuple[str, ...]] = {"/setup": ("/keywords", "/criteria")}
+NAV_ALIASES: dict[str, tuple[str, ...]] = {"/setup": ("/keywords", "/criteria"), "/metrics/outcomes": ("/metrics",)}
 # The nav is one flat list (it scrolls as a single row on phones); these hrefs open a visual group:
 # find leads (Inbox .. Criteria) | CRM (Pipeline .. Sync) | outreach (Outreach, Replies) | insights (Metrics .. Schedule) | admin.
-NAV_GROUP_STARTS = frozenset({"/pipeline", "/outreach", "/metrics", "/users"})
+NAV_GROUP_STARTS = frozenset({"/pipeline", "/outreach", "/metrics/outcomes", "/users"})
 
 OPPORTUNITY_LABELS = {
     "direct_buyer": "Direct buyer",
