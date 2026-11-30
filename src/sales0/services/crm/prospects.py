@@ -596,6 +596,9 @@ def ensure_for_enquiry(db: Session, enquiry_id: int, *, actor: Actor = TEAM, now
         e.contact_id = e.contact_id or primary.id
         if p.contact_id is None:
             p.contact_id = primary.id
+    if comp is not None and buyer is not None and author is not None and buyer.id != author.id:
+        db.flush()
+        contacts.merge_company_duplicates(db, comp.id, actor=actor)  # SMA-58: one person, not author + person
     # --- tracking + timeline
     tracked_now = False
     if prof is not None and prof.tracked is None:

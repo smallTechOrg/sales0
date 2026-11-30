@@ -26,6 +26,7 @@ def install() -> None:
     from sales0.jobs.scheduler import register_purge_hook
 
     register_purge_hook("crm_heal_orphan_accepts", lambda db, _cutoff: heal_accepted_without_prospect(db))
+    register_purge_hook("crm_merge_company_duplicates", lambda db, _cutoff: _merge_people(db))
 
 
 def startup_backfill(db: Session) -> None:
@@ -35,11 +36,19 @@ def startup_backfill(db: Session) -> None:
     from sales0.services.crm import flags
 
     heal_accepted_without_prospect(db)
+    _merge_people(db)
     if db.get(AppMeta, BACKFILL_KEY) is not None:
         return
     flags.recompute_all(db)
     db.add(AppMeta(key=BACKFILL_KEY, value="1"))
     db.flush()
+
+
+def _merge_people(db: Session) -> int:
+    """SMA-58: merge the people the system saved twice for one company (startup and nightly; idempotent)."""
+    from sales0.services.crm import contacts
+
+    return contacts.merge_all_company_duplicates(db)
 
 
 def heal_accepted_without_prospect(db: Session, *, limit: int = 200) -> int:

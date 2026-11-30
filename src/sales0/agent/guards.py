@@ -136,7 +136,8 @@ def apply_guards(result: TriageResult, inp: TriageInput, active_offering_ids: It
         where = city or result.mode
         summary = one_line(f"{who} - {what} - {where}", SUMMARY_MAX_CHARS)
 
-    priority = "low" if result.verdict == "discard" else result.priority
+    # SMA-98: automated triage never sets High - a person does, after reviewing the enquiry as genuine.
+    priority = "low" if result.verdict == "discard" else ("medium" if result.priority == "high" else result.priority)
 
     return result.model_copy(
         update={

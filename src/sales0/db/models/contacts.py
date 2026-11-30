@@ -89,3 +89,17 @@ class ContactLink(Base):
 
 
 __all__ = ["Contact", "ContactEmail", "ContactLink", "ContactPhone", "ContactTag", "Tag"]
+
+
+class ContactDistinctPair(Base):
+    """SMA-58: two contacts a person said are NOT the same person - never suggested for merging again.
+    Stored with ``contact_a_id < contact_b_id``."""
+
+    __tablename__ = "contact_distinct_pairs"
+    __table_args__ = (UniqueConstraint("contact_a_id", "contact_b_id", name="uq_contact_distinct_pairs"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    contact_a_id: Mapped[int] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"), nullable=False, index=True)
+    contact_b_id: Mapped[int] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)
+    created_by: Mapped[str] = mapped_column(String(80), nullable=False, default="team", server_default="team")

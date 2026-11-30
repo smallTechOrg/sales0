@@ -51,7 +51,7 @@ def test_p1_acme_is_a_high_priority_offline_pune_buyer_with_the_posted_email() -
     assert r.mode == "offline"
     assert r.city is not None and "pune" in r.city.lower()
     assert r.offering_id in {OFFERING_ID["AI corporate workshops"], OFFERING_ID["Technical AI training"]}
-    assert r.priority == "high"
+    assert r.priority == "medium"  # SMA-98: the AI's High is capped at Medium (a person sets High)
     # The phone survives the guard only because its digits are in the post.
     assert r.phone is None or "9820011111" in "".join(ch for ch in r.phone if ch.isdigit())
 

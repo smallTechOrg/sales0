@@ -85,7 +85,7 @@ def test_enum_casing_from_the_model_is_tolerated_without_a_repair(p1_input, make
     assert out.result is not None
     assert (out.result.verdict, out.result.priority, out.result.mode, out.result.offering_id) == (
         "genuine",
-        "high",
+        "medium",  # SMA-98: the AI's "HIGH" is read, then capped (High is a person's call)
         "offline",
         2,
     )
@@ -141,3 +141,11 @@ def test_fewshot_count_is_the_number_of_examples_given(p1_input, make_deps) -> N
     out = run_triage(p1_input, make_deps(fake, examples=examples))
     assert out.fewshot_count == 2
     assert fake.requests[0].log_context["fewshot_count"] == 2
+
+
+def test_the_ai_never_sets_high_and_a_discard_is_low(p1_input, make_deps) -> None:
+    """SMA-98: High is set by a person after review; automated triage gives Medium or Low."""
+    for answer, expected in ((triage_answer(priority="high"), "medium"), (triage_answer(priority="medium"), "medium"),
+                             (triage_answer(priority="low"), "low"), (triage_answer(verdict="discard", priority="high"), "low")):
+        out = run_triage(p1_input, make_deps(FakeLLMClient([answer])))
+        assert out.result is not None and out.result.priority == expected, answer
