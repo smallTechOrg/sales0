@@ -27,6 +27,7 @@ from sales0.services._common import clip, now_or, not_found
 from sales0.services.crm import _keys, companies, timeline
 from sales0.services.crm._common import UNSET, invalid, page_params
 from sales0.services.crm.actor import SYSTEM, TEAM, Actor
+from sales0.logging import get_logger
 from sales0.services.crm.views import (
     ContactDetail,
     ContactEmailView,
@@ -39,6 +40,8 @@ from sales0.services.crm.views import (
 )
 
 _AUTO_NOTE = {"system": True}
+
+log = get_logger("sales0.crm.contacts")
 
 
 # ---------------------------------------------------------------------------- views
@@ -662,8 +665,12 @@ def find_duplicates(db: Session, *, limit: int = 50) -> list[DuplicateGroup]:
     groups: list[tuple[str, list[int]]] = []
     seen_sets: set[frozenset[int]] = set()
 
+    not_same = _distinct_pairs(db)
+
     def add(reason: str, ids: list[int]) -> None:
         fs = frozenset(ids)
+        if len(fs) == 2 and fs in not_same:
+            return  # a person said these two are different people
         if len(fs) >= 2 and fs not in seen_sets:
             seen_sets.add(fs)
             groups.append((reason, sorted(fs)))
@@ -702,11 +709,127 @@ def find_duplicates(db: Session, *, limit: int = 50) -> list[DuplicateGroup]:
         stmt = select(Contact.id).where(name_expr == nm)
         stmt = stmt.where(Contact.company_id == comp_id) if comp_id is not None else stmt.where(Contact.company_id.is_(None))
         add("Same name and company", list(db.scalars(stmt)))
+    # SMA-58: the same full name (two words or more) at different companies / enquiries - the person decides
+    dup_any = (select(name_expr).where(Contact.full_name.like("% %")).group_by(name_expr).having(func.count() > 1).limit(limit * 4))
+    for nm in db.scalars(dup_any):
+        add("Same name", list(db.scalars(select(Contact.id).where(name_expr == nm))))
     groups = groups[:limit]
     all_ids = sorted({i for _, ids in groups for i in ids})
     by_id = {c.id: c for c in db.scalars(select(Contact).where(Contact.id.in_(all_ids)))} if all_ids else {}
     views = {v.id: v for v in views_for(db, by_id.values())}
     return [DuplicateGroup(reason=r, contacts=[views[i] for i in ids if i in views]) for r, ids in groups]
+
+
+# ---------------------------------------------------------------------------- SMA-58: system duplicates and prompts
+def _company_people(db: Session, company_id: int) -> list[Contact]:
+    """Everyone the system attached to a company: its people, and contacts linked to its prospects / enquiries
+    (e.g. a post's LinkedIn author, saved without a company)."""
+    from sales0.db.models import ContactLink, Prospect
+
+    linked = select(ContactLink.contact_id).where(or_(
+        (ContactLink.entity_type == "company") & (ContactLink.entity_id == company_id),
+        (ContactLink.entity_type == "prospect") & ContactLink.entity_id.in_(select(Prospect.id).where(Prospect.company_id == company_id)),
+        (ContactLink.entity_type == "enquiry") & ContactLink.entity_id.in_(select(Enquiry.id).where(Enquiry.company_id == company_id)),
+    ))  # fmt: skip
+    return list(db.scalars(select(Contact).where(Contact.merged_into_id.is_(None), Contact.full_name.is_not(None),
+                                                 or_(Contact.company_id == company_id, Contact.id.in_(linked)))
+                           .order_by(Contact.id).limit(500)))  # fmt: skip
+
+
+def _same_person(a: Contact, b: Contact) -> bool:
+    if a.linkedin_slug and b.linkedin_slug and a.linkedin_slug != b.linkedin_slug:
+        return False  # two different LinkedIn profiles are two people
+    return _keys.names_match_loosely(a.full_name, b.full_name)
+
+
+def _score(c: Contact) -> tuple[int, int]:
+    """Which record survives a merge: the company's own person with the most details, then the oldest."""
+    filled = sum(bool(getattr(c, f)) for f in ("email", "phone", "linkedin_slug", "title", "location", "company_id"))
+    return (filled, -c.id)
+
+
+def merge_company_duplicates(db: Session, company_id: int, *, actor: Actor = SYSTEM) -> int:
+    """SMA-58: the same person saved twice BY THE SYSTEM for one company - e.g. as the post's author and again as one
+    of the company's people - is merged into one contact holding both records' details (the same name, no conflicting
+    LinkedIn profile). Returns how many duplicates were merged away."""
+    people = _company_people(db, company_id)
+    merged = 0
+    gone: set[int] = set()
+    for i, a in enumerate(people):
+        if a.id in gone:
+            continue
+        group = [a] + [b for b in people[i + 1:] if b.id not in gone and _same_person(a, b)]
+        if len(group) < 2:
+            continue
+        keep = max(group, key=_score)
+        for drop in group:
+            if drop.id == keep.id:
+                continue
+            with db.begin_nested():
+                merge(db, keep.id, drop.id, actor=actor)
+            gone.add(drop.id)
+            merged += 1
+    if merged:
+        log.info("contacts_company_duplicates_merged", company_id=company_id, merged=merged)
+    return merged
+
+
+def merge_all_company_duplicates(db: Session, *, limit: int = 2000) -> int:
+    """Every company (startup and nightly; idempotent). One failing company is skipped, never the rest."""
+    total = 0
+    for cid in list(db.scalars(select(Company.id).order_by(Company.id).limit(limit))):
+        try:
+            total += merge_company_duplicates(db, cid)
+        except Exception:  # noqa: BLE001 - a dedupe problem must never block startup
+            log.warning("contacts_company_dedupe_failed", company_id=cid, exc_info=True)
+    return total
+
+
+def _distinct_pairs(db: Session, contact_id: int | None = None) -> set[frozenset[int]]:
+    from sales0.db.models import ContactDistinctPair
+
+    stmt = select(ContactDistinctPair.contact_a_id, ContactDistinctPair.contact_b_id)
+    if contact_id is not None:
+        stmt = stmt.where(or_(ContactDistinctPair.contact_a_id == contact_id, ContactDistinctPair.contact_b_id == contact_id))
+    return {frozenset(p) for p in db.execute(stmt).all()}
+
+
+def possible_duplicates(db: Session, contact_id: int, *, limit: int = 10) -> list[tuple[ContactView, str]]:
+    """SMA-58: other people who look like this one across companies / enquiries (same e-mail, same LinkedIn profile,
+    or the same name) - offered to the person to merge, never merged by themselves. Pairs marked "not the same person"
+    are left out."""
+    row = _get(db, contact_id)
+    found: dict[int, str] = {}
+    emails = [e.email for e in _email_rows(db, row.id)] or ([row.email] if row.email else [])
+    if emails:
+        for cid in db.scalars(select(Contact.id).where(Contact.id != row.id, Contact.email.in_(emails))):
+            found.setdefault(cid, "Same e-mail")
+    if row.linkedin_slug:
+        for cid in db.scalars(select(Contact.id).where(Contact.id != row.id, Contact.linkedin_slug == row.linkedin_slug)):
+            found.setdefault(cid, "Same LinkedIn profile")
+    tokens = _keys.name_tokens(row.full_name)
+    if tokens and len(tokens) >= 2:  # a lone first name matches too many people to suggest
+        like = f"%{_keys.like_escape(tokens[0])}%"
+        for cand in db.scalars(select(Contact).where(Contact.id != row.id, Contact.merged_into_id.is_(None),
+                                                     Contact.search_text.like(like, escape="\\")).limit(300)):
+            if len(_keys.name_tokens(cand.full_name)) >= 2 and _same_person(row, cand):
+                found.setdefault(cand.id, "Same name")
+    skip = _distinct_pairs(db, row.id)
+    ids = [cid for cid in found if frozenset((row.id, cid)) not in skip][:limit]
+    rows = list(db.scalars(select(Contact).where(Contact.id.in_(ids)))) if ids else []
+    return [(v, found[v.id]) for v in views_for(db, rows)]
+
+
+def mark_not_duplicate(db: Session, contact_id: int, other_id: int, *, actor: Actor = TEAM) -> None:
+    """"Not the same person": the pair is never suggested again."""
+    from sales0.db.models import ContactDistinctPair
+
+    a, b = sorted((_get(db, contact_id).id, _get(db, other_id).id))
+    if a == b:
+        raise invalid("merge_self", "Choose two different contacts.")
+    if frozenset((a, b)) not in _distinct_pairs(db, a):
+        db.add(ContactDistinctPair(contact_a_id=a, contact_b_id=b, created_at=now_or(None), created_by=actor.label[:80]))
+        db.flush()
 
 
 def merge_candidates(db: Session, contact_id: int, q: str | None = None, *, limit: int = 20) -> list[ContactView]:
@@ -758,8 +881,10 @@ def merge(db: Session, keep_id: int, drop_id: int, *, actor: Actor = TEAM, now: 
     for ln in list(db.scalars(select(ContactLink).where(ContactLink.contact_id == drop.id))):
         mine = keep_links.get((ln.entity_type, ln.entity_id))
         if mine is not None:
-            if not mine.role and ln.role:
-                mine.role = ln.role
+            roles = [r.strip() for r in f"{mine.role or ''},{ln.role or ''}".split(",") if r.strip()]
+            combined = ", ".join(dict.fromkeys(roles)) or None  # both roles kept: one person, e.g. "buyer, author"
+            if combined != mine.role and (combined is None or len(combined) <= ContactLink.role.type.length):
+                mine.role = combined
             db.delete(ln)
         else:
             ln.contact_id = keep.id
@@ -781,7 +906,7 @@ def merge(db: Session, keep_id: int, drop_id: int, *, actor: Actor = TEAM, now: 
         line = f"Also on LinkedIn: {slug_url or slug}"
         if line not in (keep.notes or ""):
             keep.notes = (keep.notes + "\n\n" + line) if keep.notes else line
-    for attr in ("full_name", "email", "phone", "title", "company_id"):
+    for attr in ("full_name", "email", "phone", "title", "location", "company_id"):
         if not getattr(keep, attr) and getattr(drop, attr):
             setattr(keep, attr, getattr(drop, attr))
     if drop.notes:
@@ -806,6 +931,7 @@ def merge(db: Session, keep_id: int, drop_id: int, *, actor: Actor = TEAM, now: 
 __all__ = [
     "add_email", "add_phone", "remove_email", "remove_phone", "set_primary_email", "set_primary_phone", "update_email",
     "update_phone",
-    "add_tag", "find_duplicates", "merge_candidates", "resolve_id", "get_contact", "link", "list_contacts", "list_tags", "merge", "remove_tag",
+    "add_tag", "find_duplicates", "mark_not_duplicate", "merge_all_company_duplicates", "merge_candidates",
+    "merge_company_duplicates", "possible_duplicates", "resolve_id", "get_contact", "link", "list_contacts", "list_tags", "merge", "remove_tag",
     "update_contact", "upsert", "upsert_row", "views_for",
 ]

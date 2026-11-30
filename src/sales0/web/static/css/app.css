@@ -788,3 +788,20 @@ details.inline-edit[open] { padding: var(--space-2) 0; }
 .detail-list dt { color: var(--color-muted); font-size: var(--font-size-sm); }
 .detail-list dd { margin: 0; overflow-wrap: anywhere; }
 .pre-wrap { white-space: pre-wrap; overflow-wrap: break-word; }
+.card--warn { border-left: 4px solid var(--color-warn, #d97706); }
+
+/* ------------------------------------------------------------------ SMA-67: long sections scroll inside themselves */
+/* Summaries, research, notes, enquiries, follow-ups, people, emails and timelines keep a fixed height with their own
+   scroll bar instead of stretching the whole page. */
+#summary-card > .card__body, #research-card > .card__body, #notes-card > .card__body, #follow-ups > .card__body,
+#company-enquiries > .card__body, #company-people > .card__body, #company-outreach > .card__body,
+#timeline-card > .card__body, #contact-timeline > .card__body, #contact-links > .card__body,
+#enquiry-source > .card__body {
+  max-height: min(34rem, 70vh); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+}
+@media print {
+  #summary-card > .card__body, #research-card > .card__body, #notes-card > .card__body, #follow-ups > .card__body,
+  #company-enquiries > .card__body, #company-people > .card__body, #company-outreach > .card__body,
+  #timeline-card > .card__body, #contact-timeline > .card__body, #contact-links > .card__body,
+  #enquiry-source > .card__body { max-height: none; overflow: visible; }
+}

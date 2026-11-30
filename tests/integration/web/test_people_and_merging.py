@@ -101,3 +101,41 @@ def test_contact_merge_search_and_merge_from_the_contact_page(client: TestClient
     assert resp.status_code == 303 and resp.headers["location"].startswith(f"/contacts/{a}")
     with session_scope() as db:
         assert {e.email for e in contacts.get_contact(db, a).email_items} == {"vik@one.example", "vshah@two.example"}
+
+
+def test_the_system_duplicates_of_one_company_are_merged_with_all_their_details(db_url: str) -> None:
+    """SMA-58: the post's author (no company, LinkedIn profile) and the company's person (e-mail, title) saved
+    separately are merged into one contact holding both."""
+    from sales0.db.models import ContactLink
+    from sales0.services.crm import contacts
+
+    with session_scope() as db:
+        co = companies.get_or_create(db, "Dup Co")
+        pid = prospects.create_manual(db, name="Dup Co").id
+        from sales0.db.models import Prospect
+
+        db.get(Prospect, pid).company_id = co.id
+        author = contacts.upsert(db, full_name="Neha Gupta", linkedin_url="https://www.linkedin.com/in/neha-gupta/")
+        contacts.link(db, author.id, "prospect", pid, "author")
+        db.add(Contact(full_name="Neha Gupta", email="neha@dup.example", title="L&D Head", company_id=co.id, search_text=""))
+        db.flush()
+        assert contacts.merge_company_duplicates(db, co.id) == 1
+        [row] = list(db.scalars(select(Contact).where(Contact.full_name == "Neha Gupta")))
+        assert (row.linkedin_slug, row.email, row.title, row.company_id) == ("in/neha-gupta", "neha@dup.example", "L&D Head", co.id)
+        assert db.scalar(select(ContactLink.role).where(ContactLink.contact_id == row.id, ContactLink.entity_type == "prospect")) == "author"
+        assert contacts.merge_company_duplicates(db, co.id) == 0  # idempotent
+
+
+def test_duplicates_across_companies_are_offered_not_merged(client: TestClient) -> None:
+    from sales0.services.crm import contacts
+
+    with session_scope() as db:
+        a = contacts.upsert(db, full_name="Rohan Mehta", email="rohan@one.example", company_id=companies.get_or_create(db, "One Co").id).id
+        b = contacts.upsert(db, full_name="Rohan Mehta", email="rohan@two.example", company_id=companies.get_or_create(db, "Two Co").id).id
+        assert a != b  # different companies: never merged by the system
+    page = client.get(f"/contacts/{a}").text
+    assert 'id="possible-duplicates"' in page and f'id="possible-dup-{b}"' in page and "Same name" in page
+    assert "Rohan Mehta" in client.get("/contacts/duplicates").text
+    assert client.post(f"/contacts/{a}/not-duplicate", data={"other_id": str(b)}, follow_redirects=False).status_code == 303
+    assert 'id="possible-duplicates"' not in client.get(f"/contacts/{a}").text
+    assert f"/contacts/{b}\"" not in client.get("/contacts/duplicates").text  # no longer offered

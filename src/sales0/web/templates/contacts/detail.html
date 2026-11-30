@@ -7,6 +7,28 @@
 {% block content %}
   <div class="stack">
     {{ flash_banner(flash) }}
+    {% if possible_duplicates %}
+    <section class="card card--warn" id="possible-duplicates" aria-labelledby="dup-title">
+      <div class="card__header"><h2 id="dup-title">Possible duplicate{{ "s" if possible_duplicates|length > 1 }}</h2></div>
+      <div class="card__body stack">
+        <p class="hint">These look like the same person from another enquiry or company. Merge them into this contact, or say they are different people - they will not be suggested again.</p>
+        {% for d, reason in possible_duplicates %}
+          <div class="row" id="possible-dup-{{ d.id }}">
+            <span><a href="/contacts/{{ d.id }}">{{ d.full_name or d.email or "(unnamed)" }}</a>{% if d.company_name %} · {{ d.company_name }}{% endif %}{% if d.email %} · {{ d.email }}{% endif %} <span class="badge">{{ reason }}</span></span>
+            <form class="inline-form" method="post" action="/contacts/merge" hx-post="/contacts/merge" hx-swap="none"
+                  hx-confirm="Merge {{ d.full_name or d.email or 'the other contact' }} (#{{ d.id }}) into {{ c.full_name or c.email or 'this contact' }}? Their e-mails, phones, links and history move here.">
+              <input type="hidden" name="keep_id" value="{{ c.id }}"><input type="hidden" name="drop_id" value="{{ d.id }}"><input type="hidden" name="next" value="/contacts/{{ c.id }}">
+              <button class="btn btn--sm btn--primary" type="submit">Merge into this contact</button>
+            </form>
+            <form class="inline-form" method="post" action="/contacts/{{ c.id }}/not-duplicate">
+              <input type="hidden" name="other_id" value="{{ d.id }}">
+              <button class="btn btn--sm btn--ghost" type="submit">Not the same person</button>
+            </form>
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
     <section class="card" id="contact-header" aria-labelledby="contact-title">
       <div class="card__body record-head">
         <div class="record-head__title"><h1 id="contact-title">{{ c.full_name or c.email or "(unnamed)" }}</h1>

@@ -112,8 +112,32 @@ def contact_page(request: Request, contact_id: PathId, db: Session = Depends(get
     return _page(
         request, db, "contacts/detail.html",
         {"c": contact, "all_tags": contacts_service.list_tags(db), "tag_categories": TAG_CATEGORIES, "merge_q": merge_q,
-         "merge_people": contacts_service.merge_candidates(db, contact.id, merge_q)},
+         "merge_people": contacts_service.merge_candidates(db, contact.id, merge_q),
+         "possible_duplicates": contacts_service.possible_duplicates(db, contact.id)},
     )  # fmt: skip
+
+
+@router.post("/contacts/{contact_id}/not-duplicate", response_model=None)
+def not_duplicate(
+    request: Request,
+    contact_id: PathId,
+    other_id: str = Form(""),
+    db: Session = Depends(get_db),
+    member: TeamMember | None = Depends(get_acting_member_optional),
+) -> Response:
+    """SMA-58: "Not the same person" - the pair is never suggested again."""
+    back = f"/contacts/{contact_id}"
+
+    def run() -> Response:
+        other = opt_int(other_id, "contact")
+        if other is None:
+            raise DomainError("bad_request", "Choose the other contact.", 400)
+        contacts_service.mark_not_duplicate(db, contact_id, other, actor=actor_of(member))
+        if wants_json(request):
+            return envelope_ok({"contact_id": contact_id, "other_id": other})
+        return crm_done(request, back, "Noted: not the same person.")
+
+    return crm_guard(request, back, run, db)
 
 
 @router.get("/contacts/{contact_id}/merge-candidates", response_class=HTMLResponse)
