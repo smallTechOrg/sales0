@@ -837,3 +837,12 @@ details.inline-edit[open] { padding: var(--space-2) 0; }
 .oc-target__row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); }
 .oc-drill-scroll { max-height: 28rem; overflow: auto; }
 .oc-target__input { max-width: 6rem; }
+
+/* ------------------------------------------------------------------ SMA-69 Digest insights */
+.dg-insight { list-style: none; border: 1px solid var(--color-border); border-radius: var(--radius); padding: var(--space-3); margin: 0 0 var(--space-3); display: grid; gap: var(--space-2); }
+.dg-insight__hd { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.dg-label { display: block; font-size: 0.6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-muted); margin-bottom: 2px; }
+.dg-observed { border-left: 3px solid var(--color-border); padding-left: var(--space-3); font-variant-numeric: tabular-nums; }
+.dg-reading { background: var(--color-primary-soft); border-radius: var(--radius); padding: var(--space-2) var(--space-3); }
+.dg-basis { font-size: 0.75rem; }
+.digest-section ul:has(> .dg-insight) { padding-left: 0; }
