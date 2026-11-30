@@ -355,16 +355,21 @@ def _prospect_parts(db: Session, prospect_id: PathId, member: TeamMember | None 
     return p, parts
 
 
+NEXT_FOLLOW_UP_DAYS = 2  # SMA-96: "Create the next follow-up" is offered this many days ahead
+
+
 def _followups_ctx(p: Any, base: str, no_fu: bool, db: Session | None = None, member: TeamMember | None = None) -> dict[str, Any]:
-    """The follow-ups card: open + done reminders, the channel choices and, before the first contact, the planned
-    Follow-up 1 / 2 / Final dates (editable in the Log contact form; they become live reminders when it is saved)."""
+    """The follow-ups card: open + done follow-ups, the channel choices and, before the first contact, the planned
+    Follow-up 1 / 2 / Final dates (editable in the Log contact form; they become live follow-ups when it is saved)."""
     can_act = p.status == "open" and p.lead is None
     needs_contact = can_act and (p.contacted_at is None or bool(p.contacted_estimated))
     info = _draft_info(db, p, member) if db is not None and can_act else {}
     today = _today()
+    from datetime import timedelta as _td
+
     from sales0.config import get_settings as _settings
-    from sales0.services import reminders as reminders_service
     from sales0.services.crm import followup_log
+    from sales0.services.team import members as members_service
 
     auto = _settings().followup_auto_schedule
     return {
@@ -375,7 +380,8 @@ def _followups_ctx(p: Any, base: str, no_fu: bool, db: Session | None = None, me
         "fu_notes": followup_log.notes_for(db, p.id) if db is not None else [],
         "fu_people": followup_log.people_for(db, p.id) if db is not None else [],
         "fu_hows": list(followup_log.HOW_LABELS.items()), "ai_down": _ai_down(db),
-        "reminders": reminders_service.open_for(db, prospect_id=p.id) if db is not None else [],
+        "team": [(m.id, m.name) for m in members_service.list_members(db, include_inactive=False)] if db is not None else [],
+        "me_id": member.id if member is not None else None, "next_default": today + _td(days=NEXT_FOLLOW_UP_DAYS),
         "draft_info": info, "prospect_id": p.id,
         "draft_due_ready": sum(1 for v in p.follow_ups if not v.done and v.due_on <= today and info.get(v.id) is not None and info[v.id].ok),
     }  # fmt: skip
@@ -622,7 +628,7 @@ def prospect_flag(
         else:
             flags_service.clear_flag(db, "prospect", prospect_id, kind, actor=actor)
         if kind == "no_follow_up":
-            return "Marked Do not follow up; reminders cancelled." if turn_on else "Follow-ups allowed again."
+            return "Marked Do not follow up; open follow-ups cancelled." if turn_on else "Follow-ups allowed again."
         return "Flag set." if turn_on else "Flag cleared."
 
     return _prospect_action(request, db, prospect_id, act)
@@ -779,32 +785,43 @@ def prospect_log_contact(
     return _prospect_action(request, db, prospect_id, act)
 
 
-# ---------------------------------------------------------------------- follow-up log + reminders (q23)
+# ---------------------------------------------------------------------- follow-up log (q23) + assigned follow-ups (SMA-96)
+def _member_id(raw: str) -> int | None:
+    text = (raw or "").strip()
+    if text and not text.isdigit():
+        raise DomainError("followup_invalid", "Pick a team member from the list.", 400)
+    return int(text) if text else None
+
+
 @router.post("/pipeline/prospects/{prospect_id}/followup-notes", response_model=None)
 def add_followup_note(
     request: Request, prospect_id: PathId, text: str = Form(""), how: str = Form(""), happened_on: str = Form(""),
-    contact_id: str = Form(""), remind_on: str = Form(""), remind_note: str = Form(""), db: Session = Depends(get_db),
+    contact_id: str = Form(""), next_followup: str = Form(""), remind_on: str = Form(""), remind_on_default: str = Form(""),
+    remind_note: str = Form(""), next_assignee: str = Form(""), db: Session = Depends(get_db),
     member: TeamMember | None = Depends(get_acting_member_optional), llm: LLMClient = Depends(get_llm),
 ) -> Response:
     """The follow-up form. With How picked the form's fields are saved as given (no AI); with How left blank one AI
-    call structures the text (How / Date / Contact / Notes, + a reminder if it asks for one). Any AI failure still
-    saves the note as typed."""
+    call structures the text (How / Date / Contact / Notes, + the next step if it mentions one). Any AI failure still
+    saves the note as typed. SMA-96: "Create the next follow-up" (ticked, two days ahead) adds it as a follow-up."""
     from sales0.services.crm import followup_log
 
     def act() -> str:
         cid = contact_id.strip()
         if cid and not cid.isdigit():
             raise DomainError("followup_invalid", "Pick a person from the list.", 400)
+        wanted = next_followup.strip() in ("1", "on", "true", "yes")
+        day = parse_date(remind_on, label="next follow-up date") if wanted else None
         row = followup_log.add_note(
             db, llm, prospect_id, text, how=how or None, happened_on=parse_date(happened_on, label="follow-up date"),
-            contact_id=int(cid) if cid else None, remind_on=parse_date(remind_on, label="reminder date"), remind_note=remind_note,
-            actor=actor_of(member),
+            contact_id=int(cid) if cid else None, remind_on=day, remind_note=remind_note if wanted else "",
+            next_is_default=wanted and bool(remind_on_default) and remind_on.strip() == remind_on_default.strip(),
+            next_assignee_member_id=_member_id(next_assignee) if wanted else None, next_followup=wanted, actor=actor_of(member),
         )  # fmt: skip
         msg = f"Follow-up logged ({followup_log.HOW_LABELS.get(row.how, 'Other')}, {row.happened_on.strftime('%d %b')})"
-        if row.reminder_id:
-            from sales0.db.models import Reminder
+        if row.follow_up_id:
+            from sales0.db.models import FollowUp
 
-            msg += f"; reminder set for {db.get(Reminder, row.reminder_id).due_on.strftime('%d %b')}"
+            msg += f"; next follow-up {db.get(FollowUp, row.follow_up_id).due_on.strftime('%d %b')}"
         if row.structured_by == "fallback":
             msg += " - saved as typed (the AI was unavailable)"
         return msg + "."
@@ -812,65 +829,79 @@ def add_followup_note(
     return _prospect_action(request, db, prospect_id, act, member=member)
 
 
-@router.post("/pipeline/prospects/{prospect_id}/reminders", response_model=None)
-def add_reminder(
-    request: Request, prospect_id: PathId, due_on: str = Form(""), note: str = Form(""), db: Session = Depends(get_db),
-    member: TeamMember | None = Depends(get_acting_member_optional),
+@router.post("/pipeline/prospects/{prospect_id}/followups", response_model=None)
+def assign_followup(
+    request: Request, prospect_id: PathId, due_on: str = Form(""), assignee: str = Form(""), contact_id: str = Form(""),
+    channel: str = Form(""), note: str = Form(""), reviewer: str = Form(""), review_request: str = Form(""),
+    db: Session = Depends(get_db), member: TeamMember | None = Depends(get_acting_member_optional),
 ) -> Response:
-    from sales0.db.models import Prospect
-    from sales0.services import reminders as reminders_service
+    """SMA-96: Assign a follow-up - who does it, with whom, how, when, notes; optionally reviewed by someone first."""
 
     def act() -> str:
-        p = db.get(Prospect, prospect_id)
-        if p is None:
-            raise DomainError("not_found", "That prospect no longer exists.", 404)
-        day = parse_date(due_on, label="reminder date")
-        actor = actor_of(member)
-        r = reminders_service.add(db, subject_type="prospect", subject_id=p.id, due_on=day, note=note, company_id=p.company_id,  # type: ignore[arg-type]
-                                  prospect_id=p.id, created_by=actor.label, owner_member_id=actor.member_id)
-        return f"Reminder set for {r.due_on.strftime('%d %b %Y')}."
+        cid = contact_id.strip()
+        if cid and not cid.isdigit():
+            raise DomainError("followup_invalid", "Pick a person from the list.", 400)
+        day = parse_date(due_on, required=True, label="follow-up date")
+        fu = followups_service.add_custom(
+            db, prospect_id=prospect_id, due_on=day, note=opt_str(note), actor=actor_of(member),  # type: ignore[arg-type]
+            planned_channel=opt_str(channel), assignee_member_id=_member_id(assignee), contact_id=int(cid) if cid else None,
+            reviewer_member_id=_member_id(reviewer), review_request=review_request,
+        )  # fmt: skip
+        who = f" to {fu.assignee_name}" if fu.assignee_name else ""
+        rev = f"; review asked of {fu.reviewer_name}" if fu.review_status == "requested" else ""
+        return f"Follow-up assigned{who} for {fu.due_on:%d %b}{rev}."
 
     return _prospect_action(request, db, prospect_id, act, member=member)
 
 
-def _reminder_response(request: Request, db: Session, row: Any, message: str, next_url: str | None) -> Response:
-    if wants_json(request):
-        return _json({"id": row.id, "due_on": row.due_on.isoformat(), "done": row.done_at is not None})
-    back = next_url or (f"/companies/{row.company_id}" if row.company_id else "/pipeline")
-    if not is_htmx(request):
-        return flash_redirect(back, message)
-    parts: list[tuple[str, dict[str, Any]]] = [("pipeline/_due.html", {"due": followups_service.list_due(db)})]
-    if row.prospect_id:
-        parts += _prospect_parts(db, row.prospect_id, get_acting_member_optional(request, db))[1]
-    return _fragments(request, parts, message)
-
-
-@router.post("/reminders/{reminder_id}/done", response_model=None)
-def reminder_done(
-    request: Request, reminder_id: PathId, next: str = Form(""), db: Session = Depends(get_db),  # noqa: A002
-    member: TeamMember | None = Depends(get_acting_member_optional),
+@router.post("/pipeline/followups/{follow_up_id}/assign", response_model=None)
+def followup_assign(
+    request: Request, follow_up_id: PathId, assignee: str = Form(""), next: str = Form(""),  # noqa: A002
+    db: Session = Depends(get_db), member: TeamMember | None = Depends(get_acting_member_optional),
 ) -> Response:
-    from sales0.services import reminders as reminders_service
+    next_url = _safe_next(next)
 
     def run() -> Response:
-        row = reminders_service.complete(db, reminder_id, actor=actor_of(member).label)
-        return _reminder_response(request, db, row, "Reminder done.", _safe_back(next, "") or None)
+        who = _member_id(assignee)
+        if who is None:
+            raise DomainError("followup_invalid", "Pick a team member from the list.", 400)
+        fu = followups_service.assign(db, follow_up_id, who, actor=actor_of(member))
+        return _followup_response(request, db, fu, f"Follow-up assigned to {fu.assignee_name}.", next_url)
 
-    return crm_guard(request, "/pipeline", run, db)
+    return crm_guard(request, next_url or "/pipeline", run, db)
 
 
-@router.post("/reminders/{reminder_id}/snooze", response_model=None)
-def reminder_snooze(
-    request: Request, reminder_id: PathId, due_on: str = Form(""), next: str = Form(""), db: Session = Depends(get_db),  # noqa: A002
+@router.post("/pipeline/followups/{follow_up_id}/review-request", response_model=None)
+def followup_review_request(
+    request: Request, follow_up_id: PathId, reviewer: str = Form(""), review_request: str = Form(""),
+    next: str = Form(""), db: Session = Depends(get_db),  # noqa: A002
     member: TeamMember | None = Depends(get_acting_member_optional),
 ) -> Response:
-    from sales0.services import reminders as reminders_service
+    next_url = _safe_next(next)
 
     def run() -> Response:
-        row = reminders_service.snooze(db, reminder_id, parse_date(due_on, label="new date"))  # type: ignore[arg-type]
-        return _reminder_response(request, db, row, f"Reminder moved to {row.due_on.strftime('%d %b')}.", _safe_back(next, "") or None)
+        who = _member_id(reviewer)
+        if who is None:
+            raise DomainError("followup_invalid", "Pick who should review it.", 400)
+        fu = followups_service.request_review(db, follow_up_id, who, review_request, actor=actor_of(member))
+        return _followup_response(request, db, fu, f"Review asked of {fu.reviewer_name}.", next_url)
 
-    return crm_guard(request, "/pipeline", run, db)
+    return crm_guard(request, next_url or "/pipeline", run, db)
+
+
+@router.post("/pipeline/followups/{follow_up_id}/review", response_model=None)
+def followup_review(
+    request: Request, follow_up_id: PathId, decision: str = Form(""), note: str = Form(""), next: str = Form(""),  # noqa: A002
+    db: Session = Depends(get_db), member: TeamMember | None = Depends(get_acting_member_optional),
+) -> Response:
+    next_url = _safe_next(next)
+
+    def run() -> Response:
+        fu = followups_service.review(db, follow_up_id, decision, note, actor=actor_of(member))
+        msg = "Approved - only the sent date is left to log." if fu.review_status == "approved" else "Sent back with your changes."
+        return _followup_response(request, db, fu, msg, next_url)
+
+    return crm_guard(request, next_url or "/pipeline", run, db)
 
 
 # ---------------------------------------------------------------------- follow-up done / snooze
@@ -900,6 +931,7 @@ def followup_done(
     follow_up_id: PathId,
     note: str = Form(""),
     channel: str = Form(""),
+    done_on: str = Form(""),
     next: str = Form(""),  # noqa: A002
     db: Session = Depends(get_db),
     member: TeamMember | None = Depends(get_acting_member_optional),
@@ -907,7 +939,8 @@ def followup_done(
     next_url = _safe_next(next)
 
     def run() -> Response:
-        fu = followups_service.complete(db, follow_up_id, actor=actor_of(member), note=opt_str(note), channel=opt_str(channel))
+        fu = followups_service.complete(db, follow_up_id, actor=actor_of(member), note=opt_str(note), channel=opt_str(channel),
+                                        done_on=parse_date(done_on, label="sent date"))  # type: ignore[arg-type]
         how = f" via {fu.channel_label}" if fu.channel_label else ""
         return _followup_response(request, db, fu, f"Follow-up done{how}.", next_url)
 

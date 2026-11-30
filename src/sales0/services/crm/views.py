@@ -42,12 +42,24 @@ class FollowUpView(_View):
     planned_channel_label: str = "Email"
     draft_message_id: int | None = None  # the pending follow-up email draft for it, if any (q16)
     draft_state: str | None = None
+    # SMA-96: who does it, with whom, and its review
+    company_id: int | None = None
+    assignee_member_id: int | None = None
+    assignee_name: str | None = None
+    contact_id: int | None = None
+    contact_name: str | None = None
+    created_by_name: str | None = None
+    review_status: str | None = None  # requested | approved | changes
+    reviewer_member_id: int | None = None
+    reviewer_name: str | None = None
+    review_request: str | None = None
+    review_note: str | None = None
 
 
 class DuePanel(_View):
     due_today: list[FollowUpView] = Field(default_factory=list)
     overdue: list[FollowUpView] = Field(default_factory=list)
-    reminders: list[Any] = Field(default_factory=list)  # q23: due ``reminders`` rows (services.reminders.ReminderView)
+    reviews: list[FollowUpView] = Field(default_factory=list)  # SMA-96: follow-ups waiting for this person's review
 
 
 class TimelineItemView(_View):

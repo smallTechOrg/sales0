@@ -1,6 +1,6 @@
 """The free-text follow-up log: a person types what happened ("Called Priya, she wants the deck, call back Tuesday");
-ONE small AI call structures it into How / Date / Contact / Notes (+ an optional reminder), and the entry is added to
-the prospect's log. A reminder asked for in the text becomes a ``reminders`` row (Due panel). Nothing is
+ONE small AI call structures it into How / Date / Contact / Notes (+ an optional next step), and the entry is added to
+the prospect's log. A next step asked for in the text becomes a follow-up (SMA-96: there are no separate reminders). Nothing is
 pre-scheduled. When the AI is unavailable the note is still saved as typed (``structured_by = 'fallback'``).
 
 First contact: a note on a prospect that is still New moves it to Contacted (channel = the note's How).
@@ -24,7 +24,6 @@ from sales0.errors import DomainError
 from sales0.llm import LLMClient, LLMError, get_llm_client
 from sales0.llm.client import StructuredRequest
 from sales0.logging import get_logger
-from sales0.services import reminders
 from sales0.services._common import clip, not_found, now_or
 from sales0.services.crm import timeline
 from sales0.services.crm.actor import TEAM, Actor
@@ -86,7 +85,7 @@ class NoteView:
     contact_id: int | None
     notes: str
     raw_text: str
-    reminder_on: date | None
+    next_on: date | None  # SMA-96: the next follow-up this entry created
     actor: str
     created_at: datetime
     structured_by: str
@@ -156,12 +155,17 @@ def structure(db: Session, llm: LLMClient | None, text: str, *, today: date, peo
 def add_note(
     db: Session, llm: LLMClient | None, prospect_id: int, text: str, *, how: str | None = None, happened_on: date | None = None,
     contact_id: int | None = None, remind_on: date | None = None, remind_note: str = "", actor: Actor = TEAM,
-    now: datetime | None = None,
+    now: datetime | None = None, next_is_default: bool = False, next_assignee_member_id: int | None = None,
+    next_followup: bool | None = None,
 ) -> FollowUpNote:
     """Add ``text`` to the prospect's follow-up log (flushed; the caller commits).
 
     When the person picked How on the form, the form's fields are used as given and NO AI call is made (this works
-    while the AI is down). Otherwise the AI structures the text; any field the person did fill in still wins."""
+    while the AI is down). Otherwise the AI structures the text; any field the person did fill in still wins.
+
+    SMA-96: ``remind_on`` is the date of the NEXT follow-up (a follow-up, assigned to ``next_assignee_member_id`` or the
+    person logging). The form offers it ticked, two days ahead (``next_is_default``): a date the note itself mentions
+    ("call again next Tuesday") wins over that default, a date the person picked wins over the note."""
     raw = (text or "").replace("\r\n", "\n").strip()
     if len(raw) < 3:
         raise DomainError("followup_invalid", "Write what happened (a few words is enough).", 400)
@@ -180,7 +184,7 @@ def add_note(
     if happened_on is not None and happened_on > today:
         raise DomainError("followup_invalid", "The follow-up date cannot be in the future.", 400)
     if remind_on is not None and remind_on < today:
-        raise DomainError("followup_invalid", "The reminder date must be today or later.", 400)
+        raise DomainError("followup_invalid", "The next follow-up date must be today or later.", 400)
     picked_contact = ""
     if contact_id is not None:
         picked_contact = next((n for i, n in people if i == contact_id), "")
@@ -204,23 +208,29 @@ def add_note(
                 parsed.how, parsed.contact, parsed.notes or clip(raw, 1000), parsed.remind_note, "ai")
         happened = happened_on or happened
         contact = picked_contact or contact
+        if remind_on is not None and not (next_is_default and new_remind is not None):
+            new_remind = remind_on
         if remind_on is not None:
-            new_remind, new_remind_note = remind_on, remind_note or new_remind_note
+            new_remind_note = remind_note or new_remind_note
     how, remind_on, remind_note = new_how, new_remind, new_remind_note
+    if next_followup is False:  # the person unticked "Create the next follow-up": none, whatever the note says
+        remind_on = None
     if contact_id is None:
         contact_id = _match(contact, people)
     if contact_id is not None:
         contact = next(n for i, n in people if i == contact_id)
-    reminder = None
-    if remind_on is not None:
-        reminder = reminders.add(
-            db, subject_type="prospect", subject_id=p.id, due_on=remind_on, note=remind_note or f"Follow up: {notes}"[:300],
-            company_id=p.company_id, prospect_id=p.id, source="follow_up", created_by=actor.label, owner_member_id=actor.member_id,
-            now=stamp,
+    nxt = None
+    if remind_on is not None:  # SMA-96: the next step is a follow-up (there are no separate reminders)
+        from sales0.services.crm import followups
+
+        nxt = followups.add_custom(
+            db, prospect_id=p.id, due_on=remind_on, note=remind_note or f"Follow up: {notes}"[:300], actor=actor, now=stamp,
+            planned_channel=how if how in followups.CHANNEL_LABELS else None, contact_id=contact_id,
+            assignee_member_id=next_assignee_member_id,
         )  # fmt: skip
     row = FollowUpNote(
         prospect_id=p.id, company_id=p.company_id, raw_text=raw, how=how, notes=clip(notes, 1000) or "", happened_on=happened,
-        contact_id=contact_id, contact_name=clip(contact, 200) or None, reminder_id=reminder.id if reminder else None,
+        contact_id=contact_id, contact_name=clip(contact, 200) or None, follow_up_id=nxt.id if nxt else None,
         structured_by=by, actor=actor.label[:80], actor_member_id=actor.member_id, created_at=stamp,
     )  # fmt: skip
     db.add(row)
@@ -230,8 +240,8 @@ def add_note(
         db, subject_type="prospect", subject_id=p.id, kind="note", actor=actor, occurred_at=stamp, prospect_id=p.id,
         company_id=p.company_id,
         body=f"Follow-up ({HOW_LABELS[how]}{who}, {happened.strftime('%d %b')}): {row.notes}"
-        + (f" - reminder {remind_on.strftime('%d %b')}" if remind_on else ""),
-        data={"follow_up_note_id": row.id, "how": how, "contact_id": contact_id, "reminder_id": row.reminder_id},
+        + (f" - next follow-up {remind_on.strftime('%d %b')}" if remind_on else ""),
+        data={"follow_up_note_id": row.id, "how": how, "contact_id": contact_id, "follow_up_id": row.follow_up_id},
     )  # fmt: skip
     if p.status == "open" and p.stage == "new":  # the first logged contact moves the prospect to Contacted
         from sales0.services.crm import prospects
@@ -244,11 +254,11 @@ def add_note(
 def notes_for(db: Session, prospect_id: int, *, limit: int = 50) -> list[NoteView]:
     rows = db.scalars(select(FollowUpNote).where(FollowUpNote.prospect_id == prospect_id)
                       .order_by(FollowUpNote.happened_on.desc(), FollowUpNote.id.desc()).limit(limit)).all()
-    from sales0.db.models import Reminder
+    from sales0.db.models import FollowUp
 
-    due = dict(db.execute(select(Reminder.id, Reminder.due_on).where(Reminder.id.in_([r.reminder_id for r in rows if r.reminder_id] or [-1]))).tuples().all())
+    due = dict(db.execute(select(FollowUp.id, FollowUp.due_on).where(FollowUp.id.in_([r.follow_up_id for r in rows if r.follow_up_id] or [-1]))).tuples().all())
     return [NoteView(id=r.id, happened_on=r.happened_on, how=r.how, how_label=HOW_LABELS.get(r.how, "Other"), contact_name=r.contact_name,
-                     contact_id=r.contact_id, notes=r.notes, raw_text=r.raw_text, reminder_on=due.get(r.reminder_id),
+                     contact_id=r.contact_id, notes=r.notes, raw_text=r.raw_text, next_on=due.get(r.follow_up_id),
                      actor=r.actor, created_at=r.created_at, structured_by=r.structured_by) for r in rows]
 
 

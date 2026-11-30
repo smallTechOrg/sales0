@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from sales0.clock import local_today
 from sales0.config import get_settings
-from sales0.db.models import Flag, FollowUp, Lead, OutreachMessage, Prospect
+from sales0.db.models import Contact, Flag, FollowUp, Lead, OutreachMessage, Prospect, TeamMember
 from sales0.db.models.enums_crm import FOLLOW_UP_CHANNELS
 from sales0.errors import DomainError
 from sales0.services._common import clip, now_or, not_found
@@ -99,8 +99,28 @@ def views_for(db: Session, rows: list[FollowUp], today: date | None = None) -> l
         if lids else {}
     )
     drafts = _draft_map(db, [r.id for r in rows])
-    out = [_view(r, names.get(r.prospect_id, "") if r.prospect_id else lead_names.get(r.lead_id, ""), today) for r in rows]
-    return [v.model_copy(update={"draft_message_id": drafts[v.id][0], "draft_state": drafts[v.id][1]}) if v.id in drafts else v for v in out]
+    member_ids = {m for r in rows for m in (r.assignee_member_id, r.reviewer_member_id, r.created_by_member_id) if m}
+    members = dict(db.execute(select(TeamMember.id, TeamMember.name).where(TeamMember.id.in_(member_ids))).all()) if member_ids else {}
+    cids = {r.contact_id for r in rows if r.contact_id}
+    people = dict(db.execute(select(Contact.id, func.coalesce(Contact.full_name, Contact.email)).where(Contact.id.in_(cids))).all()) if cids else {}
+    pids_all = pids | set(db.scalars(select(Lead.prospect_id).where(Lead.id.in_(lids)))) if lids else pids
+    company_of = dict(db.execute(select(Prospect.id, Prospect.company_id).where(Prospect.id.in_(pids_all))).all()) if pids_all else {}
+    lead_prospect = dict(db.execute(select(Lead.id, Lead.prospect_id).where(Lead.id.in_(lids))).all()) if lids else {}
+    out = []
+    for r in rows:
+        v = _view(r, names.get(r.prospect_id, "") if r.prospect_id else lead_names.get(r.lead_id, ""), today)
+        extra = {
+            "company_id": company_of.get(r.prospect_id or lead_prospect.get(r.lead_id)),
+            "assignee_member_id": r.assignee_member_id, "assignee_name": members.get(r.assignee_member_id),
+            "contact_id": r.contact_id, "contact_name": people.get(r.contact_id),
+            "created_by_name": members.get(r.created_by_member_id),
+            "review_status": r.review_status, "reviewer_member_id": r.reviewer_member_id,
+            "reviewer_name": members.get(r.reviewer_member_id), "review_request": r.review_request, "review_note": r.review_note,
+        }  # fmt: skip
+        if r.id in drafts:
+            extra.update({"draft_message_id": drafts[r.id][0], "draft_state": drafts[r.id][1]})
+        out.append(v.model_copy(update=extra))
+    return out
 
 
 def refresh_next(db: Session, prospect_id: int) -> None:
@@ -198,32 +218,56 @@ def list_due(db: Session, *, today: date | None = None, member_id: int | None = 
 
     # SMA-57: highest priority first, then the oldest due date
     stmt = _due_query(today).order_by(priority.rank_order(priority.of_prospect()), FollowUp.due_on, FollowUp.id)
-    if member_id is not None:
-        stmt = stmt.where(Prospect.actor_member_id == member_id)
+    if member_id is not None:  # SMA-96: theirs = assigned to them, or unassigned on a prospect they work on
+        stmt = stmt.where((FollowUp.assignee_member_id == member_id)
+                          | (FollowUp.assignee_member_id.is_(None) & (Prospect.actor_member_id == member_id)))
     views = views_for(db, list(db.scalars(stmt)), today)
-    from sales0.services import reminders
-
     return DuePanel(due_today=[v for v in views if v.due_on == today], overdue=[v for v in views if v.due_on < today],
-                    reminders=reminders.due(db, today=today, member_id=member_id))
+                    reviews=reviews_waiting(db, member_id=member_id, today=today))
+
+
+def reviews_waiting(db: Session, *, member_id: int | None = None, today: date | None = None) -> list[FollowUpView]:
+    """SMA-96: open follow-ups whose review was asked for (of ``member_id``, else everyone's), oldest request first."""
+    from sales0.services.crm import priority
+
+    stmt = (select(FollowUp).outerjoin(Lead, Lead.id == FollowUp.lead_id)
+            .join(Prospect, Prospect.id == func.coalesce(FollowUp.prospect_id, Lead.prospect_id))
+            .where(*_OPEN, FollowUp.review_status == "requested"))  # fmt: skip
+    if member_id is not None:
+        stmt = stmt.where(FollowUp.reviewer_member_id == member_id)
+    rows = list(db.scalars(stmt.order_by(priority.rank_order(priority.of_prospect()), FollowUp.updated_at, FollowUp.id)))
+    return views_for(db, rows, today)
 
 
 def due_count(db: Session, *, today: date | None = None) -> int:
-    """Due follow-ups + due reminders (the Pipeline nav badge)."""
-    from sales0.services import reminders
-
+    """Due follow-ups (the Pipeline nav badge)."""
     today = today or _today()
-    return int(db.scalar(select(func.count()).select_from(_due_query(today).subquery())) or 0) + reminders.due_count(db, today=today)
+    return int(db.scalar(select(func.count()).select_from(_due_query(today).subquery())) or 0)
 
 
 def complete(
     db: Session, follow_up_id: int, *, actor: Actor = TEAM, note: str | None = None, channel: str | None = None,
-    now: datetime | None = None,
+    now: datetime | None = None, done_on: date | None = None,
 ) -> FollowUpView:
-    """Mark done, recording HOW (``channel``) and a note; an auto reminder moves the prospect to its stage."""
+    """Mark done, recording HOW (``channel``) and a note. SMA-96: an approved review already holds the notes, so only
+    the sent date is needed - the planned channel and the review's note are used when none are given."""
     f = _get(db, follow_up_id)
+    if f.review_status == "requested" and f.done_at is None and f.cancelled_at is None:
+        raise DomainError("followup_in_review", "This follow-up is waiting for its review - it can be done once approved.", 409)
+    if f.review_status == "approved":
+        channel = channel or f.planned_channel
+        note = note or f.review_note
     channel = check_channel(channel)
     note = (note or "").strip() or None
     stamp = now_or(now)
+    if done_on is not None:
+        if done_on > _today(now):
+            raise DomainError("followup_invalid", "The sent date cannot be in the future.", 400)
+        from datetime import time as _time
+
+        from sales0.clock import ensure_utc
+
+        stamp = ensure_utc(datetime.combine(done_on, _time(12, 0), tzinfo=get_settings().tz)) if done_on != _today(now) else stamp
     if f.done_at is None and f.cancelled_at is None:
         f.done_at, f.done_actor, f.updated_at, f.channel = stamp, actor.label[:80], stamp, channel
         if note:
@@ -343,7 +387,12 @@ def stop_drafts(db: Session, follow_up_ids: list[int], why: str, *, now: datetim
 def add_custom(
     db: Session, *, prospect_id: int | None = None, lead_id: int | None = None, due_on: date, note: str | None = None,
     actor: Actor = TEAM, now: datetime | None = None, planned_channel: str | None = None,
+    assignee_member_id: int | None = None, contact_id: int | None = None, reviewer_member_id: int | None = None,
+    review_request: str | None = None,
 ) -> FollowUpView:
+    """A follow-up on a date (SMA-96: the only kind of "do this later" - there are no separate reminders). It is
+    assigned to ``assignee_member_id`` (default: whoever adds it), optionally with a contact, and optionally sent for
+    review first (``reviewer_member_id`` + what to review)."""
     if (prospect_id is None) == (lead_id is None):
         raise ValueError("add_custom needs exactly one of prospect_id / lead_id")
     if not isinstance(due_on, date) or isinstance(due_on, datetime) or not (2000 <= due_on.year <= 2100):
@@ -353,13 +402,89 @@ def add_custom(
     if lead_id is not None and db.get(Lead, lead_id) is None:
         raise not_found()
     stamp = now_or(now)
+    _check_member(db, assignee_member_id)
+    _check_member(db, reviewer_member_id)
+    if contact_id is not None and db.get(Contact, contact_id) is None:
+        raise not_found()
     f = FollowUp(prospect_id=prospect_id, lead_id=lead_id, kind="custom", due_on=due_on, note=clip(note, 300), auto=False,
-                 created_at=stamp, updated_at=stamp, planned_channel=check_channel(planned_channel) or DEFAULT_PLANNED_CHANNEL)
+                 created_at=stamp, updated_at=stamp, planned_channel=check_channel(planned_channel) or DEFAULT_PLANNED_CHANNEL,
+                 assignee_member_id=assignee_member_id or actor.member_id, contact_id=contact_id,
+                 created_by_member_id=actor.member_id)  # fmt: skip
     db.add(f)
     db.flush()
-    _event(db, f, "follow_up_added", f"Follow-up added for {due_on.isoformat()}" + (f": {note.strip()}" if note and note.strip() else ""), actor, now)
+    who = db.get(TeamMember, f.assignee_member_id) if f.assignee_member_id else None
+    _event(db, f, "follow_up_added", f"Follow-up added for {due_on.isoformat()}" + (f", assigned to {who.name}" if who else "")
+           + (f": {note.strip()}" if note and note.strip() else ""), actor, now,
+           data={"assignee_member_id": f.assignee_member_id})  # fmt: skip
+    if reviewer_member_id:
+        request_review(db, f.id, reviewer_member_id, review_request or "", actor=actor, now=now)
     if prospect_id is not None:
         refresh_next(db, prospect_id)
+    return views_for(db, [f], _today(now))[0]
+
+
+def _check_member(db: Session, member_id: int | None) -> None:
+    if member_id is not None:
+        m = db.get(TeamMember, member_id)
+        if m is None or not m.active:
+            raise DomainError("followup_invalid", "Choose an active team member.", 400)
+
+
+def _open(db: Session, follow_up_id: int) -> FollowUp:
+    f = _get(db, follow_up_id)
+    if f.done_at is not None or f.cancelled_at is not None:
+        raise DomainError("followup_closed", "That follow-up is already done.", 409)
+    return f
+
+
+def assign(db: Session, follow_up_id: int, member_id: int, *, actor: Actor = TEAM, now: datetime | None = None) -> FollowUpView:
+    """SMA-96: give the follow-up to someone else (it shows in their Inbox and due list)."""
+    f = _open(db, follow_up_id)
+    _check_member(db, member_id)
+    if f.assignee_member_id != member_id:
+        f.assignee_member_id, f.updated_at = member_id, now_or(now)
+        db.flush()
+        _event(db, f, "note", f"Follow-up assigned to {db.get(TeamMember, member_id).name}", actor, now,
+               data={"system": True, "assignee_member_id": member_id})  # fmt: skip
+    return views_for(db, [f], _today(now))[0]
+
+
+def request_review(db: Session, follow_up_id: int, reviewer_member_id: int, request: str, *, actor: Actor = TEAM,
+                   now: datetime | None = None) -> FollowUpView:  # fmt: skip
+    """SMA-96: before it is done, someone reviews it - approves a message, gathers information ("send me the live URL"),
+    or gives the go-ahead. ``request`` says what to review."""
+    f = _open(db, follow_up_id)
+    _check_member(db, reviewer_member_id)
+    text = " ".join((request or "").split())
+    if not text:
+        raise DomainError("followup_invalid", "Say what to review (the message, the information needed, or what to approve).", 400)
+    f.review_status, f.reviewer_member_id, f.review_request = "requested", reviewer_member_id, text[:1000]
+    f.review_note, f.reviewed_at, f.updated_at = None, None, now_or(now)
+    db.flush()
+    _event(db, f, "note", f"Review asked of {db.get(TeamMember, reviewer_member_id).name}: {text[:200]}", actor, now,
+           data={"system": True, "review": "requested", "reviewer_member_id": reviewer_member_id})  # fmt: skip
+    return views_for(db, [f], _today(now))[0]
+
+
+def review(db: Session, follow_up_id: int, decision: str, note: str, *, actor: Actor = TEAM,
+           now: datetime | None = None) -> FollowUpView:  # fmt: skip
+    """SMA-96: the reviewer answers - ``approve`` (with the approved message / information, so the person doing it only
+    logs the sent date) or ``changes`` (what to change; they can ask for a review again)."""
+    f = _open(db, follow_up_id)
+    if f.review_status != "requested":
+        raise DomainError("followup_invalid", "No review was asked for on this follow-up.", 409)
+    if decision not in ("approve", "changes"):
+        raise DomainError("followup_invalid", "Approve it, or send it back with what to change.", 400)
+    text = " ".join((note or "").split())
+    if decision == "changes" and not text:
+        raise DomainError("followup_invalid", "Say what should change.", 400)
+    stamp = now_or(now)
+    f.review_status = "approved" if decision == "approve" else "changes"
+    f.review_note, f.reviewed_at, f.updated_at = (text[:1000] or None), stamp, stamp
+    db.flush()
+    verb = "approved" if decision == "approve" else "sent back"
+    _event(db, f, "note", f"Review {verb}" + (f": {text[:200]}" if text else ""), actor, now,
+           data={"system": True, "review": f.review_status})
     return views_for(db, [f], _today(now))[0]
 
 
@@ -407,7 +532,7 @@ def for_lead(db: Session, lead_id: int, *, today: date | None = None) -> list[Fo
 
 
 __all__ = [
-    "AUTO_KINDS", "CHANNEL_LABELS", "add_custom", "cancel_open", "check_channel", "complete", "complete_up_to", "due_count",
+    "AUTO_KINDS", "CHANNEL_LABELS", "add_custom", "assign", "request_review", "review", "reviews_waiting", "cancel_open", "check_channel", "complete", "complete_up_to", "due_count",
     "for_lead", "for_prospect", "list_due", "plan", "refresh_next", "schedule_for_contact", "set_planned_channel", "snooze",
     "stop_drafts", "views_for",
 ]

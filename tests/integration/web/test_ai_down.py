@@ -1,5 +1,5 @@
 """The AI being down is detected and shown (banner, Health page, follow-up form), and the follow-up form always works:
-How / When / Who / Notes / reminder are saved as filled in with no AI call, and any AI failure still keeps the note."""
+How / When / Who / Notes / next follow-up are saved as filled in with no AI call, and any AI failure still keeps the note."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sales0.clock import local_today
 from sales0.config import get_settings, reset_settings
 from sales0.db.engine import session_scope
-from sales0.db.models import Contact, FollowUpNote, LlmCall, Prospect, Reminder
+from sales0.db.models import Contact, FollowUp, FollowUpNote, LlmCall, Prospect
 from sales0.llm import LLMAuthError, LLMBadResponse, health
 from sales0.llm.client import StructuredRequest
 from sales0.services import ai_status
@@ -122,15 +122,15 @@ def test_form_with_how_saves_as_filled_in_without_the_ai(keyed: None) -> None:
             assert el in page
         r = c.post(f"/pipeline/prospects/{pid}/followup-notes", headers=HX, data={
             "how": "whatsapp", "happened_on": when.isoformat(), "contact_id": str(contact_id), "text": "Sent the deck on WhatsApp",
-            "remind_on": remind.isoformat(), "remind_note": "Ask about the deck"})
+            "next_followup": "1", "remind_on": remind.isoformat(), "remind_note": "Ask about the deck"})
         assert r.status_code == 200 and "Follow-up logged (WhatsApp," in unescape(r.text)
     assert llm.requests == []  # no AI call at all
     with session_scope() as db:
         note = db.scalar(select(FollowUpNote))
         assert (note.how, note.happened_on, note.contact_id, note.contact_name, note.structured_by) == (
             "whatsapp", when, contact_id, "Priya Menon", "person")
-        rem = db.get(Reminder, note.reminder_id)
-        assert rem.due_on == remind and rem.note == "Ask about the deck"
+        nxt = db.get(FollowUp, note.follow_up_id)  # SMA-96: the next step is a follow-up
+        assert nxt.due_on == remind and nxt.note == "Ask about the deck" and nxt.planned_channel == "whatsapp"
 
 
 @pytest.mark.parametrize("exc", [LLMAuthError("rejected"), LLMBadResponse(CREDITS)])
