@@ -87,8 +87,7 @@ def _company_of(pid: int) -> int:
 def test_empty_pipeline_page_has_every_empty_state(web: TestClient) -> None:
     html = web.get("/pipeline").text
     main = _main(html)
-    assert 'id="pipeline-tabs"' in main and 'id="due-today"' in main and 'aria-live="polite"' in main
-    assert "Nothing due today." in main
+    assert 'id="pipeline-tabs"' in main and 'id="due-today"' not in main  # follow-ups due live on the Inbox now
     assert "No accepted enquiries yet" in main  # the default tab is Enquiries
     for tab in ("Enquiries", "Prospects", "Leads", "Customers"):
         assert tab in main
@@ -239,28 +238,26 @@ def test_invalid_stage_is_an_error_toast_or_flash(web: TestClient) -> None:
     assert 'flash--error' in web.get(f"/companies/{cid}").text
 
 
-def test_due_today_panel_done_snooze_and_open(web: TestClient) -> None:
+def test_due_follow_ups_are_on_the_inbox_not_the_pipeline(web: TestClient) -> None:
     pid = _prospect()
     today = _today()
     with session_scope() as db:
         today_fu = followups.add_custom(db, prospect_id=pid, due_on=today, note="Send the agenda")
         past_fu = followups.add_custom(db, prospect_id=pid, due_on=today - timedelta(days=2), note="Chase the quote")
-    html = web.get("/pipeline").text
-    assert 'id="due-badge"' in html  # nav badge while follow-ups are due
-    due = html.split('id="due-today"', 1)[1].split("</section>", 1)[0]
-    assert "Send the agenda" in due and "Chase the quote" in due
-    assert "Overdue (1)" in due and "Due today (1)" in due and "due-row--overdue" in due
-    assert f'href="/pipeline/prospects/{pid}"' in due and "Nothing due today." not in due
+    board = web.get("/pipeline").text
+    assert 'id="due-badge"' in board  # the nav badge (on Inbox) still counts them
+    assert 'id="due-today"' not in board and "Send the agenda" not in board  # no follow-up panel on the pipeline
+    due = web.get("/home").text.split('id="home-followups"', 1)[1].split("</section>", 1)[0]
+    assert "Send the agenda" in due and "Chase the quote" in due and "due-row--overdue" in due
 
-    done = _post(web, f"/pipeline/followups/{today_fu.id}/done", {"next": "/pipeline"}, hx=True)
-    assert done.status_code == 200 and "Follow-up done." in done.text
-    assert "Send the agenda" not in done.text.split('id="due-today"', 1)[1].split("</section>", 1)[0]
+    done = _post(web, f"/pipeline/followups/{today_fu.id}/done", {"next": "/home"}, hx=True)
+    assert done.status_code == 200 and "Follow-up done." in done.text and 'id="due-today"' not in done.text
+    assert "Send the agenda" not in web.get("/home").text
 
     tomorrow = (today + timedelta(days=1)).isoformat()
     snoozed = _post(web, f"/pipeline/followups/{past_fu.id}/snooze", {"due_on": tomorrow}, hx=True)
     assert snoozed.status_code == 200 and "Snoozed until" in snoozed.text
-    after = web.get("/pipeline").text.split('id="due-today"', 1)[1].split("</section>", 1)[0]
-    assert "Nothing due today." in after
+    assert 'id="home-followups"' not in web.get("/home").text
 
     bad = _post(web, f"/pipeline/followups/{past_fu.id}/snooze", {"due_on": "not-a-date"}, hx=True)
     assert "toast--error" in bad.text
@@ -553,7 +550,7 @@ def test_attacker_controlled_text_is_escaped_everywhere(web: TestClient) -> None
     assert _post(web, f"/pipeline/prospects/{pid}/note", {"body": f"hello {script}"}, hx=True).status_code == 200
     due = (_today()).isoformat()
     _post(web, f"/pipeline/prospects/{pid}/followup", {"due_on": due, "note": f"call {script}"}, hx=True)
-    for path in (f"/pipeline/prospects/{pid}", "/pipeline", "/pipeline?layout=list"):
+    for path in (f"/pipeline/prospects/{pid}", "/home"):  # follow-ups due show on the Inbox
         html = web.get(path).text
         assert script not in html, path
         assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html, path

@@ -121,7 +121,8 @@ def test_log_contact_form_has_a_planned_channel_per_follow_up_and_stores_it(web:
     assert got == {"follow_up_1": "linkedin", "follow_up_2": "email", "final_follow_up": "call"}
 
 
-def test_due_panel_has_the_batch_button_and_per_row_draft(web: TestClient, team: Team) -> None:
+def test_the_inbox_has_the_batch_draft_button(web: TestClient, team: Team) -> None:
     _overdue_prospect(team)
-    html = web.get("/pipeline").text
-    assert 'id="draft-due-panel-form"' in html and "Draft email" in html
+    html = web.get("/home").text
+    assert 'id="draft-due-home-form"' in html and "Draft due follow-ups" in html
+    assert 'id="draft-due-panel-form"' not in web.get("/pipeline").text

@@ -246,10 +246,9 @@ def test_enquiry_to_client_journey_with_sync_contacts_and_import(env: Env, ui: P
     page.fill("#fu-note", "Call the L&D head")
     page.get_by_role("button", name="Add follow-up").click()
     expect(page.locator("#follow-ups")).to_contain_text("Call the L&D head")
-    page.goto(f"{env.base}/pipeline")
-    due = page.locator("#due-today")
+    page.goto(f"{env.base}/home")  # follow-ups due are on the Inbox, not the pipeline
+    due = page.locator("#home-followups")
     expect(due.locator(".due-row")).to_have_count(1)
-    expect(page.locator("#due-group-today")).to_have_count(1)
     expect(due).to_contain_text(prospect_name)
     expect(due).to_contain_text("Call the L&D head")
     # the Due filter on the list finds it too

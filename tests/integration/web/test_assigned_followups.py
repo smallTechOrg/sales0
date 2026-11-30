@@ -66,8 +66,9 @@ def test_review_then_only_the_sent_date_is_logged(client: TestClient, team: dict
     with session_scope() as db:
         fid = db.scalar(select(FollowUp.id).where(FollowUp.prospect_id == team["pid"]))
         assert [v.id for v in followups.reviews_waiting(db, member_id=team["Sai"])] == [fid]
-    board = unescape(client.get("/pipeline").text)
-    assert 'id="due-group-reviews"' in board and "Approve the pricing message" in board
+    inbox = unescape(client.get("/home").text)
+    assert 'id="home-reviews"' in inbox and "Approve the pricing message" in inbox
+    assert "Approve the pricing message" not in unescape(client.get("/pipeline").text)
     # it cannot be done while the review is pending
     r = client.post(f"/pipeline/followups/{fid}/done", headers={"Accept": "application/json"}, data={"channel": "email"})
     assert r.status_code == 409
