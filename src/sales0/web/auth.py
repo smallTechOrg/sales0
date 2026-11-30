@@ -31,7 +31,7 @@ log = get_logger("sales0.auth")
 
 COOKIE = "sales0_session"
 SESSION_PURPOSE = "session"
-OPEN_PATHS = ("/login", "/logout", "/api/health", "/static/", "/set-password/", "/api/worker/")  # plus "/__fixtures/" in fixture mode
+OPEN_PATHS = ("/login", "/logout", "/api/health", "/static/", "/set-password/", "/api/worker/", "/mcp")  # /mcp: bearer-authenticated in routes/mcp.py; plus "/__fixtures/" in fixture mode
 # SMA-8 public front page (routes/public.py). Matched EXACTLY, never as prefixes ("/" would otherwise open everything).
 # "/" itself only renders the landing for an anonymous visitor; the team is still sent on to the gated /inbox.
 PUBLIC_PATHS = frozenset({"/", "/sales-agent", "/robots.txt", "/sitemap.xml"})

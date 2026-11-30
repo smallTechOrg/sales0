@@ -41,6 +41,7 @@ EXEMPT_PREFIX = {
     "/logout": "authentication itself",
     "/set-password/": "authenticated by the one-time token",
     "/api/worker/": "bearer-token API of the laptop worker (SALES0_WORKER_TOKEN); not a member action",
+    "/mcp": "bearer-token read-only MCP endpoint for Zer0 (SALES0_MCP_TOKEN); no writes",
     "/inbox/{enquiry_id}/retry": "re-runs AI triage on an enquiry; no decision",
     "/inbox/retry-failed": "re-runs AI triage on every failed enquiry; no decision",
     "/inbox/skipped/retry-failed": "re-runs AI triage on every failed skipped post; no decision",

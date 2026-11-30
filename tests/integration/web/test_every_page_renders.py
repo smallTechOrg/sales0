@@ -403,7 +403,7 @@ def test_route_list_covers_every_parameter_free_html_get_route(db_url: str) -> N
     html_gets = {
         path
         for path, route in _api_routes(app.routes)
-        if "GET" in route.methods and "{" not in path and not path.startswith("/api/")
+        if "GET" in route.methods and "{" not in path and not path.startswith("/api/") and path != "/mcp"  # /mcp: bearer-only JSON-RPC, 405 on GET
     }
     missing = html_gets - COVERED_PARAMLESS
     assert not missing, f"new page route(s) not covered by test_every_page_renders: {sorted(missing)}"

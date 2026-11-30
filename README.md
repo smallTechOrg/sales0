@@ -416,6 +416,7 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_LLM_PRICE_OUTPUT_USD_PER_MTOK` | float | `0.5` | Output price (USD per 1M tokens) used for the spend estimate. |
 | `SALES0_MODE` | local \| hosted | `local` | `local` (default): today's single-machine app. `hosted`: Cloud Run + PostgreSQL; no scheduler/poller threads, no local-browser runs (a laptop `sales0 worker` scrapes), manual actions run inside the request. Refuses to boot without PostgreSQL, a secret key, an https public base URL, a worker token and a login (see docs/deploy.md). |
 | `SALES0_WORKER_TOKEN` | secret | (secret) | Bearer token shared by the hosted app and the laptop worker (>= 32 chars; `openssl rand -base64 36`). Required in hosted mode and for `sales0 worker`; compared in constant time. |
+| `SALES0_MCP_TOKEN` | secret | (secret) | Bearer token(s) the Zer0 master agent presents to the read-only MCP endpoint `POST /mcp` (comma-separated to rotate; `openssl rand -base64 36`). Unset or empty = the endpoint is disabled and always answers 401. See docs/mcp.md. |
 | `SALES0_AUTO_MIGRATE` | bool | `False` | Create the database if it is missing and run `alembic upgrade head` at boot, under a PostgreSQL advisory lock. For the single hosted instance; leave off locally. |
 | `SALES0_HOSTED_ACTION_BUDGET_S` | int | `240` | Hosted: a manual action stops starting new work after this many seconds and shows 'more remaining, click again' (the Cloud Run request timeout is 900 s). |
 | `SALES0_WORKER_STALE_S` | int | `180` | A run claimed by a worker that has sent no heartbeat for this many seconds is marked lost and can be re-queued. |
@@ -563,6 +564,8 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_DIGEST_AI_SUMMARY` | bool | `True` | One LLM call adds a short summary to the digest. |
 
 <!-- env-docs:end -->
+
+**MCP for Zer0:** a read-only `POST /mcp` endpoint (4 pipeline/CRM tools) is enabled by setting `SALES0_MCP_TOKEN`; see [docs/mcp.md](docs/mcp.md).
 
 ## Deploying on a single server
 
