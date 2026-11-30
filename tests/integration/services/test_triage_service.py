@@ -41,7 +41,7 @@ def test_triage_enquiry_persists_ai_fields_editable_copies_cost_and_history(db_u
     with session_scope() as db:
         e = db.get(Enquiry, eid)
         assert e is not None
-        assert (e.triage_status, e.ai_verdict, e.priority, e.ai_priority) == ("done", "genuine", "high", "high")
+        assert (e.triage_status, e.ai_verdict, e.priority, e.ai_priority) == ("done", "genuine", "medium", "medium")  # SMA-98
         assert e.email is None  # guard: absent from the text
         assert e.offering_id is None and e.ai_offering_id is None  # guard: not in the catalogue
         assert e.company == "Acme Logistics" and e.ai_extraction is not None
@@ -118,7 +118,7 @@ def test_real_haiku_triage_of_p1_extracts_the_buyer_and_records_real_cost(db_url
     assert card.triage_status == "done" and card.ai_verdict == "genuine"
     assert card.email == "training@acmelogistics.example"
     assert card.city and "pune" in card.city.lower()
-    assert card.mode == "offline" and card.priority == "high"
+    assert card.mode == "offline" and card.priority == "medium"  # SMA-98: the AI never sets High
     assert card.ai_reason and 1 <= len(card.ai_reason) <= 160 and "\n" not in card.ai_reason
     rows = _llm_rows(eid)
     assert rows and all(r.input_tokens > 0 and r.output_tokens > 0 for r in rows)
