@@ -26,7 +26,7 @@ from sales0.services import inbox as inbox_service
 from sales0.web.app import create_app
 from tests.integration.web.conftest import make_enquiry, make_keyword, make_run, make_seen_post, set_session, triaged
 
-# (path, key text) — full pages. "/app" follows its redirect to the inbox ("/" is the public landing).
+# (path, key text) — full pages. "/app" follows its redirect to the Inbox (/home, SMA-97; "/" is the public landing).
 STUB_PAGES = {
     "/whatsapp": 5,
 }
@@ -56,6 +56,7 @@ CRM_PAGES = {
     "/metrics?weeks=4&mode=sheet": 'id="secondary-table"',
     "/users": 'id="users-table"',  # Phase 5 accounts (open mode in this fixture: the acting admin may open it)
     "/settings/ai": 'id="ai-settings-form"',  # SMA-48: admin AI provider settings
+    "/home": 'id="home"',  # SMA-97: the Inbox
     "/account": "My account",
     "/sync": "Google Sheet sync",  # S2 builds the page; the nav entry must never 500
 }
@@ -65,7 +66,7 @@ INBOX_PAGES = ("/app", "/inbox?tab=review", "/inbox?tab=accepted", "/inbox?tab=d
 COVERED_PARAMLESS = {"/", "/inbox", "/setup", "/setup/offerings", "/outreach/instructions", "/keywords", "/runs", *STUB_PAGES, "/pipeline", "/leads", "/clients", "/prospects", "/contacts", "/contacts/duplicates", "/companies", "/competitors", "/criteria", "/import",
                     "/sync", "/sync/status", "/login", "/api/pipeline/summary", "/_shell/status-light", "/_shell/banner", "/setup/linkedin/status", "/setup/linkedin/accounts", "/team", "/oauth/google/callback",
                     "/outreach", "/outreach/compose", "/outreach/compose/defaults", "/outreach/compose/contacts", "/outreach/templates", "/outreach/decks",
-                    "/digest", "/suggestions", "/costs", "/schedule", "/tracked", "/replies", "/replies/suppressions", "/metrics", "/users", "/settings/ai", "/account", "/setup/worker",
+                    "/digest", "/suggestions", "/costs", "/schedule", "/tracked", "/replies", "/replies/suppressions", "/metrics", "/users", "/settings/ai", "/home", "/account", "/setup/worker",
                     "/health", "/metrics/analytics",
                     # SMA-8 public front page: covered by test_public_pages.py
                     "/sales-agent", "/app", "/robots.txt", "/sitemap.xml"}
@@ -327,7 +328,7 @@ def test_every_page_renders_200_with_its_key_text(seeded: tuple[TestClient, Stat
         return html
 
     for path in INBOX_PAGES:
-        page(path, "Review inbox")
+        page(path, "Enquiries" if path != "/app" else 'id="home"')
     review = _get(client, "/inbox?tab=review")
     assert 'data-verdict="genuine"' in review, where("/inbox?tab=review")
     assert 'data-review-status="accepted"' in _get(client, "/inbox?tab=accepted"), where("accepted")

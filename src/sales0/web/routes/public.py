@@ -81,8 +81,8 @@ def root(request: Request) -> HTMLResponse:
 @router.get("/app", include_in_schema=False)
 def app_home() -> RedirectResponse:
     """The team's way into the CRM. Not public: with logins on, the gate sends an anonymous visitor to /login
-    (next=/app) and a signed-in member lands on the Review inbox."""
-    return RedirectResponse("/inbox", status_code=303)
+    (next=/app) and a signed-in member lands on their Inbox (SMA-97)."""
+    return RedirectResponse("/home", status_code=303)
 
 
 @router.get("/sales-agent", include_in_schema=False)

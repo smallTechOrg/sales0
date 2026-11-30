@@ -151,7 +151,7 @@ def _fragments(request: Request, parts: list[tuple[str, dict[str, Any]]], messag
 # ---------------------------------------------------------------------- list page
 TABS = ("enquiries", "prospects", "leads", "clients")
 DEFAULT_TAB = "enquiries"
-TAB_LABELS = {"enquiries": "Enquiries", "prospects": "Prospects", "leads": "Leads", "clients": "Customers"}
+TAB_LABELS = {"enquiries": "Enquiry pipeline", "prospects": "Prospects", "leads": "Leads", "clients": "Customers"}
 TAB_HELP = {
     "enquiries": "What is this? Inbound enquiries whose company is still New. Move a company on when you reach out (drag the "
                  "card or press Move…): companies only move when someone moves them. A company is only ever on one board. "
@@ -274,7 +274,7 @@ def _pipeline_ctx(db: Session, raw: dict[str, Any], default_offering: int | None
 
 def _tab_counts(db: Session, offering_id: int | None = None) -> list[tuple[str, str, int]]:
     c = company_pipeline_service.counts(db, offering_id=offering_id)
-    return [("enquiries", "Enquiries", c["enquiries"]), ("prospects", "Prospects", c["prospect"]), ("leads", "Leads", c["lead"]),
+    return [("enquiries", "Enquiry pipeline", c["enquiries"]), ("prospects", "Prospects", c["prospect"]), ("leads", "Leads", c["lead"]),
             ("clients", "Customers", c["client"])]
 
 

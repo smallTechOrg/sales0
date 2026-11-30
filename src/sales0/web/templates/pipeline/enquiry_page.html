@@ -67,7 +67,7 @@
         </form>
         {% endif %}
         <div class="row">
-          <a class="btn btn--sm" href="/inbox?tab={{ 'accepted' if e.review_status == 'accepted' else ('discarded' if e.review_status == 'discarded' else 'review') }}&q={{ (e.requirement_summary or '')[:40]|urlencode }}">Open in Inbox</a>
+          <a class="btn btn--sm" href="/inbox?tab={{ 'accepted' if e.review_status == 'accepted' else ('discarded' if e.review_status == 'discarded' else 'review') }}&q={{ (e.requirement_summary or '')[:40]|urlencode }}">Open in Enquiries</a>
           {% if company %}<a class="btn btn--sm" href="/outreach/compose?enquiry_id={{ e.id }}">Draft from this enquiry</a>{% endif %}
         </div>
         {{ enquiry_edit_form(e, self_url, open=(e.triage_status == "failed" and not e.requirement_summary)) }}

@@ -75,7 +75,7 @@ def _seed_corpus() -> dict[str, int]:
 
 def test_empty_db_shows_setup_guidance_and_zero_counts(client: TestClient) -> None:
     html = unescape(client.get("/inbox").text)
-    assert "<h1>Review inbox</h1>" in html
+    assert "<h1>Enquiries</h1>" in html  # SMA-97: the review of new enquiries
     assert "No enquiries yet. Add keywords and connect LinkedIn in Setup, then press Run now." in html
     assert '<a class="btn btn--primary" href="/setup">Go to Setup</a>' in html
     assert [_count(html, t) for t in ("review", "accepted", "discarded")] == [0, 0, 0]

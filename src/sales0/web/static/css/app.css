@@ -809,3 +809,6 @@ details.inline-edit[open] { padding: var(--space-2) 0; }
 /* SMA-96: assigned follow-ups and their review */
 .fu-next { border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); margin: 0; }
 .fu-review { font-size: var(--font-size-sm); margin-top: var(--space-1); }
+/* SMA-97: the Inbox's insights */
+.insight { padding: var(--space-1) 0; }
+.insight--warn::before { content: "! "; color: var(--color-warn, #d97706); font-weight: 600; }
