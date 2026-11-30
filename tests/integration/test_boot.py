@@ -72,7 +72,7 @@ def test_app_redirects_to_inbox_which_renders_with_assets(client: TestClient) ->
     root = client.get("/app", follow_redirects=False)
     assert root.status_code == 303 and root.headers["location"] == "/home"
     inbox = client.get("/inbox")
-    assert inbox.status_code == 200 and "Review inbox" in inbox.text
+    assert inbox.status_code == 200 and "<h1>Enquiries</h1>" in inbox.text
     assert "/static/css/app.css" in inbox.text and "/static/vendor/htmx.min.js" in inbox.text
     css = client.get("/static/css/app.css")
     assert css.status_code == 200 and "font-family" in css.text
@@ -207,7 +207,7 @@ def test_documented_run_command_boots_and_serves_health(db_url: str, tmp_path: P
         root = httpx.get(f"http://127.0.0.1:{port}/app", timeout=2)
         assert root.status_code == 303 and root.headers["location"] == "/home"
         inbox = httpx.get(f"http://127.0.0.1:{port}/inbox", timeout=5)
-        assert inbox.status_code == 200 and "Review inbox" in inbox.text
+        assert inbox.status_code == 200 and "<h1>Enquiries</h1>" in inbox.text
         assert httpx.get(f"http://127.0.0.1:{port}/static/css/app.css", timeout=2).status_code == 200
     finally:
         proc.terminate()
