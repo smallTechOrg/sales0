@@ -101,6 +101,7 @@ Set by the image / `deploy.sh` (nothing to do by hand):
 | `SALES0_DB_PASSWORD` | secret `sales0-db-password` | role password |
 | `SALES0_SECRET_KEY` | secret `sales0-secret-key` | encrypts Gmail tokens, signs cookies. **Back it up**; losing it makes stored Gmail tokens unreadable |
 | `SALES0_WORKER_TOKEN` | secret `sales0-worker-token` | bearer token of the laptop worker |
+| `SALES0_MCP_TOKEN` | secret `sales0-mcp-token` | bearer token of the read-only `POST /mcp` endpoint Zer0 calls (see [mcp.md](mcp.md)); empty = disabled |
 | `SALES0_APP_PASSWORD` | secret `sales0-app-password` | the first admin's initial password (bootstrap only) |
 | `SALES0_ANTHROPIC_API_KEY`, `SALES0_ANTHROPIC_WORKSPACE_ID` | secrets | Haiku (`claude-haiku-5-5` only) |
 | Google OAuth client JSON | secret `sales0-google-client-secret` (file mount) | per-member Gmail OAuth |

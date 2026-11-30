@@ -71,6 +71,8 @@ class Settings(BaseSettings):
     mode: AppMode = "local"
     # Bearer token the laptop worker presents to /api/worker/*. >= 32 chars (openssl rand -base64 36).
     worker_token: SecretStr | None = None
+    # Bearer token(s) Zer0 presents to POST /mcp (comma-separated for rotation). Unset/empty = endpoint disabled (401).
+    mcp_token: SecretStr | None = None
     # Run pending Alembic migrations (and create the database if it is missing) at boot, under a PostgreSQL
     # advisory lock. Meant for the hosted single instance; locally you run `alembic upgrade head` yourself.
     auto_migrate: bool = False
@@ -595,6 +597,11 @@ class Settings(BaseSettings):
     @property
     def is_sqlite(self) -> bool:
         return self.resolved_database_url.startswith("sqlite")
+
+    @property
+    def mcp_tokens(self) -> list[str]:
+        raw = self.mcp_token.get_secret_value() if self.mcp_token else ""
+        return [t.strip() for t in raw.split(",") if t.strip()]
 
     @property
     def worker_token_value(self) -> str | None:

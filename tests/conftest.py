@@ -92,7 +92,7 @@ TEST_ENV = {
     # "testserver". Tests of the guard itself send an explicit foreign Host or turn this off.
     "SALES0_ALLOW_TESTSERVER_HOST": "true",
 }
-_CLEARED_ENV = ("SALES0_LOG_FILE", "SALES0_HOST", "SALES0_APP_PASSWORD")
+_CLEARED_ENV = ("SALES0_LOG_FILE", "SALES0_HOST", "SALES0_APP_PASSWORD", "SALES0_MCP_TOKEN")
 
 # ----------------------------------------------------------------------- port isolation
 # The user's own sales0. Tests never connect to it (socket guard) and never default to it.

@@ -30,6 +30,7 @@ HELP: dict[str, str] = {
     "llm_price_output_usd_per_mtok": "Output price (USD per 1M tokens) used for the spend estimate.",
     "mode": "`local` (default): today's single-machine app. `hosted`: Cloud Run + PostgreSQL; no scheduler/poller threads, no local-browser runs (a laptop `sales0 worker` scrapes), manual actions run inside the request. Refuses to boot without PostgreSQL, a secret key, an https public base URL, a worker token and a login (see docs/deploy.md).",
     "worker_token": "Bearer token shared by the hosted app and the laptop worker (>= 32 chars; `openssl rand -base64 36`). Required in hosted mode and for `sales0 worker`; compared in constant time.",
+    "mcp_token": "Bearer token(s) the Zer0 master agent presents to the read-only MCP endpoint `POST /mcp` (comma-separated to rotate; `openssl rand -base64 36`). Unset or empty = the endpoint is disabled and always answers 401. See docs/mcp.md.",
     "auto_migrate": "Create the database if it is missing and run `alembic upgrade head` at boot, under a PostgreSQL advisory lock. For the single hosted instance; leave off locally.",
     "hosted_action_budget_s": "Hosted: a manual action stops starting new work after this many seconds and shows 'more remaining, click again' (the Cloud Run request timeout is 900 s).",
     "worker_stale_s": "A run claimed by a worker that has sent no heartbeat for this many seconds is marked lost and can be re-queued.",
