@@ -1,7 +1,7 @@
 """q31 (SMA-58): ``contact_distinct_pairs`` - two contacts a person said are not the same person (never suggested for
 merging again).
 
-Revision ID: q31_contact_distinct_pairs_7c1d4f93
+Revision ID: q31_contact_pairs_7c1d4f93
 Revises: q30_no_ai_high_5b2e8c47
 Create Date: 2026-11-30
 """
@@ -13,7 +13,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "q31_contact_distinct_pairs_7c1d4f93"
+revision: str = "q31_contact_pairs_7c1d4f93"
 down_revision: str | Sequence[str] | None = "q30_no_ai_high_5b2e8c47"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

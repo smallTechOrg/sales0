@@ -13,7 +13,7 @@ from sales0.db.engine import build_engine
 from sales0.db.migrate_check import alembic_config
 from tests.integration.db.test_migration_q17_company_model import NOW, _company, _prospect
 
-PARENT = "q31_contact_distinct_pairs_7c1d4f93"
+PARENT = "q31_contact_pairs_7c1d4f93"
 REV = "q32_assigned_followups_9e4b2a61"
 
 

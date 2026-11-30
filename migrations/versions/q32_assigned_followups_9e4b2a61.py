@@ -12,7 +12,7 @@
   ``reminders`` table is dropped. ``follow_up_notes`` is a leaf table, so its SQLite rebuild fires no ON DELETE.
 
 Revision ID: q32_assigned_followups_9e4b2a61
-Revises: q31_contact_distinct_pairs_7c1d4f93
+Revises: q31_contact_pairs_7c1d4f93
 Create Date: 2026-11-30
 """
 
@@ -25,7 +25,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "q32_assigned_followups_9e4b2a61"
-down_revision: str | Sequence[str] | None = "q31_contact_distinct_pairs_7c1d4f93"
+down_revision: str | Sequence[str] | None = "q31_contact_pairs_7c1d4f93"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
