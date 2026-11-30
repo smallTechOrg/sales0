@@ -161,8 +161,11 @@ def test_no_follow_up_prospects_and_closed_ones_are_excluded_from_due(db) -> Non
 
 def test_member_filter(db) -> None:
     v = _contacted(db)
-    m = h.member(db)
-    assert followups.list_due(db, today=date(2026, 10, 4), member_id=m.id).due_today == []
-    db.get(Prospect, v.id).actor_member_id = m.id
-    db.flush()
+    m, other = h.member(db), h.member(db, "Ravi")
+    # SMA-96/97: a follow-up assigned to nobody yet is on everyone's list (anyone can take it)
     assert len(followups.list_due(db, today=date(2026, 10, 4), member_id=m.id).due_today) == 1
+    for f in db.scalars(select(FollowUp).where(FollowUp.prospect_id == v.id)):
+        f.assignee_member_id = other.id
+    db.flush()
+    assert followups.list_due(db, today=date(2026, 10, 4), member_id=m.id).due_today == []
+    assert len(followups.list_due(db, today=date(2026, 10, 4), member_id=other.id).due_today) == 1
