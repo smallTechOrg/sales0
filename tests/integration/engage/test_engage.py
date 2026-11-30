@@ -1,6 +1,6 @@
 """q23 round: enquiry categories -> company characteristics (Partner / Direct client) set by the AI, Refresh all,
 company offerings (several per company, filters, auto-tag), offering groups, research key people, drafting
-instructions, inbox company links, and the free-text follow-up log with reusable reminders."""
+instructions, inbox company links, and the free-text follow-up log (its next step is a follow-up: SMA-96)."""
 
 from __future__ import annotations
 
@@ -16,9 +16,9 @@ from sqlalchemy import select
 from sales0.clock import local_today
 from sales0.config import get_settings, reset_settings
 from sales0.db.engine import session_scope
-from sales0.db.models import Company, Contact, FollowUp, FollowUpNote, Offering, OfferingGroup, Prospect, Reminder
+from sales0.db.models import Company, Contact, FollowUp, FollowUpNote, Offering, OfferingGroup, Prospect
 from sales0.llm.client import StructuredRequest
-from sales0.services import reminders, text_settings
+from sales0.services import text_settings
 from sales0.services.crm import characteristics, company_offerings, followup_log, prospects
 from sales0.services.crm.actor import Actor
 from sales0.services.research import summary as summary_service
@@ -195,51 +195,46 @@ def test_inbox_company_name_links_to_the_company_page(web: TestClient) -> None:
     assert f'<a href="/companies/{cid}" class="enquiry__company-link">Linky Co</a>' in web.get("/inbox").text
 
 
-# ---------------------------------------------------------------------- follow-up log + reminders
-def test_free_text_follow_up_is_structured_logged_and_sets_a_reminder(web: TestClient) -> None:
+# ---------------------------------------------------------------------- follow-up log -> next follow-up (SMA-96)
+def test_free_text_follow_up_is_structured_logged_and_sets_the_next_follow_up(web: TestClient) -> None:
     pid, cid = _prospect()
+    default = (TODAY() + timedelta(days=2)).isoformat()
     r = web.post(f"/pipeline/prospects/{pid}/followup-notes", headers=HX,
-                 data={"text": "Spoke to priya yesterday on the phone, she liked it, CFO approval needed. call again in 5 days"})
+                 data={"text": "Spoke to priya yesterday on the phone, she liked it, CFO approval needed. call again in 5 days",
+                       "next_followup": "1", "remind_on": default, "remind_on_default": default})
     text = unescape(r.text)
-    assert "Follow-up logged (Call," in text and "reminder set for" in text
+    assert "Follow-up logged (Call," in text and "next follow-up" in text
     with session_scope() as db:
         note = db.scalar(select(FollowUpNote))
         assert (note.how, note.happened_on, note.contact_name) == ("call", TODAY() - timedelta(days=1), "Priya Menon")
         assert note.contact_id is not None and note.structured_by == "ai"
-        rem = db.get(Reminder, note.reminder_id)
-        assert rem.due_on == TODAY() + timedelta(days=5) and rem.prospect_id == pid and rem.company_id == cid
+        fu = db.get(FollowUp, note.follow_up_id)
+        # the date the note mentions wins over the untouched default (two days)
+        assert (fu.kind, fu.due_on, fu.prospect_id, fu.contact_id) == ("custom", TODAY() + timedelta(days=5), pid, note.contact_id)
+        assert fu.note == "Call Priya about CFO approval"
         p = db.get(Prospect, pid)
         assert p.stage == "new" and p.contacted_at is not None  # q25: recorded, the stage is not moved
-        assert db.scalars(select(FollowUp).where(FollowUp.prospect_id == pid)).all() == []  # nothing pre-scheduled
+        assert p.next_follow_up_on == fu.due_on  # visible on the pipeline card
+        fid = fu.id
     page = unescape(web.get(f"/companies/{cid}").text)
-    assert 'id="fu-note-form"' in page and "Priya liked the proposal; needs CFO approval." in page and 'id="fu-reminders"' in page
+    assert 'id="fu-note-form"' in page and "Priya liked the proposal; needs CFO approval." in page and f'id="fu-{fid}"' in page
+    assert 'id="fu-next-on" checked' in page and "reminder" not in page.lower()
     assert 'id="log-contact-form"' not in page  # the old structured Log contact form is gone (auto-schedule off)
 
 
-def test_unstructured_note_is_kept_as_typed_and_reminders_are_reusable(web: TestClient) -> None:
-    pid, cid = _prospect()
+def test_unticked_next_follow_up_creates_none_and_a_picked_date_wins(web: TestClient) -> None:
+    pid, _cid = _prospect()
     web.post(f"/pipeline/prospects/{pid}/followup-notes", headers=HX, data={"text": "nothing structured here, just a thought"})
     with session_scope() as db:
         note = db.scalar(select(FollowUpNote))
-        assert note.how == "other" and note.happened_on == TODAY() and note.reminder_id is None
-        # the module works for any subject: a company-level reminder due today
-        due = reminders.add(db, subject_type="company", subject_id=cid, company_id=cid, due_on=TODAY(), note="Send the deck")
-        overdue = reminders.add(db, subject_type="prospect", subject_id=pid, prospect_id=pid, company_id=cid,
-                                due_on=TODAY() - timedelta(days=2), note="Chase")
-        rid, oid = due.id, overdue.id
-    board = unescape(web.get("/pipeline").text)
-    assert 'id="due-group-reminders"' in board and "Send the deck" in board and "Chase" in board
-    r = web.post(f"/reminders/{rid}/done", headers=HX, data={})
-    assert "Reminder done." in unescape(r.text)
-    r = web.post(f"/reminders/{oid}/snooze", headers=HX, data={"due_on": (TODAY() + timedelta(days=3)).isoformat()})
-    assert "Reminder moved to" in unescape(r.text)
-    with session_scope() as db:
-        assert reminders.due(db) == [] and reminders.due_count(db) == 0
-        assert len(reminders.open_for(db, prospect_id=pid)) == 1
-    r = web.post(f"/pipeline/prospects/{pid}/reminders", headers=HX, data={"due_on": TODAY().isoformat(), "note": "Ping"})
-    assert "Reminder set for" in unescape(r.text)
-    with session_scope() as db:
+        assert note.how == "other" and note.happened_on == TODAY() and note.follow_up_id is None
         assert followup_log.notes_for(db, pid)[0].how_label == "Other"
+    picked = (TODAY() + timedelta(days=9)).isoformat()
+    web.post(f"/pipeline/prospects/{pid}/followup-notes", headers=HX,
+             data={"text": "call again in 5 days", "next_followup": "1", "remind_on": picked,
+                   "remind_on_default": (TODAY() + timedelta(days=2)).isoformat()})
+    with session_scope() as db:
+        assert [f.due_on.isoformat() for f in db.scalars(select(FollowUp).where(FollowUp.prospect_id == pid))] == [picked]
 
 
 def test_follow_up_note_validation(web: TestClient) -> None:

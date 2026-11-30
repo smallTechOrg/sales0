@@ -400,7 +400,7 @@ def test_flag_tracked_and_close_reopen(web: TestClient) -> None:
     assert _post(web, f"/pipeline/prospects/{pid}/stage", {"stage": "contacted"}, hx=True).status_code == 200
 
     flag = _post(web, f"/pipeline/prospects/{pid}/flag", {"kind": "no_follow_up", "on": "true"}, hx=True)
-    assert "flag--no_follow_up" in flag.text and "reminders cancelled" in flag.text
+    assert "flag--no_follow_up" in flag.text and "open follow-ups cancelled" in flag.text
     page = web.get(f"/companies/{cid}").text
     assert "Allow follow-ups again" in page and "No open follow-ups." in page
     assert "flag--no_follow_up" in web.get("/pipeline?tab=prospects").text or "flag--no_follow_up" in page

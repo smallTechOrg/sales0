@@ -32,6 +32,7 @@ from sales0.db.models.enums_crm import (
     FLAG_KINDS,
     FLAG_SOURCES,
     FOLLOW_UP_KINDS,
+    FOLLOW_UP_REVIEW_STATUSES,
     LEAD_OPENED_BY,
     LEAD_STAGES,
     PROSPECT_KINDS,
@@ -209,6 +210,7 @@ class FollowUp(Base):
             "(prospect_id IS NOT NULL AND lead_id IS NULL) OR (prospect_id IS NULL AND lead_id IS NOT NULL)",
             name="one_owner",
         ),
+        in_check("review_status", FOLLOW_UP_REVIEW_STATUSES, "review_status", nullable=True),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -226,6 +228,15 @@ class FollowUp(Base):
     planned_channel: Mapped[str] = mapped_column(String(10), nullable=False, default="email", server_default="email")
     cancelled_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     cancel_reason: Mapped[str | None] = mapped_column(String(80))
+    # SMA-96: who does it, with whom, who asked for it; and an optional review before it is done
+    assignee_member_id: Mapped[int | None] = mapped_column(ForeignKey("team_members.id", ondelete="SET NULL"), index=True)
+    contact_id: Mapped[int | None] = mapped_column(ForeignKey("contacts.id", ondelete="SET NULL"))
+    created_by_member_id: Mapped[int | None] = mapped_column(ForeignKey("team_members.id", ondelete="SET NULL"))
+    review_status: Mapped[str | None] = mapped_column(String(10))  # requested | approved | changes
+    reviewer_member_id: Mapped[int | None] = mapped_column(ForeignKey("team_members.id", ondelete="SET NULL"), index=True)
+    review_request: Mapped[str | None] = mapped_column(String(1000))  # what to review: a message, info to gather, a go-ahead
+    review_note: Mapped[str | None] = mapped_column(String(1000))  # the reviewer's answer
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc, onupdate=now_utc)
 

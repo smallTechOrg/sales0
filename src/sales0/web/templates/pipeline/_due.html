@@ -1,31 +1,26 @@
 {# Needs: due (DuePanel). The Due-today panel; swapped out-of-band after Done / Snooze. #}
 <section class="card due-panel" id="due-today" aria-labelledby="due-title" aria-live="polite"{% if oob %} hx-swap-oob="outerHTML:#due-today"{% endif %}>
   <div class="card__header"><h2 id="due-title">Due today</h2>
-    <span class="muted">{{ due.due_today|length }} due · {{ due.overdue|length }} overdue{% if due.reminders %} · {{ due.reminders|length }} reminder{{ "" if due.reminders|length == 1 else "s" }}{% endif %}</span></div>
+    <span class="muted">{{ due.due_today|length }} due · {{ due.overdue|length }} overdue{% if due.reviews %} · {{ due.reviews|length }} to review{% endif %}</span></div>
   <div class="card__body">
     {% set email_due = (due.overdue + due.due_today)|rejectattr("kind", "equalto", "custom")|selectattr("planned_channel", "equalto", "email")|selectattr("prospect_id")|list %}
     {% if email_due %}
       {% from "outreach/_followup_drafts.html" import draft_due_form %}
       {{ draft_due_form(email_due|length, "/pipeline", id="draft-due-panel-form") }}
     {% endif %}
-    {% if due.reminders %}
-      <div class="due-group" id="due-group-reminders"><h3>Reminders ({{ due.reminders|length }})</h3>
-        {% for r in due.reminders %}
-          <div class="due-row{% if r.overdue %} due-row--overdue{% endif %}" id="due-reminder-{{ r.id }}">
-            <div class="due-row__main"><strong><a href="{{ r.href }}">{{ r.who }}</a></strong> <span class="due-date">{{ r.due_on.strftime("%d %b") }}{% if r.overdue %} (overdue){% endif %}</span>
-              {% if r.note %}<div class="muted">{{ r.note }}</div>{% endif %}</div>
-            <div class="due-row__actions">
-              <form method="post" action="/reminders/{{ r.id }}/done" hx-post="/reminders/{{ r.id }}/done" hx-swap="none"><input type="hidden" name="next" value="/pipeline"><button class="btn btn--sm btn--primary" type="submit">Done</button></form>
-              <form method="post" action="/reminders/{{ r.id }}/snooze" hx-post="/reminders/{{ r.id }}/snooze" hx-swap="none"><input type="hidden" name="next" value="/pipeline">
-                <label class="visually-hidden" for="due-rem-{{ r.id }}">Move {{ r.who }} reminder to</label>
-                <input class="input input--date" id="due-rem-{{ r.id }}" type="date" name="due_on" required min="{{ today.isoformat() }}" value="{{ (today + one_day).isoformat() }}">
-                <button class="btn btn--sm" type="submit">Snooze</button></form>
-            </div>
+    {% if due.reviews %}
+      <div class="due-group" id="due-group-reviews"><h3>Waiting for review ({{ due.reviews|length }})</h3>
+        {% for f in due.reviews %}
+          <div class="due-row" id="due-review-{{ f.id }}">
+            <div class="due-row__main"><strong><a href="{{ ('/companies/%d' % f.company_id) if f.company_id else '/pipeline' }}#fu-{{ f.id }}">{{ f.who }}</a></strong>
+              <span class="due-date">due {{ f.due_on.strftime("%d %b") }}</span>{% if f.assignee_name %} · {{ f.assignee_name }}{% endif %}
+              <div class="fu-review"><strong>Review:</strong> {{ f.review_request }}</div></div>
+            <div class="due-row__actions"><a class="btn btn--sm btn--primary" href="{{ ('/companies/%d' % f.company_id) if f.company_id else '/pipeline' }}#fu-review-{{ f.id }}">Review</a></div>
           </div>
         {% endfor %}
       </div>
     {% endif %}
-    {% if not due.due_today and not due.overdue and not due.reminders %}
+    {% if not due.due_today and not due.overdue and not due.reviews %}
       <p class="muted" id="due-empty">Nothing due today.</p>
     {% endif %}
     {% for title, rows, over in (("Overdue", due.overdue, true), ("Due today", due.due_today, false)) %}
@@ -39,6 +34,8 @@
                 <strong><a href="{{ href }}">{{ f.who }}</a></strong>
                 <span class="badge">{{ f.kind_label }}</span>
                 <span class="due-date">due {{ f.due_on.strftime("%d %b") }}{% if over %} (overdue){% endif %}</span>
+                {% if f.assignee_name %}<span class="badge" data-assignee="{{ f.assignee_member_id }}">{{ f.assignee_name }}</span>{% endif %}
+                {% if f.review_status == "requested" %}<span class="badge badge--warn">Waiting for {{ f.reviewer_name }}</span>{% elif f.review_status == "approved" %}<span class="badge badge--genuine">Approved</span>{% endif %}
                 {% if f.note %}<div class="muted">{{ f.note }}</div>{% endif %}
               </div>
               <div class="due-row__actions">
