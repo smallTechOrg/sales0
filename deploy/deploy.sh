@@ -83,6 +83,8 @@ step_secrets() {
            sales0-anthropic-workspace-id sales0-google-client-secret; do
     secret_access "$s"
   done
+  note "sales0-secret-key-previous exists only while SALES0_SECRET_KEY is being rotated (docs/deploy.md); never created here"
+  run "gcloud secrets describe sales0-secret-key-previous --project $PROJECT >/dev/null 2>&1 && gcloud secrets add-iam-policy-binding sales0-secret-key-previous --project $PROJECT --member=serviceAccount:$SA --role=roles/secretmanager.secretAccessor >/dev/null || true"
   if [ -n "${SALES0_ZER0_CLIENT_SECRET:-}" ]; then
     note "Zer0 OIDC client secret for client '$ZER0_CLIENT_ID' (from env SALES0_ZER0_CLIENT_SECRET; the value Zer0 registered)"
     secret_from_cmd sales0-zer0-client-secret "printf %s \"\$SALES0_ZER0_CLIENT_SECRET\""
@@ -112,6 +114,11 @@ step_deploy() {
   fi
   local zer0_env=",SALES0_ZER0_ISSUER=$ZER0_ISSUER,SALES0_ZER0_TENANT=$ZER0_TENANT,SALES0_ZER0_CLIENT_ID=$ZER0_CLIENT_ID"
   local zer0_secret=",SALES0_ZER0_CLIENT_SECRET=sales0-zer0-client-secret:latest"
+  # Key rotation (docs/deploy.md "Rotating SALES0_SECRET_KEY"): mount the OLD key only while the secret
+  # sales0-secret-key-previous exists with an enabled version; decided when the command runs (so a dry run stays
+  # offline). Deleting the secret and deploying again removes the variable (--set-secrets replaces the whole set).
+  local prev_secret="\$(gcloud secrets versions describe latest --secret sales0-secret-key-previous --project $PROJECT --format='value(state)' 2>/dev/null | grep -qx ENABLED && echo ,SALES0_SECRET_KEY_PREVIOUS=sales0-secret-key-previous:latest)"
+  note "SALES0_SECRET_KEY_PREVIOUS is mounted from sales0-secret-key-previous only if that secret exists (key rotation)"
   note "Zer0 sign-in (issuer $ZER0_ISSUER, tenant $ZER0_TENANT, client $ZER0_CLIENT_ID); $PUBLIC_URL/auth/zer0/callback must be registered in Zer0"
   note "step: deploy (Cloud Build from ./Dockerfile into Artifact Registry repo cloud-run-source-deploy, then Cloud Run)"
   note "Direct VPC egress to the private Cloud SQL IP, same as glitch-api: --network/--subnet default, private-ranges-only"
@@ -121,7 +128,7 @@ step_deploy() {
     --min-instances 0 --max-instances 1 --timeout 900 --concurrency 10 --cpu 1 --memory 1Gi --cpu-boost \\
     --network default --subnet default --vpc-egress private-ranges-only \\
     --set-env-vars SALES0_MODE=hosted,SALES0_DB_HOST=$DB_HOST,SALES0_DB_NAME=$DB_NAME,SALES0_DB_USER=$DB_USER,SALES0_DB_SSLMODE=require,SALES0_PUBLIC_BASE_URL=$PUBLIC_URL,SALES0_ALLOWED_HOSTS=sales0.smalltech.in,SALES0_GOOGLE_CLIENT_SECRET_PATH=/secrets/google/google_client_secret.json,SALES0_ATTACHMENTS_BUCKET=$BUCKET,SALES0_SHEET_CLIENT_SOURCING_ID=1xUdfMXUKFRNd3RXTq-PAynlbFqyI5sfWUtEHDtlw3ag$zer0_env \\
-    --set-secrets SALES0_DB_PASSWORD=sales0-db-password:latest,SALES0_SECRET_KEY=sales0-secret-key:latest,SALES0_WORKER_TOKEN=sales0-worker-token:latest,SALES0_MCP_TOKEN=sales0-mcp-token:latest,SALES0_ANTHROPIC_API_KEY=sales0-anthropic-api-key:latest,SALES0_ANTHROPIC_WORKSPACE_ID=sales0-anthropic-workspace-id:latest,/secrets/google/google_client_secret.json=sales0-google-client-secret:latest$zer0_secret"
+    --set-secrets SALES0_DB_PASSWORD=sales0-db-password:latest,SALES0_SECRET_KEY=sales0-secret-key:latest,SALES0_WORKER_TOKEN=sales0-worker-token:latest,SALES0_MCP_TOKEN=sales0-mcp-token:latest,SALES0_ANTHROPIC_API_KEY=sales0-anthropic-api-key:latest,SALES0_ANTHROPIC_WORKSPACE_ID=sales0-anthropic-workspace-id:latest,/secrets/google/google_client_secret.json=sales0-google-client-secret:latest$zer0_secret$prev_secret"
 }
 
 step_verify() {

@@ -65,6 +65,20 @@ FIXTURE_PREFIX = "/__fixtures/linkedin"
 UVICORN_OPTIONS: dict[str, bool] = {"proxy_headers": False}
 
 
+def _rotate_secret_key(settings: Settings) -> None:
+    """SALES0_SECRET_KEY_PREVIOUS is set: re-encrypt stored secrets with the current key (idempotent, counts only).
+
+    A failure never blocks the boot: decryption still falls back to the previous key, and the next start (or
+    ``sales0 rotate-secret-key``) tries again."""
+    from sales0.services.team.key_rotation import reencrypt_all
+
+    try:
+        with session_scope() as db:
+            reencrypt_all(db, settings)
+    except Exception as exc:  # noqa: BLE001 - logged by type only (a DB error may quote the ciphertext parameters)
+        log.error("secret_key_rotation_failed", error_type=type(exc).__name__)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
 
@@ -79,6 +93,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             seed_suggested_once(db)  # Phase 1.4: the 60 suggested keywords, once
             seed_new_phrases(db)  # fixscrape: v2 phrases for DBs that took v1
             seed_admin(db, settings)  # Phase 3: first admin from SALES0_ADMIN_EMAIL (idempotent)
+        if settings.secret_key_previous is not None:
+            _rotate_secret_key(settings)
         crm.install()  # Phase 2: CRM event hooks, SQL sheet repository, CRM digest sections
         sql_repository.install()
         crm_digest_sections.register()
