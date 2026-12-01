@@ -3,6 +3,10 @@ signing of the "acting as" / flash cookies, both derived from ``SALES0_SECRET_KE
 
 If the key is unset (dev), one is generated and persisted at ``<data_dir>/secret.key``
 (mode 0600) with a loud warning. Tokens and keys are never logged.
+
+Rotation: ``SALES0_SECRET_KEY_PREVIOUS`` (optional) is the key being retired. Decryption tries the current key, then
+the previous one; encryption and cookie signing always use the current key only (signed cookies made with the old key
+simply stop verifying: people sign in again). ``services.team.key_rotation`` re-encrypts the stored values.
 """
 
 from __future__ import annotations
@@ -13,7 +17,7 @@ import hmac
 import os
 import secrets
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 from sales0.config import Settings, get_settings
 from sales0.logging import get_logger
@@ -60,9 +64,34 @@ def _derive(secret: bytes, purpose: bytes) -> bytes:
     return hmac.new(secret, b"sales0:" + purpose, hashlib.sha256).digest()
 
 
-def fernet(settings: Settings | None = None) -> Fernet:
-    secret = master_secret(settings)
+def previous_secret(settings: Settings | None = None) -> bytes | None:
+    """The retiring key (SALES0_SECRET_KEY_PREVIOUS), or None when no rotation is in progress."""
+    settings = settings or get_settings()
+    if settings.secret_key_previous is None:
+        return None
+    value = settings.secret_key_previous.get_secret_value().strip()
+    return value.encode("utf-8") if value else None
+
+
+def _fernet_from(secret: bytes) -> Fernet:
     return Fernet(base64.urlsafe_b64encode(_derive(secret, b"fernet")))
+
+
+def fernet(settings: Settings | None = None) -> Fernet:
+    """The CURRENT key's Fernet: every encryption uses it."""
+    return _fernet_from(master_secret(settings))
+
+
+def previous_fernet(settings: Settings | None = None) -> Fernet | None:
+    secret = previous_secret(settings)
+    return _fernet_from(secret) if secret is not None else None
+
+
+def decrypting_fernet(settings: Settings | None = None) -> Fernet | MultiFernet:
+    """Current key first, then the previous one (when set)."""
+    current = fernet(settings)
+    previous = previous_fernet(settings)
+    return MultiFernet([current, previous]) if previous is not None else current
 
 
 def encrypt(plaintext: str, settings: Settings | None = None) -> str:
@@ -71,9 +100,11 @@ def encrypt(plaintext: str, settings: Settings | None = None) -> str:
 
 def decrypt(token: str, settings: Settings | None = None) -> str:
     try:
-        return fernet(settings).decrypt(token.encode("ascii")).decode("utf-8")
+        return decrypting_fernet(settings).decrypt(token.encode("ascii")).decode("utf-8")
     except (InvalidToken, ValueError, UnicodeError) as exc:
-        raise DecryptionError("The stored Gmail token cannot be decrypted (wrong or changed SALES0_SECRET_KEY).") from exc
+        raise DecryptionError(
+            "The stored secret cannot be decrypted (wrong or changed SALES0_SECRET_KEY / SALES0_SECRET_KEY_PREVIOUS)."
+        ) from exc
 
 
 def sign(value: str, purpose: str = "cookie", settings: Settings | None = None) -> str:

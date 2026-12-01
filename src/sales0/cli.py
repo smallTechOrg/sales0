@@ -370,6 +370,53 @@ def _env_docs(check: str | None, write: str | None) -> int:
     return 0
 
 
+def _rotate_secret_key() -> int:
+    """``sales0 rotate-secret-key``: re-encrypt every stored secret with SALES0_SECRET_KEY (counts only)."""
+    from pydantic import ValidationError
+
+    from sales0.config import get_settings
+
+    try:
+        settings = get_settings()
+    except ValidationError as exc:
+        print(f"rotate-secret-key: invalid configuration: {exc.error_count()} error(s)", file=sys.stderr)
+        return 2
+    if settings.secret_key_previous is None:
+        print(
+            "rotate-secret-key: SALES0_SECRET_KEY_PREVIOUS is not set; set it to the OLD key and SALES0_SECRET_KEY to "
+            "the new one (docs/deploy.md 'Rotating SALES0_SECRET_KEY').",
+            file=sys.stderr,
+        )
+        return 2
+    from sales0.db.engine import get_engine, session_scope
+    from sales0.db.migrate_check import DatabaseNotAtHead, assert_at_head
+    from sales0.logging import configure_logging
+    from sales0.services.team.key_rotation import reencrypt_all
+
+    configure_logging(settings, stream=sys.stderr)
+    try:
+        assert_at_head(get_engine())
+    except DatabaseNotAtHead:
+        print(f"rotate-secret-key ERROR {NOT_MIGRATED}", file=sys.stderr)
+        return 3
+    with session_scope() as db:
+        report = reencrypt_all(db, settings)
+    for name, c in report.columns.items():
+        print(
+            f"{name}: rotated={c.rotated} already_current={c.current} undecryptable={c.undecryptable} "
+            f"changed_concurrently={c.changed}"
+        )
+    if report.undecryptable:
+        print(
+            f"rotate-secret-key: {report.undecryptable} value(s) open with neither key and were left as-is "
+            "(those members reconnect).",
+            file=sys.stderr,
+        )
+        return 1
+    print("rotate-secret-key: done; once every instance runs the new key, remove SALES0_SECRET_KEY_PREVIOUS.")
+    return 0
+
+
 def _worker(connect: bool) -> int:
     """``sales0 worker``: poll the hosted app for queued runs; ``--connect``: log in to LinkedIn on this laptop."""
     from pydantic import ValidationError
@@ -508,7 +555,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode = ed.add_mutually_exclusive_group()
     mode.add_argument("--check", metavar="FILE", default=None, help="exit 1 if FILE's env-docs block is out of date")
     mode.add_argument("--write", metavar="FILE", default=None, help="rewrite FILE's block between the env-docs markers")
+    sub.add_parser(
+        "rotate-secret-key",
+        help="Re-encrypt stored Gmail tokens, LinkedIn sessions and the AI key with SALES0_SECRET_KEY "
+        "(needs SALES0_SECRET_KEY_PREVIOUS = the old key; prints counts only)",
+    )
     args = parser.parse_args(argv)
+    if args.command == "rotate-secret-key":
+        return _rotate_secret_key()
     if args.command == "worker":
         return _worker(args.connect)
     if args.command == "push-data":

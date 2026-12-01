@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
@@ -124,6 +124,8 @@ class Settings(BaseSettings):
     # Encrypts Gmail tokens at rest and signs the "acting as" cookie. Any string (>= 16 chars)
     # or a Fernet key. Unset in dev: a key is generated once and kept at <data_dir>/secret.key.
     secret_key: SecretStr | None = None
+    # Rotation only: the key being retired. Decryption falls back to it and startup re-encrypts with secret_key.
+    secret_key_previous: SecretStr | None = None
     admin_email: str = "admin@smalltech.in"
     admin_name: str = "Admin"
     gmail_daily_send_cap: int = Field(40, ge=0)  # 0 = sending disabled
@@ -384,9 +386,9 @@ class Settings(BaseSettings):
     def _strip_plain(cls, value: Any) -> Any:
         return _clean_enum_value(value)
 
-    @field_validator("secret_key", mode="before")
+    @field_validator("secret_key", "secret_key_previous", mode="before")
     @classmethod
-    def _secret_key_strong_enough(cls, value: Any) -> Any:
+    def _secret_key_strong_enough(cls, value: Any, info: ValidationInfo) -> Any:
         raw = value.get_secret_value() if isinstance(value, SecretStr) else value
         if not isinstance(raw, str):
             return value
@@ -395,7 +397,8 @@ class Settings(BaseSettings):
             return None  # blank = unset (a key is generated into <data_dir>/secret.key)
         if len(raw) < MIN_SECRET_KEY_CHARS:
             raise ValueError(
-                f"SALES0_SECRET_KEY must be at least {MIN_SECRET_KEY_CHARS} characters (or a Fernet key); "
+                f"SALES0_{(info.field_name or 'secret_key').upper()} must be at least {MIN_SECRET_KEY_CHARS} characters "
+                "(or a Fernet key); "
                 "generate one with: openssl rand -base64 48"
             )
         return raw

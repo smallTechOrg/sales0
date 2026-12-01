@@ -45,7 +45,7 @@ and scraping happens on a laptop running `sales0 worker`.
 |---|---|
 | Cloud SQL role (on the existing instance) | `sales0_app` |
 | Database (created by the app itself at first boot, owned by `sales0_app`) | `sales0` |
-| Secret Manager secrets | `sales0-db-password`, `sales0-secret-key`, `sales0-worker-token`, `sales0-mcp-token`, `sales0-anthropic-api-key`, `sales0-anthropic-workspace-id`, `sales0-google-client-secret`, `sales0-zer0-client-secret` |
+| Secret Manager secrets | `sales0-db-password`, `sales0-secret-key`, `sales0-worker-token`, `sales0-mcp-token`, `sales0-anthropic-api-key`, `sales0-anthropic-workspace-id`, `sales0-google-client-secret`, `sales0-zer0-client-secret` (plus `sales0-secret-key-previous` only while rotating the secret key, section 10a; created by hand, never by `deploy.sh`) |
 | Runtime service account | `sales0-run@ai-agent-boilerplate0.iam.gserviceaccount.com` (created in the infra repo; `deploy.sh` variable `SA`). The service runs as this account, not the default compute account |
 | IAM | `secretmanager.secretAccessor` for `sales0-run@` on those secrets only |
 | Cloud Storage bucket | `sales0-files` (already created; us-central1, Standard, uniform bucket-level access, public access prevention enforced, default soft delete) - outreach attachments (deck PDFs) |
@@ -101,6 +101,7 @@ Set by the image / `deploy.sh` (nothing to do by hand):
 | `SALES0_GOOGLE_CLIENT_SECRET_PATH=/secrets/google/google_client_secret.json` | env | where the secret is mounted |
 | `SALES0_DB_PASSWORD` | secret `sales0-db-password` | role password |
 | `SALES0_SECRET_KEY` | secret `sales0-secret-key` | encrypts Gmail tokens, signs cookies. **Back it up**; losing it makes stored Gmail tokens unreadable |
+| `SALES0_SECRET_KEY_PREVIOUS` | secret `sales0-secret-key-previous`, mounted **only when that secret exists** with an enabled version | key rotation only (section 10a): the old key, used to decrypt and to re-encrypt at boot |
 | `SALES0_WORKER_TOKEN` | secret `sales0-worker-token` | bearer token of the laptop worker |
 | `SALES0_MCP_TOKEN` | secret `sales0-mcp-token` | bearer token of the read-only `POST /mcp` endpoint Zer0 calls (see [mcp.md](mcp.md)); empty = disabled |
 | `SALES0_ZER0_ISSUER`, `SALES0_ZER0_TENANT`, `SALES0_ZER0_CLIENT_ID` | env (`deploy.sh`: `ZER0_ISSUER`=https://zer0.smalltech.in, `ZER0_TENANT`=smalltech, `ZER0_CLIENT_ID`=sales0; always set) | Zer0 identity ([zer0-identity.md](zer0-identity.md)): the only login, and every MCP `tools/call` needs `X-Zer0-Identity` |
@@ -366,6 +367,34 @@ Rough, us-central1, a handful of users; check the billing console for real numbe
 
 Logs: `gcloud run services logs read sales0 --region us-central1 --project ai-agent-boilerplate0` (JSON lines; counts
 only, no personal data).
+
+### 10a. Rotating `SALES0_SECRET_KEY`
+
+The key encrypts the stored Gmail tokens (`gmail_connections.token_encrypted`), LinkedIn sessions
+(`linkedin_accounts.session_state`) and the AI provider key (`ai_provider_config.api_key_encrypted`), and signs cookies.
+While `SALES0_SECRET_KEY_PREVIOUS` is set, decryption tries the current key and then the previous one, and **every
+start re-encrypts those columns with the current key** (idempotent; also `uv run sales0 rotate-secret-key`). Only
+counts are logged. Cookies signed with the old key stop verifying: everyone signs in again once.
+
+1. Copy the current key into the previous-key secret (piped, never printed) and grant the runtime account access:
+   ```bash
+   gcloud secrets versions access latest --secret sales0-secret-key --project ai-agent-boilerplate0 \
+     | gcloud secrets create sales0-secret-key-previous --project ai-agent-boilerplate0 --replication-policy=automatic --data-file=-
+   gcloud secrets add-iam-policy-binding sales0-secret-key-previous --project ai-agent-boilerplate0 \
+     --member=serviceAccount:sales0-run@ai-agent-boilerplate0.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
+   ```
+2. Add a new version of the key: `openssl rand -base64 48 | tr -d '\n' | gcloud secrets versions add sales0-secret-key --project ai-agent-boilerplate0 --data-file=-`
+3. Deploy (merge, or Actions -> Deploy). `deploy.sh` mounts `SALES0_SECRET_KEY_PREVIOUS` because the secret exists
+   (the deployer account needs `secretmanager.versions.get` on it to see it; confirm the new revision lists the variable
+   with `gcloud run services describe sales0 ... --format='value(spec.template.spec.containers[0].env)'`).
+4. Check the boot log: `secret_key_rotation_column` (one line per column: `rotated`, `already_current`,
+   `undecryptable`) and `secret_key_rotation_done`. `undecryptable` > 0 means a value opened with neither key (it is
+   left as-is; that member reconnects Gmail / LinkedIn, or the admin re-enters the AI key).
+5. Remove the old key: `gcloud secrets delete sales0-secret-key-previous --project ai-agent-boilerplate0`, then deploy again
+   (`--set-secrets` replaces the whole set, so the variable disappears). Disable the old version of `sales0-secret-key`.
+
+Locally: put the old value in `SALES0_SECRET_KEY_PREVIOUS`, the new one in `SALES0_SECRET_KEY`, run
+`uv run sales0 rotate-secret-key` (prints counts; exit 1 if anything was undecryptable), then delete the PREVIOUS line.
 
 ## 11. Risks and known limits
 
