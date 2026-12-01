@@ -559,7 +559,7 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 
 <!-- env-docs:end -->
 
-**MCP for Zer0:** a read-only `POST /mcp` endpoint (6 pipeline/CRM/outreach-status tools, results link into the app) is enabled by setting `SALES0_MCP_TOKEN`; see [docs/mcp.md](docs/mcp.md). With `SALES0_ZER0_ISSUER` + `SALES0_ZER0_TENANT` it also verifies the `X-Zer0-Identity` header (who is asking, their sales0 role); see [docs/zer0-identity.md](docs/zer0-identity.md).
+**MCP for Zer0:** a `POST /mcp` endpoint (6 read tools for pipeline/CRM/outreach status, plus 7 confirmed write tools: move a company's stage, add a note, log a touch, create / snooze / complete a follow-up, draft an e-mail for review (never sent); results link into the app) is enabled by setting `SALES0_MCP_TOKEN`; see [docs/mcp.md](docs/mcp.md). With `SALES0_ZER0_ISSUER` + `SALES0_ZER0_TENANT` it also verifies the `X-Zer0-Identity` header (who is asking, their sales0 role); see [docs/zer0-identity.md](docs/zer0-identity.md).
 
 ## Deploying on a single server
 
