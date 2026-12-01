@@ -1,5 +1,5 @@
 """POST /mcp with X-Zer0-Identity (contract A) against a local fake Zer0 issuer: verification, tenant, roles, the
-REQUIRE_IDENTITY switch, contact details for editors only, and the token never logged."""
+identity always required, contact details for editors only, and the token never logged."""
 
 from __future__ import annotations
 
@@ -33,12 +33,11 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeZer0:
 def make_mcp(db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., TestClient]]:  # noqa: ARG001
     opened: list[TestClient] = []
 
-    def _make(*, zer0: bool = True, require: bool = False) -> TestClient:
+    def _make(*, zer0: bool = True) -> TestClient:
         monkeypatch.setenv("SALES0_MCP_TOKEN", TOKEN)
         if zer0:
             monkeypatch.setenv("SALES0_ZER0_ISSUER", ISSUER)
             monkeypatch.setenv("SALES0_ZER0_TENANT", TENANT)
-        monkeypatch.setenv("SALES0_REQUIRE_IDENTITY", "true" if require else "false")
         reset_settings()
         from sales0.web.app import create_app
 
@@ -79,22 +78,17 @@ def test_valid_viewer_token_reads(make_mcp, fake: FakeZer0, acme: int) -> None: 
     assert r["isError"] is False and r["structuredContent"]["total"] == 1
 
 
-def test_header_missing_require_false_is_legacy(make_mcp, fake: FakeZer0, acme: int) -> None:  # noqa: ANN001, ARG001
-    c = make_mcp(require=False)
+def test_header_missing_is_refused(make_mcp, fake: FakeZer0, acme: int) -> None:  # noqa: ANN001
+    c = make_mcp()
     with structlog.testing.capture_logs() as logs:
-        r = call(c, "company_details", {"company_id": acme, "include_contact_details": True})
-    assert r["isError"] is False and r["structuredContent"]["contact_details_included"] is True  # as before
-    assert any(e.get("decision") == "allowed_no_identity" and e.get("identity") == "no identity" for e in logs)
-
-
-def test_header_missing_require_true_is_refused(make_mcp, fake: FakeZer0) -> None:  # noqa: ANN001, ARG001
-    c = make_mcp(require=True)
-    assert error_text(call(c, "pipeline_summary")) == mcp_route.NEEDS_IDENTITY
+        assert error_text(call(c, "pipeline_summary")) == mcp_route.NEEDS_IDENTITY
+        assert error_text(call(c, "company_details", {"company_id": acme}, identity="  ")) == mcp_route.NEEDS_IDENTITY
+    assert any(e.get("decision") == "refused_no_identity" for e in logs)
     assert call(c, "pipeline_summary", identity=fake.mint())["isError"] is False
 
 
-def test_header_present_is_enforced_even_when_not_required(make_mcp, fake: FakeZer0) -> None:  # noqa: ANN001, ARG001
-    c = make_mcp(require=False)
+def test_invalid_identity_is_refused(make_mcp, fake: FakeZer0) -> None:  # noqa: ANN001, ARG001
+    c = make_mcp()
     now = int(time.time())
     cases = {
         "audience": fake.mint(aud="tools0"),
@@ -142,7 +136,7 @@ def test_unknown_kid_refetches_jwks(make_mcp, fake: FakeZer0) -> None:  # noqa: 
 
 
 def test_tools_list_and_initialize_unaffected_by_identity(make_mcp, fake: FakeZer0) -> None:  # noqa: ANN001, ARG001
-    c = make_mcp(require=True)
+    c = make_mcp()
     for method in ("initialize", "tools/list", "ping"):
         r = c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method}, headers={**AUTH, "X-Zer0-Identity": "junk"})
         assert r.status_code == 200 and "result" in r.json()
@@ -154,9 +148,10 @@ def test_bearer_still_required_with_identity(make_mcp, fake: FakeZer0) -> None: 
     assert c.post("/mcp", json=body, headers={"X-Zer0-Identity": fake.mint(roles=["admin"])}).status_code == 401
 
 
-def test_identity_ignored_when_zer0_not_configured(make_mcp, fake: FakeZer0) -> None:  # noqa: ANN001
+def test_every_call_refused_when_zer0_not_configured(make_mcp, fake: FakeZer0) -> None:  # noqa: ANN001
     c = make_mcp(zer0=False)
-    assert call(c, "pipeline_summary", identity=fake.mint(aud="tools0"))["isError"] is False
+    assert error_text(call(c, "pipeline_summary", identity=fake.mint())) == mcp_route.NOT_CONFIGURED
+    assert error_text(call(c, "pipeline_summary")) == mcp_route.NEEDS_IDENTITY
     assert fake.jwks_fetches == 0
 
 

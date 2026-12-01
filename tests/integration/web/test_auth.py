@@ -1,4 +1,5 @@
-"""Per-user login (bootstrap admin via SALES0_APP_PASSWORD) end to end (TestClient, real app + migrated SQLite)."""
+"""The login gate end to end (TestClient, real app + migrated SQLite): "Sign in with Google" via Zer0 is the only
+login (a fake issuer stands in for Zer0); without the Zer0 settings the app is in local open mode."""
 
 from __future__ import annotations
 
@@ -12,8 +13,8 @@ from sales0.config import reset_settings
 from sales0.web import auth
 from sales0.web.app import create_app
 from tests.integration.web.conftest import HX
+from tests.support.fake_zer0 import FakeZer0, set_zer0_env, sign_in
 
-PASSWORD = "s3cret-team-pass"
 ADMIN_EMAIL = "admin@smalltech.in"
 EVIL = "https://evil.example"
 
@@ -22,16 +23,18 @@ EVIL = "https://evil.example"
 def make_client(db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., TestClient]]:
     opened: list[TestClient] = []
 
-    def _make(password: str | None = PASSWORD, **env: str) -> TestClient:
-        if password is None:
-            monkeypatch.delenv("SALES0_APP_PASSWORD", raising=False)
-        else:
-            monkeypatch.setenv("SALES0_APP_PASSWORD", password)
+    fake = FakeZer0()
+    fake.install(monkeypatch)
+
+    def _make(zer0: bool = True, **env: str) -> TestClient:
+        if zer0:
+            set_zer0_env(monkeypatch)
         monkeypatch.setenv("SALES0_SECRET_KEY", "integration-test-secret")
         for key, value in env.items():
             monkeypatch.setenv(key, value)
         reset_settings()
         c = TestClient(create_app(), follow_redirects=False)
+        c.zer0 = fake  # type: ignore[attr-defined]
         c.__enter__()
         opened.append(c)
         return c
@@ -47,8 +50,9 @@ def locked(make_client: Callable[..., TestClient]) -> TestClient:
     return make_client()
 
 
-def _login(c: TestClient, password: str = PASSWORD, next_: str = "", **kw):
-    return c.post("/login", data={"email": ADMIN_EMAIL, "password": password, "next": next_}, **kw)
+def _login(c: TestClient, next_: str = ""):  # noqa: ANN202
+    """Sign in with Google via Zer0 as the seeded admin."""
+    return sign_in(c, c.zer0, ADMIN_EMAIL, role="admin", next_=next_)  # type: ignore[attr-defined]
 
 
 # ---------------------------------------------------------------------- gate
@@ -63,32 +67,23 @@ def test_page_redirects_to_login_with_next(locked: TestClient) -> None:
 def test_login_page_renders_without_chrome(locked: TestClient) -> None:
     r = locked.get("/login?next=/pipeline")
     assert r.status_code == 200
-    for hook in ('id="login-form"', 'id="login-password"', 'id="login-submit"', 'value="/pipeline"', 'autocomplete="current-password"'):
-        assert hook in r.text
+    assert 'id="zer0-signin"' in r.text and 'href="/auth/zer0/start?next=/pipeline"' in r.text
+    assert 'id="login-form"' not in r.text and 'type="password"' not in r.text
     assert "site-nav" not in r.text and 'id="logout"' not in r.text
-    assert PASSWORD not in r.text
 
 
-def test_wrong_password_401_no_cookie(locked: TestClient) -> None:
-    r = _login(locked, "nope", "/inbox")
-    assert r.status_code == 401 and "Wrong email or password." in r.text
-    assert "set-cookie" not in r.headers
-    assert locked.get("/inbox").status_code == 303
-    assert "nope" not in r.text
+def test_there_is_no_password_login(locked: TestClient) -> None:
+    r = locked.post("/login", data={"email": ADMIN_EMAIL, "password": "anything-long"})
+    assert r.status_code == 405 and "sales0_session=" not in r.headers.get("set-cookie", "")
+    assert locked.get("/set-password/abc").status_code in (303, 404)
+    assert locked.get("/static/js/show-password.js").status_code == 404
 
 
-def test_empty_password_is_wrong(locked: TestClient) -> None:
-    r = _login(locked, "")
-    assert r.status_code == 401 and "set-cookie" not in r.headers
-    assert locked.post("/login", data={"email": ADMIN_EMAIL}).status_code == 401
-
-
-def test_correct_password_sets_cookie_and_next_works(locked: TestClient) -> None:
+def test_sign_in_sets_cookie_and_next_works(locked: TestClient) -> None:
     r = _login(locked, next_="/pipeline?tab=leads")
     assert r.status_code == 303 and r.headers["location"] == "/pipeline?tab=leads"
-    cookie = r.headers["set-cookie"].lower()
-    assert "sales0_session=" in cookie and "httponly" in cookie and "samesite=lax" in cookie
-    assert PASSWORD not in r.headers["set-cookie"]
+    cookie = [h for h in r.headers.get_list("set-cookie") if h.startswith(f"{auth.COOKIE}=")][0].lower()
+    assert "httponly" in cookie and "samesite=lax" in cookie
     page = locked.get("/inbox")
     assert page.status_code == 200
     assert 'id="logout"' in page.text and 'action="/logout"' in page.text
@@ -107,16 +102,9 @@ def test_open_redirect_attempts_land_on_inbox(locked: TestClient, evil: str) -> 
     assert page.status_code == 303 and page.headers["location"] == "/inbox"
 
 
-def test_login_page_has_a_show_password_toggle_for_phones(locked: TestClient) -> None:
-    html = locked.get("/login").text
-    assert 'id="login-show-password"' in html and 'src="/static/js/show-password.js"' in html
-    assert 'type="password" data-pw' in html and 'autocapitalize="off"' in html
-    assert locked.get("/static/js/show-password.js").status_code == 200
-
-
 def test_login_page_never_echoes_offsite_next(locked: TestClient) -> None:
     r = locked.get("/login", params={"next": "//evil.example"})
-    assert "evil.example" not in r.text and 'value="/inbox"' in r.text
+    assert "evil.example" not in r.text and 'next=/inbox"' in r.text
     r = locked.get("/login", params={"next": '/"><script>alert(1)</script>'})
     assert "<script>alert(1)" not in r.text
 
@@ -145,31 +133,6 @@ def test_expired_cookie_rejected(locked: TestClient, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(auth, "now", lambda: real() + timedelta(days=15))
     r = locked.get("/inbox")
     assert r.status_code == 303 and r.headers["location"].startswith("/login")
-
-
-def test_env_password_is_bootstrap_only(make_client: Callable[..., TestClient]) -> None:
-    first = make_client("old-password")
-    assert _login(first, "old-password").status_code == 303
-    cookie = first.cookies[auth.COOKIE]
-    # the admin now has a password: a different env value is ignored for login, and the old session lives on
-    second = make_client("new-password")
-    assert _login(second, "new-password").status_code == 401
-    assert _login(second, "old-password").status_code == 303
-    second.cookies.set(auth.COOKIE, cookie)
-    assert second.get("/inbox").status_code == 200
-
-
-def test_changing_own_password_kills_other_sessions(make_client: Callable[..., TestClient]) -> None:
-    a = make_client("old-password-1")
-    _login(a, "old-password-1")
-    b = TestClient(a.app, follow_redirects=False)
-    _login(b, "old-password-1")
-    r = a.post("/account/password", data={"current": "old-password-1", "password": "brand-new-pass-2", "confirm": "brand-new-pass-2"})
-    assert r.status_code == 303
-    assert a.get("/inbox").status_code == 200  # the session that changed it stays
-    assert b.get("/inbox").status_code == 303  # the other is gone
-    assert _login(b, "old-password-1").status_code == 401
-    assert _login(b, "brand-new-pass-2").status_code == 303
 
 
 # ---------------------------------------------------------------------- logout
@@ -244,97 +207,41 @@ def test_fixture_paths_open_in_fixture_mode(make_client: Callable[..., TestClien
     assert c.get("/inbox").status_code == 303
 
 
-# ---------------------------------------------------------------------- throttle
-def test_sixth_wrong_attempt_is_locked_even_with_right_password(locked: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    for _ in range(5):
-        assert _login(locked, "bad").status_code == 401
-    r = _login(locked, "bad")
-    assert r.status_code == 429 and "Too many attempts - try again in" in r.text and "seconds." in r.text
-    assert r.headers["retry-after"]
-    r = _login(locked)  # right password, still locked
-    assert r.status_code == 429 and "set-cookie" not in r.headers
-    real = auth.now
-    monkeypatch.setattr(auth, "now", lambda: real() + timedelta(seconds=61))
-    r = _login(locked)
-    assert r.status_code == 303 and "sales0_session=" in r.headers["set-cookie"]
-
-
-def test_success_resets_failure_counter(locked: TestClient) -> None:
-    for _ in range(4):
-        _login(locked, "bad")
-    assert _login(locked).status_code == 303
-    for _ in range(4):
-        assert _login(locked, "bad").status_code == 401
-
-
-def test_x_forwarded_for_not_trusted(locked: TestClient) -> None:
-    for i in range(5):
-        _login(locked, "bad", headers={"X-Forwarded-For": f"10.0.0.{i}"})
-    assert _login(locked, "bad", headers={"X-Forwarded-For": "10.9.9.9"}).status_code == 429
-
-
-def test_throttle_is_per_ip_and_email(locked: TestClient) -> None:
-    for _ in range(5):
-        locked.post("/login", data={"email": "someone@else.example", "password": "bad"})
-    assert locked.post("/login", data={"email": "someone@else.example", "password": "bad"}).status_code == 429
-    assert _login(locked).status_code == 303  # a different email from the same address is not locked
-
-
-def test_password_not_logged(locked: TestClient) -> None:
-    import structlog
-
-    with structlog.testing.capture_logs() as logs:
-        _login(locked, "leaky-password-xyz")
-    assert "leaky-password-xyz" not in repr(logs)
-
-
 # ---------------------------------------------------------------------- CSRF
-def test_cross_origin_login_post_rejected(locked: TestClient) -> None:
-    r = locked.post("/login", data={"email": ADMIN_EMAIL, "password": PASSWORD}, headers={"Origin": EVIL})
-    assert r.status_code == 403 and "set-cookie" not in r.headers
-    r = locked.post("/login", data={"email": ADMIN_EMAIL, "password": PASSWORD}, headers={"Origin": EVIL, "Accept": "application/json"})
-    assert r.status_code == 403 and r.json()["error"]["code"] == "csrf_rejected"
-    r = locked.post("/login", data={"email": ADMIN_EMAIL, "password": PASSWORD}, headers={"Referer": f"{EVIL}/x"})
-    assert r.status_code == 403
-
-
 def test_cross_origin_logout_rejected(locked: TestClient) -> None:
     _login(locked)
     assert locked.post("/logout", headers={"Origin": EVIL}).status_code == 403
     assert locked.get("/inbox").status_code == 200
 
 
-def test_same_origin_login_post_allowed(locked: TestClient) -> None:
+def test_same_origin_logout_allowed(locked: TestClient) -> None:
     from sales0.config import get_settings
 
+    _login(locked)
     origin = f"http://127.0.0.1:{get_settings().port}"
-    r = _login(locked, headers={"Origin": origin, "Referer": f"{origin}/login"})
-    assert r.status_code == 303 and "sales0_session=" in r.headers["set-cookie"]
+    assert locked.post("/logout", headers={"Origin": origin, "Referer": f"{origin}/inbox"}).status_code == 303
+    assert locked.get("/inbox").status_code == 303
 
 
 def test_public_base_url_origin_accepted(make_client: Callable[..., TestClient]) -> None:
     c = make_client(SALES0_PUBLIC_BASE_URL="https://crm.example.com")
-    r = _login(c, headers={"Origin": "https://crm.example.com"})
+    c.base_url = "https://testserver"  # the Secure sign-in cookies only travel over https
+    r = _login(c)
     assert r.status_code == 303
-    assert "; secure" in r.headers["set-cookie"].lower()
-    assert _login(c, headers={"Origin": "https://other.example.com"}).status_code == 403
+    assert "; secure" in [h for h in r.headers.get_list("set-cookie") if h.startswith(f"{auth.COOKIE}=")][0].lower()
+    assert c.post("/logout", headers={"Origin": "https://other.example.com"}).status_code == 403
+    assert c.post("/logout", headers={"Origin": "https://crm.example.com"}).status_code == 303
 
 
-# ---------------------------------------------------------------------- password unset
-def test_no_password_everything_open(make_client: Callable[..., TestClient]) -> None:
-    c = make_client(None)
+# ---------------------------------------------------------------------- no Zer0 settings: local open mode
+def test_without_zer0_everything_open(make_client: Callable[..., TestClient]) -> None:
+    c = make_client(zer0=False)
     for path in ("/inbox", "/runs", "/setup", "/pipeline", "/contacts"):
         assert c.get(path).status_code == 200, path
     assert c.get("/api/runs/1").status_code != 401
     r = c.get("/login")
     assert r.status_code == 303 and r.headers["location"] == "/app"
-    r = _login(c, "anything")
-    assert r.status_code == 303 and r.headers["location"] == "/app" and "set-cookie" not in r.headers
+    assert c.get("/auth/zer0/start").status_code == 404
     page = c.get("/inbox")
     assert 'id="logout"' not in page.text
     assert c.get("/inbox", headers=HX).status_code == 200
-
-
-def test_empty_password_treated_as_unset(make_client: Callable[..., TestClient]) -> None:
-    c = make_client("")
-    assert c.get("/inbox").status_code == 200

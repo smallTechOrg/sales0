@@ -456,7 +456,7 @@ def _pull_data(out: str, server_url: str | None, token: str | None, tables: str 
         client.close()
     print(f"\nWrote {result.db_path}")
     print("WARNING: this file contains real personal data (names, profiles, messages). Keep it on this laptop; never commit or share it.")
-    print(f"Local login:  {ADMIN_EMAIL}  /  {result.admin_password}   (shown once; it is only valid for this file)")
+    print(f"Local use only: the app runs in open mode on 127.0.0.1 (no login); data that belonged to members is under {ADMIN_EMAIL}.")
     if result.run_script:
         print(f"Start the app on http://127.0.0.1:{PORT} (scheduler off, fake LinkedIn, no email):\n  {result.run_script}")
     return 0

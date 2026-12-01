@@ -18,12 +18,12 @@ team member), `src/sales0/web/auth.py` (viewer = read-only). Tests: `tests/unit/
 | `SALES0_ZER0_TENANT` | env | the tenant this deployment serves (`smalltech`). Tokens for another tenant are refused. |
 | `SALES0_ZER0_CLIENT_ID` | env | OIDC client id at Zer0 (`sales0`). |
 | `SALES0_ZER0_CLIENT_SECRET` | secret (`sales0-zer0-client-secret`) | OIDC client secret. |
-| `SALES0_REQUIRE_IDENTITY` | env, default `false` | MCP: refuse a `tools/call` without a valid `X-Zer0-Identity`. Needs issuer + tenant (boot refuses otherwise). |
-| `SALES0_LEGACY_LOGIN` | env, default `false` | keep the email + password form next to Zer0 sign-in (break-glass). |
 
-- Issuer + tenant: `X-Zer0-Identity` on `POST /mcp` is verified and enforced.
-- Issuer + tenant + client id + client secret: "Sign in with Google" via Zer0 is the web login.
-- Issuer unset: nothing changes (today's login; `/mcp` ignores the header and logs `mcp_identity_not_configured`).
+- "Sign in with Google" via Zer0 is the only web login; there is no password login. Hosted mode (`SALES0_MODE=hosted`)
+  and any non-loopback `SALES0_HOST` refuse to boot unless all four are set.
+- Every MCP `tools/call` must carry a valid `X-Zer0-Identity` (needs issuer + tenant).
+- All four unset: local open mode (no login) on 127.0.0.1 only, for development; `/mcp` refuses every `tools/call`
+  (logs `mcp_identity_not_configured`).
 
 Verification (both parts): RS256 only, `kid` from the cached JWKS (at most 1 h; one refetch on an unknown `kid`, at most
 one such refetch per 30 s), `iss` exact (a trailing `/` is ignored), `aud`, `exp` / `iat` / `nbf` with 60 s skew,
@@ -37,9 +37,9 @@ The bearer token (`SALES0_MCP_TOKEN`) is still required for every request. On `t
 
 | Situation | Result |
 |---|---|
-| no header, `SALES0_REQUIRE_IDENTITY=false` | runs as before (legacy), logged `decision=allowed_no_identity identity="no identity"` |
-| no header, `SALES0_REQUIRE_IDENTITY=true` | refused |
-| header present (either setting) | verified; invalid (signature, iss, aud, expired, typ, unknown kid) = refused |
+| no header | refused (`decision=refused_no_identity`) |
+| `SALES0_ZER0_ISSUER` / `SALES0_ZER0_TENANT` unset | refused (`decision=refused_not_configured`) |
+| header present | verified; invalid (signature, iss, aud, expired, typ, unknown kid) = refused |
 | other tenant | refused: "You don't have access to sales0 for this organisation. Ask a Zer0 admin." |
 | no sales0 role | refused: "You don't have access to sales0. Ask a Zer0 admin." |
 | viewer+ | every tool (all are reads) |
@@ -50,8 +50,8 @@ A refusal is a tool result with `isError: true` and the reason as text, never a 
 
 ## B. Web sign-in
 
-1. `/login` shows only **Sign in with Google** (plus the password form when `SALES0_LEGACY_LOGIN=true`).
-   `POST /login` answers 403 otherwise, and password sessions from before the switch stop working.
+1. `/login` shows only **Sign in with Google**. There is no password form; password sessions from before the switch
+   are no longer accepted (people simply sign in again).
 2. `GET /auth/zer0/start?next=...` creates `state`, `nonce` and a PKCE verifier, keeps them for 10 minutes in an
    encrypted, HttpOnly, SameSite=Lax cookie bound to this browser, and redirects to Zer0's `authorization_endpoint` with
    `response_type=code`, `client_id`, `redirect_uri`, `scope=openid email profile`, `state`, `nonce`,
@@ -71,7 +71,8 @@ name, the request's own scheme on loopback. Register exactly:
 follow-ups and sent e-mails all hang off the member. A Zer0 sign-in resolves to: the member already linked to this Zer0
 user (`team_members.zer0_tenant` + `zer0_sub`), else the member with the same e-mail address (case-insensitive; that
 member is then linked, so an existing person keeps their Gmail connection and history), else a new member created on
-first sign-in (name from Zer0). An e-mail Zer0 marks `email_verified: false` is refused; an e-mail already linked to a different Zer0 user is
+first sign-in (name from Zer0). An admin can also add a member on the Users page beforehand; that produces no link,
+the person's first Zer0 sign-in matches them by e-mail. An e-mail Zer0 marks `email_verified: false` is refused; an e-mail already linked to a different Zer0 user is
 refused (409); a member deactivated in sales0 stays out.
 
 **Roles.** Zer0 `admin` = sales0 admin (Users page, AI settings, act-as); `editor` and `viewer` = sales0 member. The
@@ -80,11 +81,10 @@ read-only: pages render (with a "View only" banner) but every POST/PUT/PATCH/DEL
 `read_only` ("You have view-only access ..."); logging out still works. Incidental writes a page view makes (caches,
 read markers) still happen.
 
-## Rollout
+## Setup
 
 1. Zer0 registers client `sales0` with the redirect URI above and gives sales0 people roles.
 2. `SALES0_ZER0_CLIENT_SECRET=<value> bash deploy/deploy.sh --apply --step secrets` (creates `sales0-zer0-client-secret`).
-3. Set `ZER0_ISSUER` in `deploy/deploy.sh` (default empty = off) and deploy. MCP then verifies the header whenever Zer0
-   sends it; web login is Google via Zer0.
-4. When Zer0 always sends `X-Zer0-Identity`, set `REQUIRE_IDENTITY=true` in `deploy/deploy.sh`.
-5. Break-glass: `LEGACY_LOGIN=true` brings the password form back (the admin password is still in `sales0-app-password`).
+3. Deploy. `deploy/deploy.sh` always sets `SALES0_ZER0_ISSUER` (default `https://zer0.smalltech.in`),
+   `SALES0_ZER0_TENANT` (`smalltech`), `SALES0_ZER0_CLIENT_ID` (`sales0`) and mounts `sales0-zer0-client-secret`; the
+   hosted app refuses to boot without them.

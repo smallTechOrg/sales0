@@ -15,8 +15,8 @@ from sales0.web import auth
 T0 = datetime(2026, 10, 28, 12, 0, tzinfo=UTC)
 
 
-def _settings(password: str | None = "hunter2", **extra: object) -> Settings:
-    update = {"app_password": SecretStr(password) if password else None, "secret_key": SecretStr("unit-test-secret"), **extra}
+def _settings(**extra: object) -> Settings:
+    update = {"secret_key": SecretStr("unit-test-secret"), **extra}
     return get_settings().model_copy(update=update)
 
 
@@ -98,43 +98,3 @@ def test_safe_next_rejects_offsite(raw: str | None) -> None:
 @pytest.mark.parametrize("raw", ["/inbox", "/pipeline?tab=leads&q=a%20b", "/contacts/12", "/"])
 def test_safe_next_keeps_local_paths(raw: str) -> None:
     assert auth.safe_next(raw) == raw
-
-
-def test_throttle_locks_after_max_failures_and_expires() -> None:
-    t = auth.LoginThrottle(max_attempts=3, lockout_s=60)
-    for i in range(2):
-        t.fail("1.1.1.1", T0 + timedelta(seconds=i))
-        assert t.check("1.1.1.1", T0 + timedelta(seconds=i)) is None
-    t.fail("1.1.1.1", T0 + timedelta(seconds=2))
-    assert t.check("1.1.1.1", T0 + timedelta(seconds=2)) == 60
-    assert t.check("1.1.1.1", T0 + timedelta(seconds=22)) == 40
-    assert t.check("2.2.2.2", T0 + timedelta(seconds=22)) is None  # per client
-    assert t.check("1.1.1.1", T0 + timedelta(seconds=62)) is None
-    t.fail("1.1.1.1", T0 + timedelta(seconds=63))  # counter restarted
-    assert t.check("1.1.1.1", T0 + timedelta(seconds=63)) is None
-
-
-def test_throttle_window_forgets_old_failures_and_success_resets() -> None:
-    t = auth.LoginThrottle(max_attempts=3, lockout_s=60)
-    t.fail("ip", T0)
-    t.fail("ip", T0 + timedelta(seconds=1))
-    t.fail("ip", T0 + timedelta(seconds=90))  # first two aged out of the 60 s window
-    assert t.check("ip", T0 + timedelta(seconds=90)) is None
-    t.fail("ip", T0 + timedelta(seconds=91))
-    t.reset("ip")
-    t.fail("ip", T0 + timedelta(seconds=92))
-    assert t.check("ip", T0 + timedelta(seconds=92)) is None
-
-
-def test_login_guard_is_per_pair_with_looser_ip_bucket() -> None:
-    g = auth.LoginGuard(max_attempts=2, lockout_s=60)
-    g.fail("1.1.1.1", "a@x.example", T0)
-    g.fail("1.1.1.1", "A@x.example ", T0)  # emails are normalised
-    assert g.check("1.1.1.1", "a@x.example", T0) == 60
-    assert g.check("1.1.1.1", "b@x.example", T0) is None  # another email from the same IP is fine...
-    for i in range(6):  # ...until the per-IP bucket (2 x 4 = 8 failures) fills by spraying many emails
-        g.fail("1.1.1.1", f"u{i}@x.example", T0)
-    assert g.check("1.1.1.1", "zzz@x.example", T0) == 60
-    assert g.check("2.2.2.2", "a@x.example", T0) is None
-    g.reset("1.1.1.1", "a@x.example")
-    assert g.pair.check("1.1.1.1|a@x.example", T0) is None

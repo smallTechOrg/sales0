@@ -32,10 +32,9 @@ env:
   WORKLOAD_IDENTITY_PROVIDER: projects/870371939888/locations/global/workloadIdentityPools/github/providers/sales0-github
   DEPLOY_SERVICE_ACCOUNT: github-actions-deployer@ai-agent-boilerplate0.iam.gserviceaccount.com
   SERVICE_URL: https://sales0.smalltech.in
-  # Zer0 identity (docs/zer0-identity.md): empty ZER0_ISSUER = off. Repository variables.
+  # Zer0 identity (docs/zer0-identity.md): always on (the only login). Optional repository variable to override the
+  # issuer; empty = deploy/deploy.sh's default https://zer0.smalltech.in.
   ZER0_ISSUER: ${{ vars.SALES0_ZER0_ISSUER }}
-  LEGACY_LOGIN: ${{ vars.SALES0_LEGACY_LOGIN || 'false' }}
-  REQUIRE_IDENTITY: ${{ vars.SALES0_REQUIRE_IDENTITY || 'false' }}
 
 jobs:
   deploy:

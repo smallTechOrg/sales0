@@ -111,7 +111,8 @@ def test_harden_storage_ignores_missing_files(tmp_path: Path) -> None:
 
 # ---------------------------------------------------------------------- config risks
 def test_fixture_linkedin_mode_is_refused_on_a_public_host() -> None:
-    s = _settings(linkedin_mode="fixture", host="0.0.0.0", anthropic_api_key=SecretStr("k"), app_password=SecretStr("pw"))
+    zer0 = {"zer0_issuer": "https://zer0.test", "zer0_tenant": "t", "zer0_client_id": "sales0", "zer0_client_secret": SecretStr("s")}
+    s = _settings(linkedin_mode="fixture", host="0.0.0.0", anthropic_api_key=SecretStr("k"), **zer0)
     with pytest.raises(StartupError, match="fixture"):
         check_startup(s)
     check_startup(_settings(linkedin_mode="fixture", host="127.0.0.1", anthropic_api_key=SecretStr("k")))

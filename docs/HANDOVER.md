@@ -31,7 +31,7 @@ AI sales agent for smallTech. LinkedIn post scraping (laptop worker) -> Haiku tr
 ## Owner's pending list / ideas (not started)
 1. **Research for company and person together**, plus a way to **queue research for ALL current companies / prospects / enquiries / people at once** (owner said: do it later, not implemented). Existing research is per prospect (`services/research/`), button on the prospect/company page; each run is ~2 cents (web search is most of it), so a bulk queue needs a cost estimate + cap and chunking (hosted has no scheduler; Cloud Run requests are 900 s max).
 2. Improve scraping to get more enquiries (the owner's main next focus after review).
-3. Owner to do: re-upload decks (old files were lost with /tmp), change the admin password, test "Connect my Gmail" (Team page), invite teammates (Users page).
+3. Owner to do: re-upload decks (old files were lost with /tmp), sign in with Google via Zer0, test "Connect my Gmail" (Team page), invite teammates (Users page).
 4. (done) Deploy via GitHub Actions.
 
 ## Not verified against the real thing

@@ -13,7 +13,7 @@ The UI bar is `ui-ux.md`. Every view designs its empty, loading, error and popul
     - In fixture mode it adds a `FIXTURE MODE` badge, so demo data is never mistaken for live data.
   - Cost badge (`#cost-badge`): "AI today $0.0123 · month $0.4567".
 - **Nav (in order)**: Inbox · Runs · Tracked · Setup · Pipeline · People · Companies · Competitors & Groups · Import · Sync · Outreach · Replies · Metrics · Digest · Suggestions · Costs · Schedule · Users (all real); then WhatsApp, the only stub (not built, deferred by decision), with a `.badge--stub` "Not built". On narrow screens the nav is one horizontally scrolling row. Pipeline shows a count badge (`#due-badge`) while follow-ups are due or overdue. (Phase 2: the four former Phase-2 stubs are real pages and "Sync" is new; the nav tests are updated accordingly.)
-- **Header, right side (Phase 2):** when a password is configured a "Log out" button (`#logout`, a POST form) sits after the acting-as selector.
+- **Header, right side (Phase 2):** when logins are on (Zer0 sign-in configured) a "Log out" button (`#logout`, a POST form) sits after the acting-as selector.
 - **Alert banner** (`#alert-banner`, `role="alert"`, under the header). It shows on every page while the session is `needs_attention`: "LinkedIn needs attention — <last_error>. Runs are paused to protect your account." It has a [Go to Setup] button and cannot be dismissed while the condition holds.
 - **Toasts** region (`#toasts`, `aria-live="polite"`), bottom-right.
 
@@ -119,7 +119,7 @@ Heading "Google Sheet sync", a `.badge` "Read-only: sales0 never writes to your 
 Include list (`#include-list`), exclude list (`#exclude-list`), add form (`#new-rule`, admins), per-rule ↑ ↓ / Disable-Enable / Edit (admins), "Why posts were discarded" (`#discard-reasons`: Team / System / AI, 30 days, all time, example posts), recent versions (`#criteria-history`). Members see the lists and the breakdown only.
 
 ## Login (`/login`)
-Centered card: wordmark, **Email** field (`#login-email`) and **Password** field (`#login-password`, `autocomplete="current-password"`), Remember me, [Log in] (`#login-submit`), a hint saying which email to use (the admin email on a fresh install) and that an admin supplies set-password links; error in the error style above the field ("Wrong email or password." / "Too many attempts - try again in 42 seconds."); no nav, no header status; same CSS. Keyboard: Enter submits.
+Centered card: wordmark, one [Sign in with Google] button (`#zer0-signin`, via Zer0) and a hint to ask a Zer0 admin for access; a sign-in error (`#login-error`) in the error style above it; no nav, no header status; same CSS. There is no email/password form.
 
 ## Stub pages
 

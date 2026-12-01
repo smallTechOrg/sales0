@@ -1,4 +1,7 @@
-"""POST /mcp: bearer auth (disabled when unset), the JSON-RPC handshake, and the read-only tools."""
+"""POST /mcp: bearer auth (disabled when unset), the JSON-RPC handshake, and the read-only tools.
+
+Every tools/call needs a valid X-Zer0-Identity (tests/integration/web/test_zer0_mcp.py covers that); here a fake Zer0
+issuer mints an admin identity for each call."""
 
 from __future__ import annotations
 
@@ -10,12 +13,26 @@ from fastapi.testclient import TestClient
 from sales0.config import reset_settings
 from sales0.db.engine import session_scope
 from sales0.services.crm import companies
+from tests.support.fake_zer0 import ISSUER, TENANT, FakeZer0
 
 TOKEN = "t" * 40
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 
+_ZER0: list[FakeZer0] = []
+
+
+def _with_zer0(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeZer0()
+    fake.install(monkeypatch)
+    monkeypatch.setenv("SALES0_ZER0_ISSUER", ISSUER)
+    monkeypatch.setenv("SALES0_ZER0_TENANT", TENANT)
+    _ZER0[:] = [fake]
+
+
 def rpc(client: TestClient, method: str, params: dict[str, Any] | None = None, *, id_: int | None = 1, headers=AUTH):  # noqa: ANN001
+    if method == "tools/call" and headers is AUTH and _ZER0:
+        headers = {**AUTH, "X-Zer0-Identity": _ZER0[0].mint(roles=["admin"])}
     body: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
     if id_ is not None:
         body["id"] = id_
@@ -27,6 +44,7 @@ def rpc(client: TestClient, method: str, params: dict[str, Any] | None = None, *
 @pytest.fixture
 def mcp(monkeypatch: pytest.MonkeyPatch, db_url: str):  # noqa: ANN001, ARG001
     monkeypatch.setenv("SALES0_MCP_TOKEN", f"old-{'o' * 36},{TOKEN}")
+    _with_zer0(monkeypatch)
     reset_settings()
     from sales0.web.app import create_app
 
@@ -119,6 +137,7 @@ BODY = "SECRET-BODY-TEXT do not leak"
 def linked(monkeypatch: pytest.MonkeyPatch, db_url: str):  # noqa: ANN001, ARG001
     monkeypatch.setenv("SALES0_MCP_TOKEN", TOKEN)
     monkeypatch.setenv("SALES0_PUBLIC_BASE_URL", BASE + "/")
+    _with_zer0(monkeypatch)
     reset_settings()
     from sales0.web.app import create_app
 

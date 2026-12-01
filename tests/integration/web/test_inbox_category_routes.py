@@ -82,7 +82,7 @@ def test_members_cannot_file_competitors_but_can_accept_anyway(
     admin: TestClient, make_client: Callable[[], TestClient]  # noqa: F811
 ) -> None:
     link = add_member(admin, "Mia Member", "mia@acct.example")
-    mia = activate(make_client, link, "mia@acct.example")
+    mia = activate(make_client, link)
     rival = _enq("P9", company="Member Rival", category="competitor")
     page = mia.get("/inbox").text
     assert f'id="file-competitor-{rival}"' not in page and "an admin files it" in page

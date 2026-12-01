@@ -12,23 +12,24 @@ from fastapi.testclient import TestClient
 from sales0.config import reset_settings
 from sales0.web.app import create_app
 from sales0.web.routes.public import ACCESS_URL
+from tests.support.fake_zer0 import FakeZer0, set_zer0_env, sign_in
 
-PASSWORD = "s3cret-team-pass"
 ADMIN_EMAIL = "admin@smalltech.in"
 
 
 @pytest.fixture
 def make_client(db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., TestClient]]:
     opened: list[TestClient] = []
+    fake = FakeZer0()
+    fake.install(monkeypatch)
 
     def _make(*, locked: bool) -> TestClient:
-        if locked:
-            monkeypatch.setenv("SALES0_APP_PASSWORD", PASSWORD)
-        else:
-            monkeypatch.delenv("SALES0_APP_PASSWORD", raising=False)
+        if locked:  # "Sign in with Google" via Zer0 (the only login) on; otherwise local open mode
+            set_zer0_env(monkeypatch)
         monkeypatch.setenv("SALES0_SECRET_KEY", "integration-test-secret")
         reset_settings()
         c = TestClient(create_app(), follow_redirects=False)
+        c.zer0 = fake  # type: ignore[attr-defined]
         c.__enter__()
         opened.append(c)
         return c
@@ -98,7 +99,7 @@ def test_internal_routes_still_require_login_when_accounts_are_configured(make_c
 
 def test_signed_in_member_on_root_sees_the_landing_and_app_goes_to_the_inbox(make_client: Callable[..., TestClient]) -> None:
     c = make_client(locked=True)
-    assert c.post("/login", data={"email": ADMIN_EMAIL, "password": PASSWORD, "next": ""}).status_code == 303
+    assert sign_in(c, c.zer0, ADMIN_EMAIL, role="admin").status_code == 303
     _assert_landing(c.get("/").text)
     r = c.get("/app")
     assert r.status_code == 303 and r.headers["location"] == "/home"
@@ -124,7 +125,7 @@ def test_analytics_is_on_public_pages_only(make_client: Callable[..., TestClient
     c = make_client(locked=True)
     assert ANALYTICS_TAG in c.get("/").text
     login = c.get("/login")
-    assert c.post("/login", data={"email": ADMIN_EMAIL, "password": PASSWORD, "next": ""}).status_code == 303
+    assert sign_in(c, c.zer0, ADMIN_EMAIL, role="admin").status_code == 303
     for r in (login, c.get("/inbox"), c.get("/pipeline"), c.get("/setup")):
         assert r.status_code == 200, r.url
         assert "st-analytics" not in r.text and "googletagmanager" not in r.text, r.url

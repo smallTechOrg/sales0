@@ -107,7 +107,7 @@ def add_member(
     admin: TeamMember = Depends(require_admin),
 ) -> Response:
     member = members_service.add_member(db, name, email, role)
-    return _back(f"Added {member.name}. Give them a set-password link on the Users page so they can log in and connect their Gmail.")
+    return _back(f"Added {member.name}. They sign in with Google via Zer0 as {member.email} and then connect their Gmail.")
 
 
 @router.post("/team/members/{member_id}/active")

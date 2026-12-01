@@ -286,7 +286,6 @@ def test_a_folder_account_refuses_a_pasted_cookie(db_url: str) -> None:
 def test_a_public_host_needs_a_secret_key_to_store_a_cookie(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SALES0_HOST", "0.0.0.0")
     monkeypatch.delenv("SALES0_SECRET_KEY", raising=False)
-    monkeypatch.setenv("SALES0_APP_PASSWORD", "pw")
     reset_settings()
     with session_scope() as db:
         with pytest.raises(DomainError) as err:

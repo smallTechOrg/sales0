@@ -18,7 +18,7 @@ in a small CRM, and drafts and sends outreach email from each person's own Gmail
 | **Reply tracking** | Read-only polling of each member's Gmail detects replies to sent outreach, classifies them, records the response and shows a "Suggested: Lead" hint on the company for a person to accept or dismiss. |
 | **Digest, suggestions, costs** | Daily digest, proactive suggestions, AI spend view with an optional monthly cap. |
 | **Scheduler** | Background jobs (nightly discovery window, daily digest, purge, sheet sync, profile watch) switched on/off on the **Schedule** page; sheet sync and profile watch are opt-in (disabled by default). |
-| **Accounts and login** | Per-user email + password accounts with admin/member roles (see [Accounts and login](#accounts-and-login)), multiple LinkedIn accounts with per-account safety state. |
+| **Accounts and login** | Sign in with Google via Zer0 (the only login), per-person team members with admin/member roles (see [Accounts and login](#accounts-and-login)), multiple LinkedIn accounts with per-account safety state. |
 | **Prospect watch** | Track a LinkedIn profile (button on an inbox card or the **Tracked** page) and the watch job visits its recent-activity page for new posts, triages them like any other post and creates enquiries linked to the profile. Runs on the same LinkedIn account caps, pacing and cool-down as discovery; manual (**Run watch now**), scheduled (`profile_watch`, disabled until enabled on Schedule) or appended to discovery (`SALES0_WATCH_APPEND_TO_DISCOVERY`). A hit adds a note (and, for a prospect we had given up on, a follow-up) on the prospect's timeline. |
 | **Metrics** | **Metrics** page: weekly and secondary tables computed from the CRM merged with the Sheet's figures (greater of app and sheet per cell, with sheet-first / app-first toggles), funnel, keyword and group yield, AI cost per relevant enquiry, manual weekly figures and target overrides, CSV export of every table. |
 | **WhatsApp** | **Deferred by decision, not built.** The page is a labelled stub; no WhatsApp automation exists or is planned for now. |
@@ -54,41 +54,26 @@ uv run python -m sales0.cli check-browser    # launches the configured browser h
 
 ## Accounts and login
 
-**Sign in with Google via Zer0 (hosted).** With `SALES0_ZER0_ISSUER`, `SALES0_ZER0_CLIENT_ID`,
+**Sign in with Google via Zer0 (the only login).** With `SALES0_ZER0_ISSUER`, `SALES0_ZER0_CLIENT_ID`,
 `SALES0_ZER0_CLIENT_SECRET` and `SALES0_ZER0_TENANT` set, the login page offers only **Sign in with Google**, which goes
 through Zer0 (OIDC code + PKCE; callback `/auth/zer0/callback`, e.g. `https://sales0.smalltech.in/auth/zer0/callback`),
 then sales0 starts its own session. The person becomes the team member with the same e-mail address (created on first
-sign-in), so their Gmail connection keeps working. Zer0 `admin` = sales0 admin; `editor` / `viewer` = member, and a
-viewer's session is read-only. The password login below then only exists with `SALES0_LEGACY_LOGIN=true` (break-glass).
-Unset = everything below, unchanged. Details: [docs/zer0-identity.md](docs/zer0-identity.md).
+sign-in), so their Gmail connection keeps working. The role follows Zer0 at every sign-in: Zer0 `admin` = sales0 admin;
+`editor` / `viewer` = member, and a viewer's session is read-only. There is no password login. Hosted mode
+(`SALES0_MODE=hosted`) and any non-loopback `SALES0_HOST` refuse to boot unless all four are set.
+Details: [docs/zer0-identity.md](docs/zer0-identity.md).
 
-**Open mode (default, local).** With no users and no `SALES0_APP_PASSWORD`, there is no login
-and the server only starts on a loopback host (`127.0.0.1`). This is the right mode for one
-person on one machine.
+**Open mode (local development).** Without the four `SALES0_ZER0_*` settings there is no login
+and the server only starts on a loopback host (`127.0.0.1`). This is for one developer on one machine.
 
-**Bootstrap password.** `SALES0_APP_PASSWORD` is a *bootstrap* secret, not a team password: it
-is the first admin's initial password. Log in with `SALES0_ADMIN_EMAIL` (default
-`admin@smalltech.in`) and that password; sales0 creates that admin account on the first login.
-It only counts while no admin has a password of their own: once one does, the variable is
-ignored and everyone signs in with their own email and password. Starting on a non-loopback
-`SALES0_HOST` is refused unless the password is set. Login turns on as soon as the bootstrap
-password is set or any member has a password; otherwise it is open mode (the Users page shows an "Open mode" warning).
-
-```bash
-SALES0_APP_PASSWORD=choose-a-long-random-password     # in .env, then restart
-```
-
-**Users page (admins).** An admin adds people (name, email, role `admin` or `member`). sales0
-shows a **one-time set-password link** (valid `SALES0_PASSWORD_RESET_TTL_H` hours, shown once,
-nothing is emailed: send it yourself) for that person; they choose their own password (minimum `SALES0_PASSWORD_MIN_LENGTH` characters).
-Passwords are stored only as an argon2id hash. Members cannot open user management (403).
-Each person can change their own password under **Account**; an admin can force a reset (new link).
+**Users page (admins).** An admin adds people (name, email, role `admin` or `member`) and can deactivate or
+reactivate them. Adding produces no link and sends nothing: the person's first Zer0 sign-in matches them by e-mail.
+Members cannot open user management (403).
 Accept/discard/stage changes/sends are credited to the signed-in person on the timeline
 ("Accepted by Priya"); older records with no actor show "Team".
 
-Sessions last `SALES0_SESSION_DAYS` (or `SALES0_SESSION_REMEMBER_DAYS` with "remember me");
-repeated wrong passwords for one address + email are throttled (`SALES0_LOGIN_MAX_ATTEMPTS` /
-`SALES0_LOGIN_LOCKOUT_S`). Behind a reverse proxy set `SALES0_TRUSTED_PROXIES` so the throttle
+Sessions last `SALES0_SESSION_DAYS` (a Zer0 sign-in starts a normal session; sign in again after it ends).
+Behind a reverse proxy set `SALES0_TRUSTED_PROXIES` so sales0
 sees real client addresses ([Reverse proxy](#reverse-proxy-tls)).
 
 ## LinkedIn: connecting, running, safety
@@ -264,10 +249,11 @@ backup as personal data (see Security notes) and honour deletion requests by del
 
 ### First day (local)
 
-1. `cp .env.example .env`, add the Anthropic key. Set `SALES0_ADMIN_NAME`, `SALES0_ADMIN_EMAIL` and
-   `SALES0_APP_PASSWORD` **before the first start**: they only seed the first admin (drafts are signed with that name)
+1. `cp .env.example .env`, add the Anthropic key. Set `SALES0_ADMIN_NAME` and `SALES0_ADMIN_EMAIL`
+   **before the first start**: they only seed the first admin (drafts are signed with that name)
    and are ignored on later starts.
-2. `uv sync`, `uv run alembic upgrade head`, `uv run python -m sales0`, then log in with that email and password.
+2. `uv sync`, `uv run alembic upgrade head`, `uv run python -m sales0`, then open http://127.0.0.1:8765 (open mode on
+   loopback, no login; set the four `SALES0_ZER0_*` settings to use Sign in with Google).
 3. **Setup → Connect LinkedIn**: log in once in the Chrome window that opens (finish 2FA).
 4. Trim the keyword list on Setup. Set `SALES0_SCRAPE_MAX_KEYWORDS_PER_RUN=10` for a first run of about 30 minutes.
 5. **Runs → Run now**.
@@ -434,7 +420,7 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_WORKER_HEARTBEAT_S` | float | `30.0` | `sales0 worker` only: seconds between heartbeats while a run is in progress. |
 | `SALES0_WORKER_UPLOAD_BATCH` | int | `25` | `sales0 worker` only: raw posts per upload request. |
 | `SALES0_WORKER_NAME` | str | unset | `sales0 worker` only: label shown on the hosted Setup page (default: this machine's host name). |
-| `SALES0_HOST` | str | `127.0.0.1` | Bind address. A non-loopback host refuses to start without `SALES0_APP_PASSWORD` (or an existing user account). |
+| `SALES0_HOST` | str | `127.0.0.1` | Bind address. A non-loopback host refuses to start without the four `SALES0_ZER0_*` sign-in settings (local open mode is loopback only). |
 | `SALES0_PORT` | int | `8765` | Bind port. |
 | `SALES0_DATA_DIR` | str | `data` | Runtime directory: SQLite DB, Chrome profile, secret key, uploads. Put it on a persistent volume when hosted. |
 | `SALES0_ALLOW_MULTI_PROCESS` | bool | `False` | Skip the one-process-per-data-directory lock (`<data_dir>/.sales0.lock`). Unsupported: a second process aborts the first one's live runs and doubles the LinkedIn page loads. Leave off. |
@@ -531,20 +517,13 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_SHEET_FETCH_TIMEOUT_S` | float | `20.0` | Sheet fetch timeout in seconds. |
 | `SALES0_SHEET_FETCH_RETRIES` | int | `3` | Sheet fetch retries. |
 | `SALES0_SHEET_FETCH_MAX_BYTES` | int | `20000000` | Max bytes read from a sheet export. |
-| `SALES0_APP_PASSWORD` | secret | (secret) | Bootstrap password: creates the first admin account when no users exist (and is the shared login until then). Unset = open mode, loopback only. Not a per-user password. |
 | `SALES0_SESSION_DAYS` | int | `14` | Login session lifetime in days. |
-| `SALES0_LOGIN_MAX_ATTEMPTS` | int | `5` | Failed logins per client before lockout. |
-| `SALES0_LOGIN_LOCKOUT_S` | int | `60` | Lockout duration in seconds. |
 | `SALES0_SESSION_REMEMBER_DAYS` | int | `30` | Lifetime of a "remember me" login cookie, in days. |
-| `SALES0_TRUSTED_PROXIES` | str | empty | Comma list of IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for client IPs (login throttle). Empty = never trust it. |
-| `SALES0_PASSWORD_RESET_TTL_H` | int | `24` | Hours an admin-issued set-password link stays valid. |
-| `SALES0_PASSWORD_MIN_LENGTH` | int | `10` | Minimum length of a user password. |
-| `SALES0_ZER0_ISSUER` | str | unset | Zer0's public base URL (the token issuer, e.g. `https://zer0.smalltech.in`). Keys come from its OIDC discovery / JWKS. With `SALES0_ZER0_TENANT`: `X-Zer0-Identity` on `POST /mcp` is verified. With the client id and secret too: "Sign in with Google" via Zer0 is the only web login. Unset = no Zer0 (today's login, MCP ignores the header). See docs/zer0-identity.md. |
+| `SALES0_TRUSTED_PROXIES` | str | empty | Comma list of IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for client IPs (session logs). Empty = never trust it. |
+| `SALES0_ZER0_ISSUER` | str | unset | Zer0's public base URL (the token issuer, e.g. `https://zer0.smalltech.in`). Keys come from its OIDC discovery / JWKS. "Sign in with Google" via Zer0 is the only web login and every MCP `tools/call` must carry a valid `X-Zer0-Identity`. Required (with the tenant, client id and secret) in hosted mode and on any non-loopback host; unset = local open mode on 127.0.0.1 (no login, MCP tool calls refused). See docs/zer0-identity.md. |
 | `SALES0_ZER0_CLIENT_ID` | str | unset | This app's OIDC client id at Zer0 (normally `sales0`). Needed for Zer0 sign-in. |
 | `SALES0_ZER0_CLIENT_SECRET` | secret | (secret) | This app's OIDC client secret at Zer0 (Secret Manager `sales0-zer0-client-secret` when hosted). Needed for Zer0 sign-in. |
 | `SALES0_ZER0_TENANT` | str | unset | The Zer0 tenant this deployment serves (e.g. `smalltech`); tokens for any other tenant are refused. |
-| `SALES0_REQUIRE_IDENTITY` | bool | `False` | MCP: `true` = every `tools/call` must carry a valid `X-Zer0-Identity` (needs the issuer and tenant). `false` (default, rollout) = a call without it works as before (logged "no identity"); a call WITH it is always verified and its role enforced. |
-| `SALES0_LEGACY_LOGIN` | bool | `False` | With Zer0 sign-in on: also keep the email + password login (and `SALES0_APP_PASSWORD`) as a break-glass path. Default off; ignored without Zer0 sign-in (the password login is then the login). |
 | `SALES0_LINKEDIN_SESSION_BACKEND` | folder \| db | `folder` | Where NEW LinkedIn accounts keep their session: `folder` (Chrome profile under the data dir) or `db` (encrypted storage state). |
 | `SALES0_FOLLOWUP_AUTO_SCHEDULE` | bool | `False` | Schedule Follow-up 1, 2 and Final automatically on first contact. `false` (default) = nothing is pre-scheduled: the team logs follow-ups as free text and the reminders it asks for are created from it. |
 | `SALES0_FOLLOWUP_DAYS_1` | int | `3` | Days after the first email before follow-up 1 is due. |
@@ -634,7 +613,7 @@ WantedBy=multi-user.target
 
 `/etc/sales0.env` (mode 600, owned by root or `sales0`) holds the same `KEY=value` lines as
 `.env`: at minimum `SALES0_ANTHROPIC_API_KEY`, `SALES0_SECRET_KEY`, `SALES0_DATA_DIR`,
-`SALES0_DATABASE_URL`, `SALES0_APP_PASSWORD`, `SALES0_PUBLIC_BASE_URL`, `SALES0_TRUSTED_PROXIES`.
+`SALES0_DATABASE_URL`, the four `SALES0_ZER0_*` sign-in settings, `SALES0_PUBLIC_BASE_URL`, `SALES0_TRUSTED_PROXIES`.
 Then `systemctl daemon-reload && systemctl enable --now sales0`, and `journalctl -u sales0 -f`.
 Adjust `ReadWritePaths` if your data directory is elsewhere. This unit is a template that has not been
 run against a real server here; check paths, the `uv` location and permissions on first use.
@@ -658,7 +637,7 @@ CMD ["sh", "-c", "uv run alembic upgrade head && uv run python -m sales0"]
 ```
 
 Run with `-v sales0-data:/data --env-file sales0.env -p 127.0.0.1:8765:8765` and put a TLS
-reverse proxy in front. Binding `0.0.0.0` inside the container requires `SALES0_APP_PASSWORD`
+reverse proxy in front. Binding `0.0.0.0` inside the container requires the four `SALES0_ZER0_*` sign-in settings
 (startup refuses otherwise). Keep `/data` on a named volume or host path, never in the image layer.
 
 ### Reverse proxy (TLS)
@@ -670,9 +649,8 @@ Terminate TLS at a proxy (Caddy, nginx, a cloud load balancer) and forward to sa
   its host is accepted as a `Host` header, and when it starts with `https://` all cookies are
   marked `Secure`.
 - `SALES0_TRUSTED_PROXIES=127.0.0.1` (the proxy's address, or a CIDR): **required behind a
-  proxy.** Only then is `X-Forwarded-For` trusted for the client address used by the login
-  throttle (otherwise every visitor shares the proxy's address = ONE throttle bucket, so one
-  attacker locks everybody out) and `X-Forwarded-Proto` for the cookie `Secure` flag. Leave it
+  proxy.** Only then is `X-Forwarded-For` trusted for the client address recorded on sessions and in logs
+  (otherwise every visitor shows up as the proxy's address) and `X-Forwarded-Proto` for the cookie `Secure` flag. Leave it
   empty when sales0 faces clients directly, otherwise anyone could spoof their address.
 - `SALES0_ALLOWED_HOSTS=other.example.com,10.0.0.5`: any extra names users open sales0 by.
   A request whose `Host` is not loopback, `SALES0_HOST`, the public URL's host or in this list
@@ -681,9 +659,9 @@ Terminate TLS at a proxy (Caddy, nginx, a cloud load balancer) and forward to sa
   proxy does not send `X-Forwarded-Proto`.
 
 See [docs/security.md](docs/security.md) for the hardening notes (headers/CSP, body limits, file modes).
-- **Always set `SALES0_APP_PASSWORD` and create user accounts on a server**, even though sales0
-  itself listens on loopback behind the proxy: a loopback bind with nothing configured is "open
-  mode", and the proxy would expose it to the internet.
+- **Always set the four `SALES0_ZER0_*` sign-in settings on a server**, even though sales0
+  itself listens on loopback behind the proxy: a loopback bind without them is "open
+  mode" (no login), and the proxy would expose it to the internet.
 
 Caddy example:
 
@@ -818,7 +796,7 @@ logged-in Chrome. Set `SALES0_MODE=hosted` (the container image does). Full runb
 | Scheduler / reply-poll threads | on (opt-in jobs) | **never started**; every job is a manual **Run now** that works inside the request (the page waits) |
 | LinkedIn discovery | in-process Chrome job | **Queue a run**; `sales0 worker` on the laptop claims it, scrapes, uploads raw posts; the hosted app dedupes, triages with Haiku and keeps the counters |
 | LinkedIn cookies / Chrome profile | on the server's disk | never leave the laptop |
-| Login | optional (open mode on loopback) | **required**; the app refuses to boot in open mode |
+| Login | Sign in with Google via Zer0, or open mode on loopback without the `SALES0_ZER0_*` settings | Sign in with Google via Zer0 **required**; the app refuses to boot without the four `SALES0_ZER0_*` settings |
 | Instances | one process per data dir | Cloud Run min 0 / max 1, request timeout 15 min |
 
 The worker talks to `/api/worker/*` with a bearer token (`SALES0_WORKER_TOKEN`). It survives hosted downtime (retry with
@@ -861,11 +839,11 @@ The hosted database is unreachable from laptops, so `pull-data` copies it THROUG
 
 ```bash
 uv run sales0 pull-data --out data/pulled/sales0.db        # add --force to replace, --tables a,b for a subset
-data/pulled/run.sh                                          # http://127.0.0.1:8780, log in as admin@local.test (password printed once)
+data/pulled/run.sh                                          # http://127.0.0.1:8780, open mode (no login)
 ```
 
 The checkout must be at the same migration as the server (otherwise it refuses: update the repo / the server is behind).
-Team members, passwords, sessions, Gmail tokens, LinkedIn account state and sheet configuration are never exported; deck
+Team members, sessions, Gmail tokens, LinkedIn account state and sheet configuration are never exported; deck
 files stay in the bucket (the local Decks page shows "file missing"). `run.sh` turns the scheduler and pollers off, uses
 the built-in fake LinkedIn and caps Gmail sending at 0, so the local app cannot send email or touch linkedin.com. The file
 contains **personal data** (git-ignored under `data/`): keep it on your laptop. Details: docs/deploy.md.
@@ -898,9 +876,8 @@ Not supported today (do not rely on these):
   installs over HTTPS only.
 - **CSRF.** Unsafe requests (POST etc.) must come from the app's own origin; the OAuth callback is protected by a
   single-use `state` bound to the signed-in person.
-- **Login throttle.** Failed logins per client address and email are limited and then locked out for a while; the
-  address comes from `X-Forwarded-For` only for proxies in `SALES0_TRUSTED_PROXIES`.
-- **Passwords** are stored as argon2id hashes; set-password links are single-use and expire.
+- **Login.** Sign in with Google via Zer0 is the only login; sales0 stores no passwords. Every MCP `tools/call` also
+  needs a valid `X-Zer0-Identity` (see [docs/zer0-identity.md](docs/zer0-identity.md)).
 - **Encrypted at rest:** Gmail refresh tokens and LinkedIn session state in the database.
 - **NOT protected:** the SQLite file itself is not encrypted (it holds enquiry text, contacts, drafted
   emails; use disk encryption and file permissions); logs and backups are plain files; `.env` / `/etc/sales0.env`
@@ -914,7 +891,7 @@ Not supported today (do not rely on these):
 | Symptom | Fix |
 |---|---|
 | `sales0: SALES0_ANTHROPIC_API_KEY is missing` | Add the key to `.env` / the service environment file. |
-| `Set SALES0_APP_PASSWORD before binding to a public host` | You set a non-loopback `SALES0_HOST`; set a password (or bind to `127.0.0.1` behind a proxy and still set one). |
+| `Refusing to bind to a public host without a login` | You set a non-loopback `SALES0_HOST`; set the four `SALES0_ZER0_*` sign-in settings (also when binding to `127.0.0.1` behind a proxy). |
 | `Run: uv run alembic upgrade head` at start | The database is older than the code; run the migration (back up first). |
 | Gmail "redirect_uri_mismatch" from Google | The redirect URI sales0 sent is not registered on the *Web application* client. Copy the exact URI from the Team page into Authorized redirect URIs. |
 | "Desktop app client ... only allows loopback" on Connect | You set `SALES0_PUBLIC_BASE_URL` with a Desktop client JSON. Create a Web application client. |
@@ -967,7 +944,7 @@ uv run pytest tests -q               # everything (the suites are also safe to r
   -> Client -> Lost client under Clients (Show closed) -> reopen; the old `/leads`, `/clients` and
   `/prospects/{id}` URLs redirect.
 - `tests/e2e/test_phase2_journey.py` (port **8792**, or the next free port) walks the whole CRM:
-  login (redirect, wrong password, right password) -> accept two enquiries from one author in
+  login (redirect, Sign in with Google via a fake Zer0) -> accept two enquiries from one author in
   the Inbox (one company) -> note -> Draft email (research and drafting with real Haiku) ->
   approve and send through a `FakeGmailClient` (Contacted, three reminders) -> a follow-up due
   today -> a fake human reply classified by real Haiku -> "Suggested: Lead" -> Mark as lead ->

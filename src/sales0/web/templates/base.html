@@ -51,7 +51,7 @@
     <div class="banner banner--warn" id="read-only-banner" role="status"><p class="banner__text"><strong>View only.</strong> Your Zer0 role for sales0 is viewer: you can look at everything, but changes are refused. Ask a Zer0 admin for editor access.</p></div>
   {% endif %}
   {% if request.state.auth_enabled is defined and not request.state.auth_enabled %}
-    <div class="banner banner--warn" id="open-mode-banner" role="status"><p class="banner__text"><strong>Open mode - anyone who can reach this app can use it.</strong> Add a password on the <a href="/users">Users page</a>.</p></div>
+    <div class="banner banner--warn" id="open-mode-banner" role="status"><p class="banner__text"><strong>Open mode - no login, for local use on this machine only.</strong> The hosted app signs people in with Google via Zer0 (set SALES0_ZER0_*).</p></div>
   {% endif %}
   <div class="banner-slot" id="banner-slot" hx-get="/_shell/banner" hx-trigger="session-changed from:body" hx-swap="innerHTML">{% if shell and shell.banner %}{% with banner=shell.banner %}{% include "_shell/banner.html" %}{% endwith %}{% endif %}</div>
   {% if shell and shell.ai and shell.ai.down and not (shell.spend_cap and shell.spend_cap.state == 'exceeded') %}

@@ -4,7 +4,7 @@
   <div class="page__header">
     <div>
       <h1>Users</h1>
-      <p>Everyone who can log in. Admins add members, change roles, deactivate people and hand out one-time set-password links (nothing is emailed).</p>
+      <p>Everyone on the team. People sign in with Google via Zer0, and their role follows Zer0 at every sign-in. Admins can add members ahead of their first sign-in and deactivate people.</p>
     </div>
   </div>
 {% endblock %}
@@ -14,22 +14,11 @@
       <div class="flash flash--{{ flash.kind }}" role="{{ 'alert' if flash.kind == 'error' else 'status' }}">{{ flash.message }}</div>
     {% endif %}
 
-    {% if link %}
-    <section class="card" id="set-password-link" aria-labelledby="link-title">
-      <div class="card__header"><h2 id="link-title">Set-password link for {{ link.member.name }}</h2><span class="muted">Shown once</span></div>
-      <div class="card__body">
-        <p>Send this link to {{ link.member.name }} yourself. It works once, for {{ ttl_h }} hours (until {{ link.expires|localdt }}), and cannot be shown again - generate a new one if it is lost.</p>
-        <input class="input" id="set-password-url" type="text" readonly value="{{ link.url }}" data-select-on-click>
-        {% if link.first %}<p class="muted">{{ link.member.name }} was added without a password; opening the link lets them choose one.</p>{% endif %}
-      </div>
-    </section>
-    {% endif %}
-
     <section class="card" aria-labelledby="users-title">
       <div class="card__header"><h2 id="users-title">Members</h2><span class="muted">{{ rows|length }} total</span></div>
       <div class="card__body table-wrap">
         <table class="table" id="users-table">
-          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Password</th><th>Last login</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last login</th><th>Actions</th></tr></thead>
           <tbody>
           {% for m in rows %}
             <tr id="user-{{ m.id }}">
@@ -44,12 +33,8 @@
                   <noscript><button class="btn btn--sm" type="submit">Save</button></noscript>
                 </form>
               </td>
-              <td>{% if m.password_hash %}Set{% if m.must_reset %} <span class="badge badge--low">reset pending</span>{% endif %}{% else %}<span class="muted">Not set</span>{% endif %}</td>
               <td>{% if m.last_login_at %}{{ m.last_login_at|localdt }}{% else %}<span class="muted">never</span>{% endif %}</td>
               <td>
-                <form method="post" action="/users/{{ m.id }}/reset" class="inline-form">
-                  <button class="btn btn--sm" type="submit">{% if m.password_hash %}Force reset (new link){% else %}Set-password link{% endif %}</button>
-                </form>
                 {% if m.id != admin.id %}
                 <form method="post" action="/users/{{ m.id }}/active" class="inline-form">
                   <input type="hidden" name="active" value="{{ '0' if m.active else '1' }}">
@@ -76,7 +61,7 @@
             <select class="input" id="user-role" name="role"><option value="member">Member</option><option value="admin">Admin</option></select></div>
           <button class="btn btn--primary" type="submit">Add member</button>
         </form>
-        <p class="muted">The email is also the member's Gmail address for outreach. You get a one-time set-password link to hand over.</p>
+        <p class="muted">The email is also the member's Gmail address for outreach, and the Google account they sign in with via Zer0 (their first sign-in is matched by it).</p>
       </div>
     </section>
   </div>

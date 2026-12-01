@@ -14,7 +14,7 @@
 | Registries | 2 | [registries.md](registries.md) | Competitors + groups (sheet-fed, editable), competitor links |
 | Sheet Sync (read-only) | 2 | [sheet-sync.md](sheet-sync.md) | One-way Google Sheet → CRM sync; sheet wins its fields; weekly/secondary baseline; Sync page |
 | Manual Paste + CSV Import | 2 | [sheet-import.md](sheet-import.md) | Paste one post; import app-owned CSVs (legacy clients, contacts) |
-| Shared Login | 2 | [shared-login.md](shared-login.md) | One team password, signed session cookie, VPS-ready |
+| Shared Login | 2 | [shared-login.md](shared-login.md) | Historical: one team password (now: Zer0 sign-in only, see per-user-accounts) |
 | Profile Outreach Discovery | 3 | [profile-outreach-discovery.md](profile-outreach-discovery.md) | Shortlist people from LinkedIn profiles |
 | Company Research | 3 | [company-research.md](company-research.md) | ReAct agent writes a company brief |
 | Follow-up email drafts | 2/3 | [followup-email-drafts.md](followup-email-drafts.md) | AI drafts the due Email follow-ups (never sent without a human; planned channel per follow-up) |

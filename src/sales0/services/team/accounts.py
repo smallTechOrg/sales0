@@ -1,7 +1,7 @@
-"""Per-user accounts: login, server-side sessions, one-time set-password links, bootstrap.
+"""Per-user accounts: server-side sessions for "Sign in with Google" via Zer0 (``docs/zer0-identity.md``).
 
-Team members ARE the users (see ``spec/capabilities/per-user-accounts.md``). Nothing here sends email: an admin
-generates a link and hands it over. Sessions and tokens are stored only as SHA-256 hashes.
+Team members ARE the users (see ``spec/capabilities/per-user-accounts.md``); Zer0 is the only way in. Session ids
+are stored only as SHA-256 hashes.
 """
 
 from __future__ import annotations
@@ -11,24 +11,20 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
 from sales0.clock import ensure_utc
 from sales0.config import Settings, get_settings
-from sales0.db.models import MemberSession, PasswordToken, TeamMember
-from sales0.errors import DomainError
+from sales0.db.models import MemberSession, TeamMember
 from sales0.logging import get_logger
 from sales0.services._common import now_or
-from sales0.services.team import members as members_service
-from sales0.services.team import passwords
 
 log = get_logger("sales0.team.accounts")
 
 ROTATE_AFTER = timedelta(minutes=15)  # the cookie id is reissued when older than this
 ROTATION_GRACE = timedelta(seconds=60)  # the previous id still works briefly (parallel htmx requests)
 SESSION_ABSOLUTE_MAX = timedelta(days=90)  # sliding renewal never extends a session past this age
-OPEN_MODE_MESSAGE = "Open mode - anyone who can reach this app can use it. Add a password on the Users page."
 
 
 def hash_token(raw: str) -> str:
@@ -36,65 +32,10 @@ def hash_token(raw: str) -> str:
 
 
 # ---------------------------------------------------------------------------- mode
-def any_password_set(db: Session) -> bool:
-    return db.scalar(select(func.count(TeamMember.id)).where(TeamMember.password_hash.is_not(None))) > 0
-
-
-def any_admin_has_password(db: Session) -> bool:
-    return (
-        db.scalar(
-            select(func.count(TeamMember.id)).where(TeamMember.role == "admin", TeamMember.password_hash.is_not(None))
-        )
-        > 0
-    )
-
-
-def auth_enabled(db: Session, settings: Settings | None = None) -> bool:
-    """False = open mode (loopback convenience): no Zer0 sign-in, no member has a password and no bootstrap password."""
-    settings = settings or get_settings()
-    return settings.zer0_login_enabled or settings.app_password_set or any_password_set(db)
-
-
-def bootstrap_admin(db: Session, settings: Settings | None = None, now: datetime | None = None) -> TeamMember | None:
-    """``SALES0_APP_PASSWORD`` is the FIRST admin's initial password, only while no admin has one.
-
-    Creates the configured admin (``SALES0_ADMIN_EMAIL``) when missing. Idempotent; once any admin has a
-    password the variable is ignored."""
-    settings = settings or get_settings()
-    if not settings.app_password_set or any_admin_has_password(db):
-        return None
-    admin = members_service.seed_admin(db, settings)
-    if admin.role != "admin":
-        admin.role = "admin"
-    admin.active = True
-    admin.password_hash = passwords.hash_password(settings.app_password.get_secret_value())  # type: ignore[union-attr]
-    admin.password_set_at = now_or(now)
-    admin.must_reset = False
-    db.flush()
-    log.info("bootstrap_admin_password_set", member_id=admin.id)
-    return admin
-
-
-# ---------------------------------------------------------------------------- login
-def authenticate(
-    db: Session, email: str, password: str, settings: Settings | None = None, now: datetime | None = None
-) -> TeamMember | None:
-    """The member for a correct email+password, else None (the same answer for every failure)."""
-    settings = settings or get_settings()
-    if not settings.password_login_enabled:
-        return None  # Zer0 sign-in is the login; passwords only with SALES0_LEGACY_LOGIN=true
-    if settings.app_password_set and not any_admin_has_password(db):
-        bootstrap_admin(db, settings, now)
-    member = members_service.get_member_by_email(db, email)
-    stored = member.password_hash if member is not None else None
-    ok = passwords.verify_password(stored, password)
-    if member is None or not ok or not member.active or member.must_reset:
-        return None
-    if stored and passwords.needs_rehash(stored):
-        member.password_hash = passwords.hash_password(password)
-    member.last_login_at = now_or(now)
-    db.flush()
-    return member
+def auth_enabled(settings: Settings | None = None) -> bool:
+    """True = "Sign in with Google" via Zer0 is configured and every page needs a session. False = local open mode
+    (no login), which ``config.check_startup`` allows on a loopback host only and never in hosted mode."""
+    return (settings or get_settings()).zer0_login_enabled
 
 
 # ---------------------------------------------------------------------------- sessions
@@ -155,12 +96,10 @@ def resolve_session(
         db.delete(row)
         db.flush()
         return None
-    if row.zer0_role is None and not settings.password_login_enabled:
-        return None  # a password session from before Zer0 sign-in was switched on (and no break-glass login)
+    if row.zer0_role is None:
+        return None  # an old email + password session: that login is gone, sign in with Google via Zer0
     member = db.get(TeamMember, row.member_id)
     if member is None or not member.active:
-        return None
-    if row.zer0_role is None and (member.must_reset or member.password_hash is None):
         return None
     new_sid: str | None = None
     if row.sid_hash == digest and stamp - ensure_utc(row.rotated_at) >= ROTATE_AFTER:
@@ -184,92 +123,3 @@ def revoke_member_sessions(db: Session, member_id: int, *, except_session_id: in
     if except_session_id is not None:
         stmt = stmt.where(MemberSession.id != except_session_id)
     return db.execute(stmt).rowcount or 0
-
-
-# ---------------------------------------------------------------------------- passwords + links
-def _apply_password(db: Session, member: TeamMember, new_password: str, settings: Settings, now: datetime | None) -> None:
-    passwords.validate_new_password(new_password, settings)
-    member.password_hash = passwords.hash_password(new_password)
-    member.password_set_at = now_or(now)
-    member.must_reset = False
-    db.execute(
-        update(PasswordToken)
-        .where(PasswordToken.member_id == member.id, PasswordToken.used_at.is_(None))
-        .values(used_at=now_or(now))
-    )
-    db.flush()
-
-
-def issue_set_password_link(
-    db: Session, member: TeamMember, by: TeamMember | None, settings: Settings | None = None, now: datetime | None = None
-) -> tuple[str, datetime]:
-    """Force a reset: invalidate older links, revoke sessions, block the old password, return (raw token, expiry).
-
-    The raw token is shown to the admin ONCE; only its hash is stored."""
-    settings = settings or get_settings()
-    stamp = now_or(now)
-    db.execute(
-        update(PasswordToken).where(PasswordToken.member_id == member.id, PasswordToken.used_at.is_(None)).values(used_at=stamp)
-    )
-    raw = secrets.token_urlsafe(32)
-    expires = stamp + timedelta(hours=settings.password_reset_ttl_h)
-    db.add(
-        PasswordToken(
-            member_id=member.id, token_hash=hash_token(raw), created_at=stamp, expires_at=expires,
-            created_by_member_id=by.id if by is not None else None,
-        )
-    )
-    if member.password_hash is not None:
-        member.must_reset = True
-    revoke_member_sessions(db, member.id)
-    db.flush()
-    log.info("set_password_link_issued", member_id=member.id, by_member_id=by.id if by else None)
-    return raw, expires
-
-
-def _live_token(db: Session, raw: str | None, now: datetime | None) -> PasswordToken | None:
-    if not raw:
-        return None
-    row = db.scalar(select(PasswordToken).where(PasswordToken.token_hash == hash_token(raw)))
-    if row is None or row.used_at is not None or ensure_utc(row.expires_at) <= now_or(now):
-        return None
-    return row
-
-
-def peek_token(db: Session, raw: str | None, now: datetime | None = None) -> TeamMember | None:
-    """The member a still-valid link belongs to (does not consume it)."""
-    row = _live_token(db, raw, now)
-    member = db.get(TeamMember, row.member_id) if row else None
-    return member if member is not None and member.active else None
-
-
-def set_password_with_token(
-    db: Session, raw: str | None, new_password: str, settings: Settings | None = None, now: datetime | None = None
-) -> TeamMember:
-    settings = settings or get_settings()
-    row = _live_token(db, raw, now)
-    member = db.get(TeamMember, row.member_id) if row else None
-    if row is None or member is None or not member.active:
-        raise DomainError("link_invalid", "This link has expired or was already used - ask an admin for a new one.", 400)
-    passwords.validate_new_password(new_password, settings)
-    claimed = db.execute(
-        update(PasswordToken).where(PasswordToken.id == row.id, PasswordToken.used_at.is_(None)).values(used_at=now_or(now))
-    ).rowcount
-    if claimed != 1:
-        raise DomainError("link_invalid", "This link has expired or was already used - ask an admin for a new one.", 400)
-    _apply_password(db, member, new_password, settings, now)
-    revoke_member_sessions(db, member.id)
-    log.info("password_set_via_link", member_id=member.id)
-    return member
-
-
-def change_own_password(
-    db: Session, member: TeamMember, current: str, new_password: str, settings: Settings | None = None,
-    *, keep_session_id: int | None = None, now: datetime | None = None,
-) -> None:
-    settings = settings or get_settings()
-    if not passwords.verify_password(member.password_hash, current):
-        raise DomainError("password_wrong", "Your current password is not right.", 400)
-    _apply_password(db, member, new_password, settings, now)
-    revoke_member_sessions(db, member.id, except_session_id=keep_session_id)
-    log.info("password_changed", member_id=member.id)

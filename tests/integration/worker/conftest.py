@@ -15,24 +15,29 @@ from sales0.web.app import create_app
 from sales0.web.routes import worker_api
 from sales0.worker.client import WorkerClient
 from tests.support.fake_llm import FakeLLMClient, triage_answer
+from tests.support.fake_zer0 import FakeZer0, set_zer0_env
 
 TOKEN = "t" * 40
 BASE = "https://testserver"  # Secure cookies (the public URL is https) are only sent back over https
 
 
 @pytest.fixture
-def hosted_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def hosted_env(monkeypatch: pytest.MonkeyPatch) -> FakeZer0:
+    """Hosted-mode settings; "Sign in with Google" via Zer0 (the only login) points at the returned fake issuer."""
+    fake = FakeZer0()
+    fake.install(monkeypatch)
+    set_zer0_env(monkeypatch)
     for key, value in {
         "SALES0_MODE": "hosted",
         "SALES0_WORKER_TOKEN": TOKEN,
         "SALES0_SECRET_KEY": "s" * 32,
         "SALES0_PUBLIC_BASE_URL": "https://sales0.example.test",
-        "SALES0_APP_PASSWORD": "correct horse battery",
         "SALES0_SAFETY_COOLDOWN_MIN": "60",
         "SALES0_SAFETY_COOLDOWN_CHECKPOINT_MIN": "15",
     }.items():
         monkeypatch.setenv(key, value)
     reset_settings()
+    return fake
 
 
 @pytest.fixture
@@ -41,10 +46,11 @@ def llm() -> FakeLLMClient:
 
 
 @pytest.fixture
-def hosted(db_url: str, hosted_env: None, llm: FakeLLMClient) -> Iterator[TestClient]:
+def hosted(db_url: str, hosted_env: FakeZer0, llm: FakeLLMClient) -> Iterator[TestClient]:
     app = create_app()
     app.dependency_overrides[worker_api.get_llm] = lambda: llm
     with TestClient(app, base_url=BASE) as client:
+        client.zer0 = hosted_env  # type: ignore[attr-defined] - sign in with tests.support.fake_zer0.sign_in
         yield client
     reset_runner()
 
