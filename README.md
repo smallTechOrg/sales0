@@ -449,7 +449,7 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_GMAIL_DAILY_SEND_CAP` | int | `40` | Max outreach emails sent per member per day (0 disables sending). |
 | `SALES0_DECK_MAX_BYTES` | int | `10485760` | Max size of one uploaded deck PDF, in bytes (at most 10 MB). |
 | `SALES0_ATTACHMENTS_BUCKET` | str | unset | Google Cloud Storage bucket for deck PDFs (outreach attachments), object `decks/<sha256>.pdf`, Application Default Credentials. Required when hosted (uploads and sends refuse without it); unset locally = files under `<data_dir>/decks/`. |
-| `SALES0_PUBLIC_BASE_URL` | str | unset | Public origin when hosted (e.g. `https://sales.example.com`). Builds the Google OAuth redirect (`<url>/oauth/google/callback`, must match a registered redirect URI exactly) and (with `SALES0_COOKIE_SECURE=auto`) turns on the Secure cookie flag when it starts with `https://`; its host is added to the accepted Host names. |
+| `SALES0_PUBLIC_BASE_URL` | str | unset | Public origin when hosted (e.g. `https://sales.example.com`). Builds the Google OAuth redirect (`<url>/oauth/google/callback`, must match a registered redirect URI exactly) and (with `SALES0_COOKIE_SECURE=auto`) turns on the Secure cookie flag when it starts with `https://`; its host is added to the accepted Host names. Also the base of the `url` links in the MCP results (docs/mcp.md); unset = no links. |
 | `SALES0_ALLOWED_HOSTS` | str | empty | Extra Host names (comma separated, any port) accepted once logins are enabled, in addition to loopback, `SALES0_HOST` and the host of `SALES0_PUBLIC_BASE_URL`. Any other Host header is refused with 400 (DNS-rebinding guard). In open mode (no logins) only loopback and `SALES0_HOST` are accepted. |
 | `SALES0_COOKIE_SECURE` | auto \| true \| false | `auto` | Secure flag on every cookie: `auto` (default: when the request is https, or `X-Forwarded-Proto: https` arrives from a `SALES0_TRUSTED_PROXIES` peer, or `SALES0_PUBLIC_BASE_URL` is https), `true` or `false`. |
 | `SALES0_ALLOW_TESTSERVER_HOST` | bool | `False` | TEST ONLY: also accept the Host `testserver` (Starlette TestClient). Never set it on a server. |
@@ -566,7 +566,7 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 
 <!-- env-docs:end -->
 
-**MCP for Zer0:** a read-only `POST /mcp` endpoint (4 pipeline/CRM tools) is enabled by setting `SALES0_MCP_TOKEN`; see [docs/mcp.md](docs/mcp.md).
+**MCP for Zer0:** a read-only `POST /mcp` endpoint (6 pipeline/CRM/outreach-status tools, results link into the app) is enabled by setting `SALES0_MCP_TOKEN`; see [docs/mcp.md](docs/mcp.md).
 
 ## Deploying on a single server
 
