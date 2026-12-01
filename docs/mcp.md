@@ -16,6 +16,15 @@ sales-pipeline questions in enough detail to act on (who, what stage, what next,
 - Tool failures (bad arguments, unknown tool) are `isError: true` results, not JSON-RPC errors. Results carry
   `structuredContent` plus the same JSON as a text item.
 
+### Who is asking (`X-Zer0-Identity`)
+
+Zer0 also sends `X-Zer0-Identity: <JWT>` naming the person. On `tools/call` sales0 verifies it (RS256 via Zer0's JWKS,
+`iss`, `aud=sales0`, `exp`, `typ`, `tenant = SALES0_ZER0_TENANT`) and enforces the person's sales0 role: any tool needs
+`viewer`+, `include_contact_details=true` needs `editor`+. A refusal is an `isError` result with a plain reason ("You
+don't have access to sales0. Ask a Zer0 admin."). Without the header the call is legacy (as before, logged "no identity")
+unless `SALES0_REQUIRE_IDENTITY=true`; with no `SALES0_ZER0_ISSUER` the header is ignored. The token is never logged.
+Full rules: [zer0-identity.md](zer0-identity.md).
+
 ## Tools (all `annotations: {readOnlyHint: true}`)
 
 | Tool | Arguments | Returns |
@@ -75,8 +84,9 @@ snippets, drafts' text, OAuth data, tokens, team members' e-mail addresses, or L
 - **Outreach is metadata only**: subject (the Outbox and the company page already show it in lists), state, sender
   name, company, dates, reply status. A "reply received" activity row carries no text at all, because its note can
   quote the reply.
-- **Same answer for every asker.** No tool declares `audience`, `conversation` or `asker_slack_id`, so Zer0 injects
-  nothing (stray values are dropped). The token holder sees the whole team's pipeline and e-mail metadata, like an admin.
+- **Same answer for every asker (above the role gate).** No tool declares `audience`, `conversation` or `asker_slack_id`,
+  so Zer0 injects nothing (stray values are dropped). Anyone with a sales0 role sees the whole team's pipeline and e-mail
+  metadata, like an admin; contact details need `editor` when the call carries an identity.
 
 ## Try it
 
@@ -86,4 +96,4 @@ curl -s -X POST http://127.0.0.1:8765/mcp -H "Authorization: Bearer $SALES0_MCP_
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-Tests: `tests/integration/web/test_mcp.py`.
+Tests: `tests/integration/web/test_mcp.py`, `tests/integration/web/test_zer0_mcp.py` (identity, fake Zer0 issuer).

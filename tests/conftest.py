@@ -57,6 +57,7 @@ _RESET_SEAMS = [
     ("sales0.jobs.reply_poller", "reset_poller"),
     ("sales0.services.events", "reset"),
     ("sales0.services.outreach.storage", "reset_storage"),
+    ("sales0.integrations.zer0", "reset_clients"),
 ]
 
 # Fast, deterministic pacing + caps for tests (architecture.md → Conventions → Tests).
@@ -92,7 +93,9 @@ TEST_ENV = {
     # "testserver". Tests of the guard itself send an explicit foreign Host or turn this off.
     "SALES0_ALLOW_TESTSERVER_HOST": "true",
 }
-_CLEARED_ENV = ("SALES0_LOG_FILE", "SALES0_HOST", "SALES0_APP_PASSWORD", "SALES0_MCP_TOKEN")
+_CLEARED_ENV = ("SALES0_LOG_FILE", "SALES0_HOST", "SALES0_APP_PASSWORD", "SALES0_MCP_TOKEN", "SALES0_ZER0_ISSUER",
+                "SALES0_ZER0_CLIENT_ID", "SALES0_ZER0_CLIENT_SECRET", "SALES0_ZER0_TENANT", "SALES0_REQUIRE_IDENTITY",
+                "SALES0_LEGACY_LOGIN")
 
 # ----------------------------------------------------------------------- port isolation
 # The user's own sales0. Tests never connect to it (socket guard) and never default to it.

@@ -54,6 +54,14 @@ uv run python -m sales0.cli check-browser    # launches the configured browser h
 
 ## Accounts and login
 
+**Sign in with Google via Zer0 (hosted).** With `SALES0_ZER0_ISSUER`, `SALES0_ZER0_CLIENT_ID`,
+`SALES0_ZER0_CLIENT_SECRET` and `SALES0_ZER0_TENANT` set, the login page offers only **Sign in with Google**, which goes
+through Zer0 (OIDC code + PKCE; callback `/auth/zer0/callback`, e.g. `https://sales0.smalltech.in/auth/zer0/callback`),
+then sales0 starts its own session. The person becomes the team member with the same e-mail address (created on first
+sign-in), so their Gmail connection keeps working. Zer0 `admin` = sales0 admin; `editor` / `viewer` = member, and a
+viewer's session is read-only. The password login below then only exists with `SALES0_LEGACY_LOGIN=true` (break-glass).
+Unset = everything below, unchanged. Details: [docs/zer0-identity.md](docs/zer0-identity.md).
+
 **Open mode (default, local).** With no users and no `SALES0_APP_PASSWORD`, there is no login
 and the server only starts on a loopback host (`127.0.0.1`). This is the right mode for one
 person on one machine.
@@ -531,6 +539,12 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_TRUSTED_PROXIES` | str | empty | Comma list of IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for client IPs (login throttle). Empty = never trust it. |
 | `SALES0_PASSWORD_RESET_TTL_H` | int | `24` | Hours an admin-issued set-password link stays valid. |
 | `SALES0_PASSWORD_MIN_LENGTH` | int | `10` | Minimum length of a user password. |
+| `SALES0_ZER0_ISSUER` | str | unset | Zer0's public base URL (the token issuer, e.g. `https://zer0-xxxx.run.app`). Keys come from its OIDC discovery / JWKS. With `SALES0_ZER0_TENANT`: `X-Zer0-Identity` on `POST /mcp` is verified. With the client id and secret too: "Sign in with Google" via Zer0 is the only web login. Unset = no Zer0 (today's login, MCP ignores the header). See docs/zer0-identity.md. |
+| `SALES0_ZER0_CLIENT_ID` | str | unset | This app's OIDC client id at Zer0 (normally `sales0`). Needed for Zer0 sign-in. |
+| `SALES0_ZER0_CLIENT_SECRET` | secret | (secret) | This app's OIDC client secret at Zer0 (Secret Manager `sales0-zer0-client-secret` when hosted). Needed for Zer0 sign-in. |
+| `SALES0_ZER0_TENANT` | str | unset | The Zer0 tenant this deployment serves (e.g. `smalltech`); tokens for any other tenant are refused. |
+| `SALES0_REQUIRE_IDENTITY` | bool | `False` | MCP: `true` = every `tools/call` must carry a valid `X-Zer0-Identity` (needs the issuer and tenant). `false` (default, rollout) = a call without it works as before (logged "no identity"); a call WITH it is always verified and its role enforced. |
+| `SALES0_LEGACY_LOGIN` | bool | `False` | With Zer0 sign-in on: also keep the email + password login (and `SALES0_APP_PASSWORD`) as a break-glass path. Default off; ignored without Zer0 sign-in (the password login is then the login). |
 | `SALES0_LINKEDIN_SESSION_BACKEND` | folder \| db | `folder` | Where NEW LinkedIn accounts keep their session: `folder` (Chrome profile under the data dir) or `db` (encrypted storage state). |
 | `SALES0_FOLLOWUP_AUTO_SCHEDULE` | bool | `False` | Schedule Follow-up 1, 2 and Final automatically on first contact. `false` (default) = nothing is pre-scheduled: the team logs follow-ups as free text and the reminders it asks for are created from it. |
 | `SALES0_FOLLOWUP_DAYS_1` | int | `3` | Days after the first email before follow-up 1 is due. |
@@ -566,7 +580,7 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 
 <!-- env-docs:end -->
 
-**MCP for Zer0:** a read-only `POST /mcp` endpoint (6 pipeline/CRM/outreach-status tools, results link into the app) is enabled by setting `SALES0_MCP_TOKEN`; see [docs/mcp.md](docs/mcp.md).
+**MCP for Zer0:** a read-only `POST /mcp` endpoint (6 pipeline/CRM/outreach-status tools, results link into the app) is enabled by setting `SALES0_MCP_TOKEN`; see [docs/mcp.md](docs/mcp.md). With `SALES0_ZER0_ISSUER` + `SALES0_ZER0_TENANT` it also verifies the `X-Zer0-Identity` header (who is asking, their sales0 role); see [docs/zer0-identity.md](docs/zer0-identity.md).
 
 ## Deploying on a single server
 

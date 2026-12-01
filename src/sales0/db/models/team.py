@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, ForeignKey, String, Text, false, true
+from sqlalchemy import JSON, Boolean, ForeignKey, String, Text, Index, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from sales0.db.base import Base
@@ -16,7 +16,10 @@ GMAIL_STATUSES = ("connected", "needs_reauth", "scope_insufficient", "disconnect
 
 class TeamMember(Base):
     __tablename__ = "team_members"
-    __table_args__ = (in_check("role", MEMBER_ROLES, "role"),)
+    __table_args__ = (
+        in_check("role", MEMBER_ROLES, "role"),
+        Index("ix_team_members_zer0", "zer0_tenant", "zer0_sub", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(80), nullable=False)
@@ -29,6 +32,9 @@ class TeamMember(Base):
     password_set_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     must_reset: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # Zer0 sign-in (q34): the Zer0 user this member is, keyed by (tenant, sub); set at the first Zer0 sign-in.
+    zer0_tenant: Mapped[str | None] = mapped_column(String(40))
+    zer0_sub: Mapped[str | None] = mapped_column(String(128))
 
 
 class MemberSession(Base):
@@ -47,6 +53,8 @@ class MemberSession(Base):
     rotated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     last_ip: Mapped[str | None] = mapped_column(String(64))
+    # q34: the sales0 role Zer0 granted at sign-in (viewer / editor / admin); NULL = a password login.
+    zer0_role: Mapped[str | None] = mapped_column(String(10))
 
 
 class PasswordToken(Base):

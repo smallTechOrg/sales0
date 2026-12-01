@@ -40,3 +40,10 @@ Every person logs in with their own email and password. **Team members ARE the u
 - [ ] A member cannot open `/users` (403) and cannot act as someone else.
 - [ ] Deactivating a member kills their session at their next request.
 - [ ] The migration keeps every row of a copy of the live database and leaves no FK violation.
+
+## Zer0 sign-in (later addition)
+
+When `SALES0_ZER0_*` are set, "Sign in with Google" via Zer0 replaces the password login (kept only with
+`SALES0_LEGACY_LOGIN=true`). The signed-in person maps to the team member with the same e-mail (linked by Zer0
+`tenant` + `sub`, created on first sign-in), so per-member data such as the Gmail connection is unchanged. Zer0 `admin`
+= admin, `editor`/`viewer` = member; a viewer session is read-only. See `docs/zer0-identity.md`.

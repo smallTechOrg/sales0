@@ -72,7 +72,9 @@ COVERED_PARAMLESS = {"/", "/inbox", "/setup", "/setup/offerings", "/outreach/ins
                     "/digest", "/suggestions", "/costs", "/schedule", "/tracked", "/replies", "/replies/suppressions", "/metrics", "/users", "/settings/ai", "/home", "/account", "/setup/worker",
                     "/health", "/metrics/analytics", "/metrics/outcomes",
                     # SMA-8 public front page: covered by test_public_pages.py
-                    "/sales-agent", "/app", "/robots.txt", "/sitemap.xml"}
+                    "/sales-agent", "/app", "/robots.txt", "/sitemap.xml",
+                    # Zer0 sign-in (404 unless configured): covered by test_zer0_login.py
+                    "/auth/zer0/start", "/auth/zer0/callback"}
 
 FALLBACK_NOTE = "Google Chrome not found — using the built-in browser"
 

@@ -1,8 +1,10 @@
 """Per-user login: signed session cookie bound to a server-side session, throttle, client IP, gate middleware.
 
-Open mode (no member has a password and ``SALES0_APP_PASSWORD`` is unset) = no login, loopback use.
+Open mode (no Zer0 sign-in, no member has a password and ``SALES0_APP_PASSWORD`` is unset) = no login, loopback use.
 Otherwise every path except ``OPEN_PATHS`` needs a live ``sales0_session``. See
-``spec/capabilities/per-user-accounts.md``.
+``spec/capabilities/per-user-accounts.md`` and, for "Sign in with Google" via Zer0, ``docs/zer0-identity.md``: a session
+started with the Zer0 role ``viewer`` is read-only (every POST/PUT/PATCH/DELETE to a gated path answers 403;
+/logout still works).
 """
 
 from __future__ import annotations
@@ -31,7 +33,8 @@ log = get_logger("sales0.auth")
 
 COOKIE = "sales0_session"
 SESSION_PURPOSE = "session"
-OPEN_PATHS = ("/login", "/logout", "/api/health", "/static/", "/set-password/", "/api/worker/", "/mcp")  # /mcp: bearer-authenticated in routes/mcp.py; plus "/__fixtures/" in fixture mode
+OPEN_PATHS = ("/login", "/logout", "/api/health", "/static/", "/set-password/", "/api/worker/", "/mcp",
+              "/auth/zer0/start", "/auth/zer0/callback")  # /mcp: bearer-authenticated in routes/mcp.py; plus "/__fixtures/" in fixture mode
 # SMA-8 public front page (routes/public.py). Matched EXACTLY, never as prefixes ("/" would otherwise open everything).
 # "/" itself only renders the landing for an anonymous visitor; the team is still sent on to the gated /inbox.
 PUBLIC_PATHS = frozenset({"/", "/sales-agent", "/robots.txt", "/sitemap.xml"})
@@ -40,6 +43,8 @@ DEFAULT_NEXT = "/inbox"
 THROTTLE_WINDOW_S = 60
 IP_BUCKET_FACTOR = 4  # one address may fail this many times more than one (ip, email) pair before it is locked
 UNAUTHORIZED_MESSAGE = "Please log in."
+READ_ONLY_MESSAGE = "You have view-only access to sales0 (Zer0 role: viewer). Ask a Zer0 admin for editor access."
+UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def now() -> datetime:
@@ -258,6 +263,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         settings = self.settings
         request.state.login_member_id = None
         request.state.login_session_id = None
+        request.state.login_zer0_role = None
         path = request.url.path
         if path.startswith("/static/"):
             request.state.auth_enabled = True
@@ -273,6 +279,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     if info is not None:
                         request.state.login_member_id = info.member.id
                         request.state.login_session_id = info.session_id
+                        request.state.login_zer0_role = info.zer0_role
                         if info.new_sid:
                             rotated = (info.new_sid, info.expires_at)
         except SQLAlchemyError:
@@ -290,7 +297,15 @@ class AuthMiddleware(BaseHTTPMiddleware):
             if request.cookies.get(COOKIE):
                 clear_session(response, settings)  # a dead cookie: stop sending it
             return response
-        response = await call_next(request)
+        if (
+            request.state.login_zer0_role == "viewer"
+            and request.method.upper() in UNSAFE_METHODS
+            and not is_open_path(path, settings)  # /logout, /login, bearer APIs: not part of the UI's data
+        ):
+            log.info("read_only_refused", method=request.method, member_id=request.state.login_member_id)
+            response = error_response(request, "read_only", READ_ONLY_MESSAGE, 403)
+        else:
+            response = await call_next(request)
         if rotated is not None and not any(c.startswith(f"{COOKIE}=") for c in response.headers.getlist("set-cookie")):
             set_session_cookie(response, settings, rotated[0], rotated[1])
         return response
@@ -299,8 +314,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
 def install(app: FastAPI, settings: Settings) -> None:
     """Add the auth middleware and the login router."""
     from sales0.web.routes import auth as auth_routes
+    from sales0.web.routes import zer0_auth
 
     app.state.auth_settings = settings
     app.state.login_throttle = LoginGuard(settings.login_max_attempts, settings.login_lockout_s)
     app.add_middleware(AuthMiddleware, settings=settings)
     app.include_router(auth_routes.router)
+    app.include_router(zer0_auth.router)  # "Sign in with Google" via Zer0 (404 unless SALES0_ZER0_* are set)

@@ -21,6 +21,7 @@ router = APIRouter()
 
 NO_STORE = {"Cache-Control": "no-store"}
 WRONG = "Wrong email or password."
+PASSWORD_LOGIN_OFF = "Password login is turned off. Use Sign in with Google."
 
 
 def _settings(request: Request) -> Settings:
@@ -37,9 +38,11 @@ def _page(
 
 def _login_page(request: Request, next_path: str, *, email: str = "", error: str | None = None, status: int = 200, headers: dict | None = None, remember: bool = False) -> Response:
     flash = pop_flash(request)
+    settings = _settings(request)
     response = _page(
         request, "auth/login.html",
-        {"next_path": next_path, "error": error, "email": email, "remember": remember, "flash": flash},
+        {"next_path": next_path, "error": error, "email": email, "remember": remember, "flash": flash,
+         "zer0_login": settings.zer0_login_enabled, "password_login": settings.password_login_enabled},
         status=status, headers=headers,
     )
     if flash:
@@ -72,6 +75,8 @@ async def login_submit(
         return RedirectResponse("/app", status_code=303)
     guard: auth.LoginGuard = request.app.state.login_throttle
     target = auth.safe_next(next)
+    if not settings.password_login_enabled:
+        return _login_page(request, target, error=PASSWORD_LOGIN_OFF, status=403)
     ip = auth.client_ip(request, settings)
     moment = auth.now()
     email = email.strip().lower()
