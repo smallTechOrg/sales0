@@ -50,9 +50,9 @@ def any_admin_has_password(db: Session) -> bool:
 
 
 def auth_enabled(db: Session, settings: Settings | None = None) -> bool:
-    """False = open mode (loopback convenience): no member has a password and no bootstrap password is set."""
+    """False = open mode (loopback convenience): no Zer0 sign-in, no member has a password and no bootstrap password."""
     settings = settings or get_settings()
-    return settings.app_password_set or any_password_set(db)
+    return settings.zer0_login_enabled or settings.app_password_set or any_password_set(db)
 
 
 def bootstrap_admin(db: Session, settings: Settings | None = None, now: datetime | None = None) -> TeamMember | None:
@@ -81,6 +81,8 @@ def authenticate(
 ) -> TeamMember | None:
     """The member for a correct email+password, else None (the same answer for every failure)."""
     settings = settings or get_settings()
+    if not settings.password_login_enabled:
+        return None  # Zer0 sign-in is the login; passwords only with SALES0_LEGACY_LOGIN=true
     if settings.app_password_set and not any_admin_has_password(db):
         bootstrap_admin(db, settings, now)
     member = members_service.get_member_by_email(db, email)
@@ -103,6 +105,7 @@ class SessionInfo:
     new_sid: str | None  # set when the cookie id was rotated: the caller must reissue the cookie
     remember: bool
     expires_at: datetime
+    zer0_role: str | None = None  # set for a Zer0 sign-in session (viewer / editor / admin)
 
 
 def lifetime(settings: Settings, remember: bool) -> timedelta:
@@ -110,7 +113,8 @@ def lifetime(settings: Settings, remember: bool) -> timedelta:
 
 
 def create_session(
-    db: Session, member: TeamMember, settings: Settings, *, remember: bool, ip: str | None = None, now: datetime | None = None
+    db: Session, member: TeamMember, settings: Settings, *, remember: bool, ip: str | None = None, now: datetime | None = None,
+    zer0_role: str | None = None,
 ) -> tuple[str, datetime]:
     """A new session; returns (raw cookie id, expires_at)."""
     stamp = now_or(now)
@@ -120,6 +124,7 @@ def create_session(
         MemberSession(
             member_id=member.id, sid_hash=hash_token(sid), remember=remember,
             created_at=stamp, rotated_at=stamp, expires_at=expires, last_ip=(ip or "")[:64] or None,
+            zer0_role=zer0_role,
         )
     )
     db.execute(delete(MemberSession).where(MemberSession.expires_at < stamp - timedelta(days=1)))  # housekeeping
@@ -150,8 +155,12 @@ def resolve_session(
         db.delete(row)
         db.flush()
         return None
+    if row.zer0_role is None and not settings.password_login_enabled:
+        return None  # a password session from before Zer0 sign-in was switched on (and no break-glass login)
     member = db.get(TeamMember, row.member_id)
-    if member is None or not member.active or member.must_reset or member.password_hash is None:
+    if member is None or not member.active:
+        return None
+    if row.zer0_role is None and (member.must_reset or member.password_hash is None):
         return None
     new_sid: str | None = None
     if row.sid_hash == digest and stamp - ensure_utc(row.rotated_at) >= ROTATE_AFTER:
@@ -162,7 +171,7 @@ def resolve_session(
         if ip:
             row.last_ip = ip[:64]
         db.flush()
-    return SessionInfo(member, row.id, new_sid, row.remember, ensure_utc(row.expires_at))
+    return SessionInfo(member, row.id, new_sid, row.remember, ensure_utc(row.expires_at), row.zer0_role)
 
 
 def revoke_session(db: Session, sid: str | None) -> None:

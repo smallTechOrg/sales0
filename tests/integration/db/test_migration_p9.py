@@ -19,7 +19,7 @@ from sales0.db.engine import build_engine
 from sales0.db.migrate_check import alembic_config, current_revision, head_revision
 from sales0.db.models import (
     Client, ContactLink, Enquiry, Flag, Lead, Prospect,
-    SheetSource, TeamMember, TimelineEvent,
+    SheetSource, TimelineEvent,
 )
 from tests.integration.db._drift import assert_inline_fks_cascade, drift
 
@@ -138,8 +138,12 @@ def _seed_duplicates(url: str) -> dict[str, int]:
     engine = build_engine(url)
     t = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
     with Session(engine) as s:
-        m = TeamMember(name="Pat", email="pat@team.example", role="member")
-        s.add(m)
+        # Core with only these columns: team_members gains columns in later revisions (q34 zer0_*)
+        members = sa.table("team_members", sa.column("id"), sa.column("name"), sa.column("email"), sa.column("role"),
+                           sa.column("active"), sa.column("created_at"), sa.column("must_reset"))
+        m = SimpleNamespace(email="pat@team.example", id=s.execute(insert(members).values(
+            name="Pat", email="pat@team.example", role="member", active=True, created_at=t, must_reset=False,
+        ).returning(members.c.id)).scalar_one())
         e = _old_enquiry(s, company="Beta Corp")
         other = _old_enquiry(s, company="Solo Ltd")
         keep = _old_prospect(s, name="Beta Corp", origin_enquiry_id=e.id, created_at=t, updated_at=t)

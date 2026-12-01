@@ -102,7 +102,9 @@ Set by the image / `deploy.sh` (nothing to do by hand):
 | `SALES0_SECRET_KEY` | secret `sales0-secret-key` | encrypts Gmail tokens, signs cookies. **Back it up**; losing it makes stored Gmail tokens unreadable |
 | `SALES0_WORKER_TOKEN` | secret `sales0-worker-token` | bearer token of the laptop worker |
 | `SALES0_MCP_TOKEN` | secret `sales0-mcp-token` | bearer token of the read-only `POST /mcp` endpoint Zer0 calls (see [mcp.md](mcp.md)); empty = disabled |
-| `SALES0_APP_PASSWORD` | secret `sales0-app-password` | the first admin's initial password (bootstrap only) |
+| `SALES0_APP_PASSWORD` | secret `sales0-app-password` | the first admin's initial password (bootstrap only; with Zer0 sign-in on, used only when `SALES0_LEGACY_LOGIN=true`) |
+| `SALES0_ZER0_ISSUER`, `SALES0_ZER0_TENANT`, `SALES0_ZER0_CLIENT_ID`, `SALES0_REQUIRE_IDENTITY`, `SALES0_LEGACY_LOGIN` | env (`deploy.sh`: `ZER0_ISSUER`, `ZER0_TENANT`=smalltech, `ZER0_CLIENT_ID`=sales0, `REQUIRE_IDENTITY`=false, `LEGACY_LOGIN`=false) | Zer0 identity ([zer0-identity.md](zer0-identity.md)). Only set when `ZER0_ISSUER` is non-empty (default empty = off, nothing changes) |
+| `SALES0_ZER0_CLIENT_SECRET` | secret `sales0-zer0-client-secret` (created by `--step secrets` when `SALES0_ZER0_CLIENT_SECRET` is in the environment; mounted only when `ZER0_ISSUER` is set) | OIDC client secret for "Sign in with Google" via Zer0 |
 | `SALES0_ANTHROPIC_API_KEY`, `SALES0_ANTHROPIC_WORKSPACE_ID` | secrets | Haiku (`claude-haiku-5-5` only) |
 | Google OAuth client JSON | secret `sales0-google-client-secret` (file mount) | per-member Gmail OAuth |
 
@@ -113,7 +115,17 @@ Optional: `SALES0_ADMIN_EMAIL` / `SALES0_ADMIN_NAME` (first admin; default `admi
 
 The app **refuses to boot** in hosted mode (clear message, exit code 2) unless: the database is PostgreSQL, a secret key
 is set, `SALES0_PUBLIC_BASE_URL` is https, a worker token is set, `SALES0_LINKEDIN_MODE` is `live`, and a login exists
-(`SALES0_APP_PASSWORD` or an account that already has a password). Open mode is impossible.
+(`SALES0_APP_PASSWORD`, an account that already has a password, or Zer0 sign-in). Open mode is impossible.
+`SALES0_REQUIRE_IDENTITY=true` without `SALES0_ZER0_ISSUER` + `SALES0_ZER0_TENANT` also refuses to boot.
+
+### Zer0 sign-in (one Google login for every agent)
+
+Off by default. To switch it on: register client `sales0` in Zer0 with redirect URI
+`https://sales0.smalltech.in/auth/zer0/callback` (plus the run.app URL's `/auth/zer0/callback` if people use it), run
+`SALES0_ZER0_CLIENT_SECRET=<value> bash deploy/deploy.sh --apply --step secrets`, then set `ZER0_ISSUER` in
+`deploy/deploy.sh` to Zer0's public URL and deploy. The login page then offers only "Sign in with Google"; existing
+people keep their account and Gmail connection (matched by e-mail). Break-glass: `LEGACY_LOGIN=true`. Later, when Zer0
+always sends `X-Zer0-Identity` to `/mcp`, set `REQUIRE_IDENTITY=true`. See [zer0-identity.md](zer0-identity.md).
 
 ## 4. Admin bootstrap and inviting teammates
 

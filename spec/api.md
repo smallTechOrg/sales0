@@ -127,6 +127,8 @@ Conventions are the Phase 1 ones: forms are `application/x-www-form-urlencoded` 
 | GET | `/login` | `next` (query) | login page (email, password, remember me); 303 `/` in open mode; 303 to `next` when already logged in |
 | POST | `/login` | `email`, `password`, `remember` (checkbox), `next` | success: `Set-Cookie` (rotating, HttpOnly, SameSite=Lax) + 303 to `next` or `/inbox`; wrong/unknown/inactive: 401 "Wrong email or password."; locked: 429 + `Retry-After` |
 | POST | `/logout` | - | deletes the server-side session, clears the cookie, 303 `/login` |
+| GET | `/auth/zer0/start` | `next` (query) | only with Zer0 sign-in configured (else 404): state/nonce/PKCE in an encrypted cookie, 303 to Zer0's authorize endpoint (`docs/zer0-identity.md`) |
+| GET | `/auth/zer0/callback` | `code`, `state` (or `error`) | checks state, exchanges the code, verifies the ID token (nonce, tenant, roles), maps to a member by e-mail (created on first sign-in), starts the session, 303 `next`; failures re-render the login page (400 state/nonce/token, 403 no role / other tenant / deactivated, 409 e-mail linked to another Zer0 user, 502 code exchange) |
 | GET | `/set-password/{token}` | - | open path. Valid link: the form; used/expired/unknown: 410 page "This link has expired or was already used" |
 | POST | `/set-password/{token}` | `password`, `confirm` | min length (`password_weak` 400), match; sets the hash, burns the token, revokes the member's sessions, 303 `/login` |
 | GET | `/account` | - | My account (name, role, change-password form) |
@@ -145,7 +147,7 @@ Conventions are the Phase 1 ones: forms are `application/x-www-form-urlencoded` 
 | POST | `/settings/ai` | `provider` (`anthropic`/`openai`), `base_url`, `model`, `research_model`, `api_key` (empty = keep), `clear_key`, `price_in`, `price_out` | save the single `ai_provider_config` row (key Fernet-encrypted, never shown again); used at once here and within 30 s on other instances; `invalid_ai_settings` 422 |
 | POST | `/settings/ai/test` | same as above | on the submitted values, saved or not: "Reply with OK" + one forced function call; result in `#ai-test-result`; saves nothing and leaves the app's AI status alone |
 | POST | `/team/acting` | `member_id`, `next` | admin (or open mode) only: act as another member; others 403 |
-The Team page's `POST /team/members` and `/team/members/{id}/active` also require the REAL user to be an admin. Open paths: `/login`, `/logout`, `/set-password/*`, `/api/health`, `/static/*` (+ `/__fixtures/*` in fixture mode).
+The Team page's `POST /team/members` and `/team/members/{id}/active` also require the REAL user to be an admin. Open paths: `/login`, `/logout`, `/set-password/*`, `/api/health`, `/static/*`, `/auth/zer0/start`, `/auth/zer0/callback` (+ `/__fixtures/*` in fixture mode). A session started with the Zer0 role `viewer` is read-only: every POST/PUT/PATCH/DELETE to a gated path answers `403 read_only`. With Zer0 sign-in on and `SALES0_LEGACY_LOGIN` off, `POST /login` answers 403 and password sessions are not honoured.
 
 ## JSON
 

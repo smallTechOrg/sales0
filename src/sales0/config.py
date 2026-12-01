@@ -287,6 +287,15 @@ class Settings(BaseSettings):
     trusted_proxies: str = ""  # comma-separated IPs/CIDRs whose X-Forwarded-For may be trusted
     password_reset_ttl_h: int = Field(24, ge=1, le=168)  # lifetime of an admin-issued set-password link
     password_min_length: int = Field(10, ge=8, le=128)
+    # --- Zer0 identity (docs/zer0-identity.md) ---
+    # Issuer = Zer0's public base URL. With the tenant set: X-Zer0-Identity on POST /mcp is verified. With the client
+    # id + secret too: "Sign in with Google" via Zer0 is the web login (the password form only with legacy_login).
+    zer0_issuer: str | None = None
+    zer0_client_id: str | None = None
+    zer0_client_secret: SecretStr | None = None
+    zer0_tenant: str | None = None
+    require_identity: bool = False  # MCP: refuse tools/call without a valid X-Zer0-Identity
+    legacy_login: bool = False  # keep the email + password login next to Zer0 sign-in (break-glass)
     # --- LinkedIn accounts (Phase 5) ---
     linkedin_session_backend: Literal["folder", "db"] = "folder"  # backend for NEW accounts (default account is folder)
     # The three automatic follow-ups (1, 2, final) on first contact. Off: follow-ups are a free-text log and the
@@ -408,6 +417,21 @@ class Settings(BaseSettings):
     @field_validator("app_password", mode="before")
     @classmethod
     def _empty_password_is_unset(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("zer0_issuer", "zer0_client_id", "zer0_tenant", mode="before")
+    @classmethod
+    def _zer0_text(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None
+        return value
+
+    @field_validator("zer0_client_secret", mode="before")
+    @classmethod
+    def _empty_zer0_secret_is_unset(cls, value: Any) -> Any:
         if isinstance(value, str) and not value.strip():
             return None
         return value
@@ -621,6 +645,24 @@ class Settings(BaseSettings):
         return self.app_password is not None and bool(self.app_password.get_secret_value())
 
     @property
+    def zer0_identity_enabled(self) -> bool:
+        """X-Zer0-Identity can be verified (issuer + tenant known)."""
+        return bool(self.zer0_issuer and self.zer0_tenant)
+
+    @property
+    def zer0_login_enabled(self) -> bool:
+        """"Sign in with Google" via Zer0 is the web login (issuer, client id, client secret and tenant all set)."""
+        return bool(
+            self.zer0_identity_enabled and self.zer0_client_id
+            and self.zer0_client_secret is not None and self.zer0_client_secret.get_secret_value()
+        )
+
+    @property
+    def password_login_enabled(self) -> bool:
+        """The email + password form: always without Zer0 sign-in, only with SALES0_LEGACY_LOGIN=true alongside it."""
+        return not self.zer0_login_enabled or self.legacy_login
+
+    @property
     def session_cookie_secure(self) -> bool:
         """Request-independent Secure decision (see ``sales0.web.cookies.cookie_secure`` for the per-request one)."""
         if self.cookie_secure != "auto":
@@ -695,7 +737,7 @@ def _check_hosted(settings: Settings) -> None:
         problems.append("SALES0_PUBLIC_BASE_URL must be the https Cloud Run URL (Gmail OAuth redirect URI, secure cookies)")
     if settings.worker_token is None:
         problems.append("SALES0_WORKER_TOKEN is required (the laptop worker authenticates with it)")
-    if not settings.app_password_set and not _accounts_have_passwords(settings):
+    if not settings.zer0_login_enabled and not settings.app_password_set and not _accounts_have_passwords(settings):
         problems.append("hosted mode never runs in open mode: set SALES0_APP_PASSWORD (first admin's initial password)")
     if settings.linkedin_mode != "live":
         problems.append("SALES0_LINKEDIN_MODE=fixture is not allowed in hosted mode")
@@ -716,7 +758,12 @@ def check_startup(settings: Settings) -> None:
             "Refusing SALES0_LINKEDIN_MODE=fixture on a non-loopback SALES0_HOST: it serves a fake LinkedIn "
             "(/__fixtures/*) without login. Use fixture mode on 127.0.0.1 only."
         )
-    if not settings.is_loopback_host and not settings.app_password_set and not _accounts_have_passwords(settings):
+    if settings.require_identity and not settings.zer0_identity_enabled:
+        raise StartupError("SALES0_REQUIRE_IDENTITY=true needs SALES0_ZER0_ISSUER and SALES0_ZER0_TENANT (to verify X-Zer0-Identity)")
+    if (
+        not settings.is_loopback_host and not settings.zer0_login_enabled
+        and not settings.app_password_set and not _accounts_have_passwords(settings)
+    ):
         raise StartupError(
             "Refusing to bind to a public host in open mode: set SALES0_APP_PASSWORD (the first admin's "
             "initial password) or give an admin a password on the Users page first"

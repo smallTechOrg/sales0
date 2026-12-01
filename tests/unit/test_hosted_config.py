@@ -84,3 +84,32 @@ def test_local_defaults_are_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     s = Settings(_env_file=None, anthropic_api_key=KEY)
     assert s.mode == "local" and s.worker_token is None and not s.auto_migrate
     assert s.resolved_database_url.startswith("sqlite:///") and s.is_sqlite
+
+
+# ---------------------------------------------------------------------- Zer0 identity settings
+ZER0 = {"zer0_issuer": "https://zer0.test/", "zer0_client_id": "sales0", "zer0_client_secret": "s" * 32, "zer0_tenant": "smalltech"}
+
+
+def test_zer0_sign_in_is_a_login_for_hosted_mode() -> None:
+    s = make(app_password=None, **ZER0)
+    assert s.zer0_login_enabled and s.zer0_identity_enabled and not s.password_login_enabled
+    check_startup(s)
+    assert make(app_password=None, legacy_login=True, **ZER0).password_login_enabled
+
+
+def test_zer0_switches_need_every_part() -> None:
+    assert not make().zer0_identity_enabled and not make().zer0_login_enabled and make().password_login_enabled
+    partial = make(zer0_issuer="https://zer0.test", zer0_tenant="smalltech", zer0_client_id="  ", zer0_client_secret="")
+    assert partial.zer0_identity_enabled and not partial.zer0_login_enabled and partial.password_login_enabled
+    assert partial.zer0_client_id is None and partial.zer0_client_secret is None
+
+
+def test_require_identity_needs_issuer_and_tenant() -> None:
+    with pytest.raises(StartupError, match="SALES0_REQUIRE_IDENTITY"):
+        check_startup(make(require_identity=True))
+    check_startup(make(require_identity=True, zer0_issuer="https://zer0.test", zer0_tenant="smalltech"))
+
+
+def test_zer0_client_secret_is_a_secret() -> None:
+    s = make(**ZER0)
+    assert "s" * 32 not in repr(s) and s.zer0_client_secret.get_secret_value() == "s" * 32

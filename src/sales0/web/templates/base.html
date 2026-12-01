@@ -47,6 +47,9 @@
     </div>
   </header>
   {% if shell %}{% include "_shell/offering_filter_bar.html" %}{% endif %}
+  {% if request.state.login_zer0_role is defined and request.state.login_zer0_role == "viewer" %}
+    <div class="banner banner--warn" id="read-only-banner" role="status"><p class="banner__text"><strong>View only.</strong> Your Zer0 role for sales0 is viewer: you can look at everything, but changes are refused. Ask a Zer0 admin for editor access.</p></div>
+  {% endif %}
   {% if request.state.auth_enabled is defined and not request.state.auth_enabled %}
     <div class="banner banner--warn" id="open-mode-banner" role="status"><p class="banner__text"><strong>Open mode - anyone who can reach this app can use it.</strong> Add a password on the <a href="/users">Users page</a>.</p></div>
   {% endif %}
