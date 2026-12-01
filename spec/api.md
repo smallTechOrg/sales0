@@ -124,18 +124,13 @@ Conventions are the Phase 1 ones: forms are `application/x-www-form-urlencoded` 
 **Login and accounts** (`web/routes/auth.py`, `web/routes/users.py`; Phase 5 - `capabilities/per-user-accounts.md`)
 | Method | Path | Form | Effect |
 |---|---|---|---|
-| GET | `/login` | `next` (query) | login page (email, password, remember me); 303 `/` in open mode; 303 to `next` when already logged in |
-| POST | `/login` | `email`, `password`, `remember` (checkbox), `next` | success: `Set-Cookie` (rotating, HttpOnly, SameSite=Lax) + 303 to `next` or `/inbox`; wrong/unknown/inactive: 401 "Wrong email or password."; locked: 429 + `Retry-After` |
+| GET | `/login` | `next` (query) | login page: only **Sign in with Google** (`#zer0-signin`, links to `/auth/zer0/start?next=...`); 303 `/app` in open mode; 303 to `next` when already logged in. There is no `POST /login` (405) |
 | POST | `/logout` | - | deletes the server-side session, clears the cookie, 303 `/login` |
-| GET | `/auth/zer0/start` | `next` (query) | only with Zer0 sign-in configured (else 404): state/nonce/PKCE in an encrypted cookie, 303 to Zer0's authorize endpoint (`docs/zer0-identity.md`) |
+| GET | `/auth/zer0/start` | `next` (query) | the only login (404 in local open mode): state/nonce/PKCE in an encrypted cookie, 303 to Zer0's authorize endpoint (`docs/zer0-identity.md`) |
 | GET | `/auth/zer0/callback` | `code`, `state` (or `error`) | checks state, exchanges the code, verifies the ID token (nonce, tenant, roles), maps to a member by e-mail (created on first sign-in), starts the session, 303 `next`; failures re-render the login page (400 state/nonce/token, 403 no role / other tenant / deactivated, 409 e-mail linked to another Zer0 user, 502 code exchange) |
-| GET | `/set-password/{token}` | - | open path. Valid link: the form; used/expired/unknown: 410 page "This link has expired or was already used" |
-| POST | `/set-password/{token}` | `password`, `confirm` | min length (`password_weak` 400), match; sets the hash, burns the token, revokes the member's sessions, 303 `/login` |
-| GET | `/account` | - | My account (name, role, change-password form) |
-| POST | `/account/password` | `current`, `password`, `confirm` | change own password (`password_wrong` 400); other sessions are signed out; 303 `/account` with a flash |
+| GET | `/account` | - | My account (name, role; sign-in and role come from Zer0) |
 | GET | `/users` | - | **admin only** (403 otherwise; in open mode the acting member must be admin). Members table, add form |
-| POST | `/users` | `name`, `email`, `role` | add a member (no password) and show their one-time set-password link ONCE (`#set-password-url`); `member_exists` 409, `member_invalid` 400 |
-| POST | `/users/{id}/reset` | - | force reset: new one-time link shown once; older links and the member's sessions are invalidated, `must_reset` set when they had a password |
+| POST | `/users` | `name`, `email`, `role` | add a member ahead of their first Zer0 sign-in (matched by e-mail then), 303 `/users` with a flash; `member_exists` 409, `member_invalid` 400 |
 | POST | `/users/{id}/role` | `role` | change role; `last_admin` 409 for the only active admin |
 | POST | `/users/{id}/active` | `active` = `0`/`1` | deactivate (revokes sessions) / reactivate; `last_admin` / `self_lockout` 409 |
 
@@ -147,7 +142,7 @@ Conventions are the Phase 1 ones: forms are `application/x-www-form-urlencoded` 
 | POST | `/settings/ai` | `provider` (`anthropic`/`openai`), `base_url`, `model`, `research_model`, `api_key` (empty = keep), `clear_key`, `price_in`, `price_out` | save the single `ai_provider_config` row (key Fernet-encrypted, never shown again); used at once here and within 30 s on other instances; `invalid_ai_settings` 422 |
 | POST | `/settings/ai/test` | same as above | on the submitted values, saved or not: "Reply with OK" + one forced function call; result in `#ai-test-result`; saves nothing and leaves the app's AI status alone |
 | POST | `/team/acting` | `member_id`, `next` | admin (or open mode) only: act as another member; others 403 |
-The Team page's `POST /team/members` and `/team/members/{id}/active` also require the REAL user to be an admin. Open paths: `/login`, `/logout`, `/set-password/*`, `/api/health`, `/static/*`, `/auth/zer0/start`, `/auth/zer0/callback` (+ `/__fixtures/*` in fixture mode). A session started with the Zer0 role `viewer` is read-only: every POST/PUT/PATCH/DELETE to a gated path answers `403 read_only`. With Zer0 sign-in on and `SALES0_LEGACY_LOGIN` off, `POST /login` answers 403 and password sessions are not honoured.
+The Team page's `POST /team/members` and `/team/members/{id}/active` also require the REAL user to be an admin. Open paths: `/login`, `/logout`, `/api/health`, `/static/*`, `/auth/zer0/start`, `/auth/zer0/callback` (+ `/__fixtures/*` in fixture mode). A session started with the Zer0 role `viewer` is read-only: every POST/PUT/PATCH/DELETE to a gated path answers `403 read_only`. There is no password login: sessions from the removed password form are not honoured.
 
 ## JSON
 
@@ -159,7 +154,7 @@ The Team page's `POST /team/members` and `/team/members/{id}/active` also requir
 | GET | `/api/pipeline/summary` | Phase 2. `PipelineSummary` (counts per stage, due_today, overdue, clients). Served by `web/routes/pipeline.py`. |
 | GET | `/api/prospects/{id}` | Phase 2. `ProspectDetail` serialised (E2E assertions). Unknown id → `not_found` 404. |
 | GET | `/api/sync/status` | Phase 2. `{"enabled", "interval_min", "running", "next_run_at", "last_started_at", "last_finished_at", "last_status", "last_error", "tabs": [{"tab","kind","rows","added","updated","unchanged","removed","errors","warnings","fetch_error"}]}`. Counts only, never cell content. Served by `web/routes/sync.py`. |
-| POST | `/login`, `/logout`, `/set-password/{token}` | HTML, see above. A JSON caller without a session gets `401 {"ok": false, "error": {"code": "unauthorized", ...}}` from every other route. |
+| POST | `/logout` | HTML, see above. A JSON caller without a session gets `401 {"ok": false, "error": {"code": "unauthorized", ...}}` from every other route. |
 
 ## Fixture-only routes
 
@@ -190,14 +185,9 @@ These are mounted at `/__fixtures/linkedin` only when `SALES0_LINKEDIN_MODE=fixt
 | `raw_purged` | 410 | Phase 1.4. "The post text is no longer stored (kept 14 days) — it can't be rescued. Find it again in a later run." |
 | `already_rescued` | 409 | Phase 1.4. "This post is already in your inbox." |
 | `unauthorized` | 401 | Phase 2. "Please log in." |
-| `login_failed` | 401 | "Wrong email or password." |
-| `link_invalid` | 400/410 | "This link has expired or was already used - ask an admin for a new one." |
-| `password_weak` | 400 | "Use at least N characters for the password." |
-| `password_wrong` | 400 | "Your current password is not right." |
 | `last_admin` | 409 | "You cannot deactivate/demote the only active admin." |
 | `self_lockout` | 409 | "You cannot deactivate your own account - ask another admin." |
 | `forbidden` | 403 | "Only an admin can do that." |
-| `login_locked` | 429 | "Too many attempts - try again in N seconds." |
 | `prospect_closed` | 409 | "This prospect is closed - reopen it first." |
 | `stage_invalid` | 400 | "Choose a valid stage." |
 | `lead_needs_contact` | 409 | "This prospect has not been contacted yet - mark it Contacted first." |

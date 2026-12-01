@@ -15,7 +15,6 @@ from sales0.db.engine import build_engine, session_scope
 from sales0.db.migrate_check import head_revision
 from sales0.services import data_export
 from sales0.services import data_import as plan
-from sales0.services.team.passwords import verify_password
 from sales0.worker import pull_data
 from sales0.worker.client import WorkerApiError, WorkerAuthError, WorkerClient
 from sales0.worker.pull_data import ADMIN_EMAIL, PullError, pull
@@ -105,7 +104,7 @@ def test_pull_copies_everything_but_secrets(seeded: TestClient, worker_client: W
         assert local_rows(out, f'SELECT count(*) FROM "{table}"')[0][0] == 0, table
     members = local_rows(out, "SELECT id, email, role, active, password_hash FROM team_members")
     assert [(m[0], m[1], m[2], m[3]) for m in members] == [(1, ADMIN_EMAIL, "admin", 1)]
-    assert verify_password(members[0][4], result.admin_password or "") and "HOSTED-SECRET" not in str(members)
+    assert members[0][4] is None and "HOSTED-SECRET" not in str(members)  # no password: the copy runs in open mode
     assert local_rows(out, "SELECT actor_user_id FROM keywords WHERE id=61") == [(1,)]
     assert local_rows(out, "SELECT actor_user_id FROM scrape_runs WHERE id=60") == [(1,)]
     assert result.fk_violations == 0
@@ -133,7 +132,7 @@ def test_the_pulled_file_boots_the_app_without_outbound_ability(seeded: TestClie
     from sales0.web.app import create_app
 
     out = tmp_path / "pulled" / "sales0.db"
-    result = pull(worker_client, out, out=lambda _l: None)
+    pull(worker_client, out, out=lambda _l: None)
     for key, value in {
         "SALES0_MODE": "local", "SALES0_WORKER_TOKEN": "", "SALES0_PUBLIC_BASE_URL": "", "SALES0_DATABASE_URL": f"sqlite:///{out}",
         "SALES0_DATA_DIR": str(out.parent), "SALES0_SCHEDULER_ENABLED": "false", "SALES0_LINKEDIN_MODE": "fixture", "SALES0_GMAIL_DAILY_SEND_CAP": "0",
@@ -142,11 +141,13 @@ def test_the_pulled_file_boots_the_app_without_outbound_ability(seeded: TestClie
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("SALES0_WORKER_TOKEN")
     monkeypatch.delenv("SALES0_PUBLIC_BASE_URL")
+    for key in ("SALES0_ZER0_ISSUER", "SALES0_ZER0_TENANT", "SALES0_ZER0_CLIENT_ID", "SALES0_ZER0_CLIENT_SECRET"):
+        monkeypatch.delenv(key, raising=False)
     reset_settings()
     reset_engine()
     with TestClient(create_app(), base_url="http://127.0.0.1:8780") as app:
-        login = app.post("/login", data={"email": ADMIN_EMAIL, "password": result.admin_password}, follow_redirects=False)
-        assert login.status_code in (302, 303), login.text[:200]
+        page = app.get("/inbox", follow_redirects=False)  # open mode on loopback: no login
+        assert page.status_code == 200 and 'id="open-mode-banner"' in page.text, page.text[:200]
     # no Gmail connection and no LinkedIn session or cookie exist in the copy
     assert local_rows(out, "SELECT count(*) FROM gmail_connections") == [(0,)]
     assert local_rows(out, "SELECT status FROM linkedin_session") == [("not_connected",)]  # migration default, no cookies/profile

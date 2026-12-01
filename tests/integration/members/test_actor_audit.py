@@ -37,9 +37,7 @@ ACTOR_DEPS = {acting.get_acting_member, acting.get_acting_member_optional, actin
 # route -> why it carries no per-member attribution
 # (setup/*, schedule/*, sync/* and run control are admin-only now: require_admin counts as the actor dependency)
 EXEMPT_PREFIX = {
-    "/login": "authentication itself",
     "/logout": "authentication itself",
-    "/set-password/": "authenticated by the one-time token",
     "/api/worker/": "bearer-token API of the laptop worker (SALES0_WORKER_TOKEN); not a member action",
     "/mcp": "bearer-token read-only MCP endpoint for Zer0 (SALES0_MCP_TOKEN); no writes",
     "/inbox/{enquiry_id}/retry": "re-runs AI triage on an enquiry; no decision",
@@ -91,7 +89,7 @@ def test_every_mutating_route_is_classified(db_url: str) -> None:
 
 # ---------------------------------------------------------------------- behaviour
 def _member(admin: TestClient, make_client: Callable[[], TestClient]) -> tuple[TestClient, int]:
-    client = activate(make_client, add_member(admin, "Meera Member", "meera@acct.example"), "meera@acct.example")
+    client = activate(make_client, add_member(admin, "Meera Member", "meera@acct.example"))
     with session_scope() as db:
         return client, db.scalar(select(TeamMember.id).where(TeamMember.email == "meera@acct.example"))
 

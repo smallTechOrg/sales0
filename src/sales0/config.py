@@ -275,27 +275,18 @@ class Settings(BaseSettings):
     sheet_fetch_retries: int = Field(3, ge=0, le=10)
     sheet_fetch_max_bytes: int = Field(20_000_000, ge=1000)
 
-    # --- CRM / shared login (Phase 2) ---
-    # BOOTSTRAP only: the first admin's initial password while no admin has one. Open mode (no passwords at all)
-    # is loopback only; check_startup refuses a public host without any auth.
-    app_password: SecretStr | None = None
+    # --- Sessions (Phase 2 / Phase 5) ---
     session_days: int = Field(14, ge=1, le=90)
-    login_max_attempts: int = Field(5, ge=1)
-    login_lockout_s: int = Field(60, ge=1)
-    # --- Per-user accounts (Phase 5) ---
-    session_remember_days: int = Field(30, ge=1, le=365)  # "remember me" cookie lifetime
+    session_remember_days: int = Field(30, ge=1, le=365)  # lifetime of a "remember me" session
     trusted_proxies: str = ""  # comma-separated IPs/CIDRs whose X-Forwarded-For may be trusted
-    password_reset_ttl_h: int = Field(24, ge=1, le=168)  # lifetime of an admin-issued set-password link
-    password_min_length: int = Field(10, ge=8, le=128)
     # --- Zer0 identity (docs/zer0-identity.md) ---
-    # Issuer = Zer0's public base URL. With the tenant set: X-Zer0-Identity on POST /mcp is verified. With the client
-    # id + secret too: "Sign in with Google" via Zer0 is the web login (the password form only with legacy_login).
+    # "Sign in with Google" via Zer0 is the ONLY web login (issuer + client id + client secret + tenant), and every MCP
+    # tools/call must carry a valid X-Zer0-Identity (issuer + tenant). Hosted mode and any non-loopback host refuse to
+    # boot without all four; unset = local open mode on loopback only (development).
     zer0_issuer: str | None = None
     zer0_client_id: str | None = None
     zer0_client_secret: SecretStr | None = None
     zer0_tenant: str | None = None
-    require_identity: bool = False  # MCP: refuse tools/call without a valid X-Zer0-Identity
-    legacy_login: bool = False  # keep the email + password login next to Zer0 sign-in (break-glass)
     # --- LinkedIn accounts (Phase 5) ---
     linkedin_session_backend: Literal["folder", "db"] = "folder"  # backend for NEW accounts (default account is folder)
     # The three automatic follow-ups (1, 2, final) on first contact. Off: follow-ups are a free-text log and the
@@ -413,13 +404,6 @@ class Settings(BaseSettings):
     @classmethod
     def _lower_admin_email(cls, value: Any) -> Any:
         return value.strip().lower() if isinstance(value, str) else value
-
-    @field_validator("app_password", mode="before")
-    @classmethod
-    def _empty_password_is_unset(cls, value: Any) -> Any:
-        if isinstance(value, str) and not value.strip():
-            return None
-        return value
 
     @field_validator("zer0_issuer", "zer0_client_id", "zer0_tenant", mode="before")
     @classmethod
@@ -641,26 +625,19 @@ class Settings(BaseSettings):
             return False
 
     @property
-    def app_password_set(self) -> bool:
-        return self.app_password is not None and bool(self.app_password.get_secret_value())
-
-    @property
     def zer0_identity_enabled(self) -> bool:
         """X-Zer0-Identity can be verified (issuer + tenant known)."""
         return bool(self.zer0_issuer and self.zer0_tenant)
 
     @property
     def zer0_login_enabled(self) -> bool:
-        """"Sign in with Google" via Zer0 is the web login (issuer, client id, client secret and tenant all set)."""
+        """"Sign in with Google" via Zer0 is the web login (issuer, client id, client secret and tenant all set).
+
+        Unset = local open mode (no login), which ``check_startup`` allows on a loopback host only, never hosted."""
         return bool(
             self.zer0_identity_enabled and self.zer0_client_id
             and self.zer0_client_secret is not None and self.zer0_client_secret.get_secret_value()
         )
-
-    @property
-    def password_login_enabled(self) -> bool:
-        """The email + password form: always without Zer0 sign-in, only with SALES0_LEGACY_LOGIN=true alongside it."""
-        return not self.zer0_login_enabled or self.legacy_login
 
     @property
     def session_cookie_secure(self) -> bool:
@@ -711,23 +688,18 @@ class StartupError(RuntimeError):
     """A configuration problem that must stop the server before it binds."""
 
 
-def _accounts_have_passwords(settings: Settings) -> bool:
-    """True when some team member already has a password in the database (best effort: any error = False)."""
-    try:
-        from sqlalchemy import create_engine, text
+ZER0_LOGIN_VARS = ("SALES0_ZER0_ISSUER", "SALES0_ZER0_TENANT", "SALES0_ZER0_CLIENT_ID", "SALES0_ZER0_CLIENT_SECRET")
 
-        engine = create_engine(settings.resolved_database_url)
-        try:
-            with engine.connect() as conn:
-                return bool(conn.execute(text("SELECT COUNT(*) FROM team_members WHERE password_hash IS NOT NULL")).scalar())
-        finally:
-            engine.dispose()
-    except Exception:  # noqa: BLE001 - unmigrated / unreachable DB: treat as no accounts, the check stays strict
-        return False
+
+def _missing_zer0(settings: Settings) -> list[str]:
+    """The Zer0 sign-in settings that are not set (empty = Zer0 sign-in is on)."""
+    secret = settings.zer0_client_secret.get_secret_value() if settings.zer0_client_secret else ""
+    values = (settings.zer0_issuer, settings.zer0_tenant, settings.zer0_client_id, secret)
+    return [name for name, value in zip(ZER0_LOGIN_VARS, values, strict=True) if not value]
 
 
 def _check_hosted(settings: Settings) -> None:
-    """SALES0_MODE=hosted refuses to boot half-configured: open mode, SQLite, missing secrets."""
+    """SALES0_MODE=hosted refuses to boot half-configured: no Zer0 sign-in, SQLite, missing secrets."""
     problems: list[str] = []
     if settings.is_sqlite:
         problems.append("SALES0_DATABASE_URL (or SALES0_DB_HOST) must point at PostgreSQL, not SQLite")
@@ -737,8 +709,9 @@ def _check_hosted(settings: Settings) -> None:
         problems.append("SALES0_PUBLIC_BASE_URL must be the https Cloud Run URL (Gmail OAuth redirect URI, secure cookies)")
     if settings.worker_token is None:
         problems.append("SALES0_WORKER_TOKEN is required (the laptop worker authenticates with it)")
-    if not settings.zer0_login_enabled and not settings.app_password_set and not _accounts_have_passwords(settings):
-        problems.append("hosted mode never runs in open mode: set SALES0_APP_PASSWORD (first admin's initial password)")
+    missing = _missing_zer0(settings)
+    if missing:
+        problems.append("Sign in with Google via Zer0 is the only login: set " + ", ".join(missing))
     if settings.linkedin_mode != "live":
         problems.append("SALES0_LINKEDIN_MODE=fixture is not allowed in hosted mode")
     if problems:
@@ -758,15 +731,10 @@ def check_startup(settings: Settings) -> None:
             "Refusing SALES0_LINKEDIN_MODE=fixture on a non-loopback SALES0_HOST: it serves a fake LinkedIn "
             "(/__fixtures/*) without login. Use fixture mode on 127.0.0.1 only."
         )
-    if settings.require_identity and not settings.zer0_identity_enabled:
-        raise StartupError("SALES0_REQUIRE_IDENTITY=true needs SALES0_ZER0_ISSUER and SALES0_ZER0_TENANT (to verify X-Zer0-Identity)")
-    if (
-        not settings.is_loopback_host and not settings.zer0_login_enabled
-        and not settings.app_password_set and not _accounts_have_passwords(settings)
-    ):
+    if not settings.is_loopback_host and not settings.zer0_login_enabled:
         raise StartupError(
-            "Refusing to bind to a public host in open mode: set SALES0_APP_PASSWORD (the first admin's "
-            "initial password) or give an admin a password on the Users page first"
+            "Refusing to bind to a public host without a login: Sign in with Google via Zer0 is the only login, set "
+            + ", ".join(_missing_zer0(settings)) + " (open mode, without them, is for 127.0.0.1 only)"
         )
 
 

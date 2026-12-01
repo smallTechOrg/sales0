@@ -156,3 +156,33 @@ class FakeZer0:
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(zer0, "HTTP_FACTORY", lambda: httpx.Client(transport=httpx.MockTransport(self.handler)))
         zer0.reset_clients()
+
+
+ZER0_ENV = {
+    "SALES0_ZER0_ISSUER": ISSUER,
+    "SALES0_ZER0_CLIENT_ID": CLIENT_ID,
+    "SALES0_ZER0_CLIENT_SECRET": CLIENT_SECRET,
+    "SALES0_ZER0_TENANT": TENANT,
+}
+
+
+def set_zer0_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Turn "Sign in with Google" via Zer0 (the only login) on, pointed at the fake issuer."""
+    for key, value in ZER0_ENV.items():
+        monkeypatch.setenv(key, value)
+
+
+def sub_for(email: str) -> str:
+    """A stable Zer0 user id per e-mail address (one person = one sub)."""
+    return "u_" + hashlib.sha256(email.strip().lower().encode()).hexdigest()[:12]
+
+
+def sign_in(client: Any, fake: FakeZer0, email: str, *, role: str = "editor", name: str | None = None,
+            next_: str = "/inbox") -> Any:
+    """The whole browser round trip: /auth/zer0/start -> Zer0 authorize -> /auth/zer0/callback. Returns the callback
+    response (303 to ``next_`` on success; the session cookie is then on ``client``)."""
+    r = client.get("/auth/zer0/start", params={"next": next_}, follow_redirects=False)
+    assert r.status_code == 303, r.text
+    callback = fake.authorize(r.headers["location"], sub=sub_for(email), email=email,
+                              name=name or email.split("@", 1)[0].title(), roles=[role])
+    return client.get(callback, follow_redirects=False)

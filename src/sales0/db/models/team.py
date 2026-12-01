@@ -27,8 +27,9 @@ class TeamMember(Base):
     role: Mapped[str] = mapped_column(String(10), nullable=False, default="member", server_default="member")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)
-    # Phase 5 accounts: team members ARE the users. NULL hash = cannot log in (needs a set-password link).
-    password_hash: Mapped[str | None] = mapped_column(String(255))  # argon2id
+    # Phase 5 accounts: team members ARE the users. The password columns are UNUSED since sign-in became Zer0-only
+    # (kept, never read: no destructive migration).
+    password_hash: Mapped[str | None] = mapped_column(String(255))
     password_set_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     must_reset: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
@@ -53,12 +54,12 @@ class MemberSession(Base):
     rotated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     last_ip: Mapped[str | None] = mapped_column(String(64))
-    # q34: the sales0 role Zer0 granted at sign-in (viewer / editor / admin); NULL = a password login.
+    # q34: the sales0 role Zer0 granted at sign-in (viewer / editor / admin); NULL = an old password login (no longer accepted).
     zer0_role: Mapped[str | None] = mapped_column(String(10))
 
 
 class PasswordToken(Base):
-    """A one-time set-password link. Only the SHA-256 of the token is stored; single use; expires."""
+    """A one-time set-password link (UNUSED since sign-in became Zer0-only; the table is kept, never written)."""
 
     __tablename__ = "password_tokens"
 

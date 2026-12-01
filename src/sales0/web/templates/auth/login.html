@@ -6,12 +6,10 @@
   <meta name="robots" content="noindex">
   <title>Log in · sales0</title>
   <link rel="stylesheet" href="/static/css/app.css">
-  <script src="/static/js/show-password.js" defer></script>
 </head>
 <body>
   <main class="login" id="main">
     <section class="card login__card" aria-labelledby="login-title">
-      {% if zer0_login %}
       <div class="card__body" id="zer0-login">
         <p class="login__mark" id="login-title">sales0</p>
         {% if flash %}<p class="flash flash--{{ flash.kind }}" id="login-flash" role="status">{{ flash.message }}</p>{% endif %}
@@ -19,30 +17,6 @@
         <a class="btn btn--primary" id="zer0-signin" href="/auth/zer0/start?next={{ next_path|urlencode }}">Sign in with Google</a>
         <p class="muted">One Google sign-in for every smallTech agent. Ask a Zer0 admin if you need access to sales0.</p>
       </div>
-      {% endif %}
-      {% if password_login %}
-      <form class="card__body" id="login-form" method="post" action="/login">
-        {% if zer0_login %}<p class="muted" id="legacy-login-note">Break-glass password login (SALES0_LEGACY_LOGIN).</p>{% else %}
-        <p class="login__mark" id="login-title">sales0</p>
-        {% if flash %}<p class="flash flash--{{ flash.kind }}" id="login-flash" role="status">{{ flash.message }}</p>{% endif %}
-        {% if error %}<p class="field__error" id="login-error" role="alert">{{ error }}</p>{% endif %}
-        {% endif %}
-        <input type="hidden" name="next" value="{{ next_path }}">
-        <div class="field">
-          <label class="field__label" for="login-email">Email</label>
-          <input class="input" id="login-email" name="email" type="email" value="{{ email }}" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required{% if not email %} autofocus{% endif %}>
-        </div>
-        <div class="field">
-          <label class="field__label" for="login-password">Password</label>
-          <input class="input" id="login-password" name="password" type="password" data-pw autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required{% if email %} autofocus{% endif %}>
-        </div>
-        <label class="check"><input type="checkbox" id="login-show-password" data-show-password> Show password</label>
-        <label class="check"><input type="checkbox" id="login-remember" name="remember" value="1"{% if remember %} checked{% endif %}> Remember me on this device</label>
-        <button class="btn btn--primary" id="login-submit" type="submit">Log in</button>
-        <p class="muted">Use the email address your admin set up for you. On a fresh install that is the admin email from <code>.env</code> (<code>SALES0_ADMIN_EMAIL</code>, set before the first start).</p>
-        <p class="muted">No password yet, or forgotten it? Ask an admin for a set-password link.</p>
-      </form>
-      {% endif %}
     </section>
   </main>
 </body>

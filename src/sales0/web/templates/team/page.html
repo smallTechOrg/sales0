@@ -72,7 +72,7 @@
     {% if acting_member and acting_member.role == "admin" and not open_mode %}
     <section class="card" aria-labelledby="add-member-title">
       <div class="card__header"><h2 id="add-member-title">Add a team member</h2><span class="muted">Admins only</span></div>
-      <div class="card__body"><p>Team members sign in with their own account. Add them on the <a href="/users">Users page</a>, which gives you their set-password link.</p></div>
+      <div class="card__body"><p>Team members sign in with Google via Zer0; their first sign-in creates or matches their account by e-mail. To add someone ahead of that, use the <a href="/users">Users page</a>.</p></div>
     </section>
     {% elif acting_member and acting_member.role == "admin" %}
     <section class="card" aria-labelledby="add-member-title">

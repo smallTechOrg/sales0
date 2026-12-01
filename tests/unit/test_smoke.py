@@ -85,7 +85,7 @@ def test_api_key_is_never_rendered_by_repr_or_dump() -> None:
 def test_startup_refuses_missing_key_and_public_host() -> None:
     with pytest.raises(StartupError, match="SALES0_ANTHROPIC_API_KEY"):
         check_startup(Settings(_env_file=None, anthropic_api_key=None))
-    with pytest.raises(StartupError, match="SALES0_APP_PASSWORD"):
+    with pytest.raises(StartupError, match="SALES0_ZER0_ISSUER"):
         check_startup(make_settings(host="0.0.0.0"))
     check_startup(make_settings(host="localhost"))
 

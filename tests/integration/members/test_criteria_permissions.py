@@ -18,7 +18,7 @@ HX = {"HX-Request": "true"}
 
 def _member(admin: TestClient, make_client: Callable[[], TestClient]) -> TestClient:
     link = add_member(admin, "Mia Member", "mia@acct.example")
-    return activate(make_client, link, "mia@acct.example")
+    return activate(make_client, link)
 
 
 def test_member_sees_rules_without_controls_and_gets_403_on_changes(

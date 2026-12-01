@@ -1,6 +1,6 @@
 """"Sign in with Google" via Zer0 (contract B) end to end against a local fake Zer0 issuer: the authorize redirect
 (state, nonce, PKCE S256), the callback (state / nonce / PKCE / code-exchange failures), the member mapping by e-mail
-(an existing person keeps their Gmail connection), viewer = read-only, legacy login, allowed hosts."""
+(an existing person keeps their Gmail connection), viewer = read-only, no password login, allowed hosts."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from sales0.config import reset_settings
 from sales0.db.engine import session_scope
 from sales0.db.models import MemberSession, TeamMember
 from sales0.integrations.gmail.auth import SCOPES, StoredToken
-from sales0.services.team import accounts, connections, passwords
+from sales0.services.team import accounts, connections
 from sales0.web.app import create_app
 from sales0.web.routes import zer0_auth
 from tests.support.fake_zer0 import CLIENT_ID, CLIENT_SECRET, ISSUER, TENANT, FakeZer0
@@ -27,7 +27,6 @@ ZER0_ENV = {
     "SALES0_ZER0_TENANT": TENANT,
 }
 PRIYA = "priya@smalltech.in"
-LEGACY_PASSWORD = "legacy-pass-12345"
 
 
 @pytest.fixture
@@ -92,34 +91,17 @@ def test_login_page_offers_only_google_via_zer0(make_client, fake: FakeZer0) -> 
     assert 'id="zer0-signin"' in page and "Sign in with Google" in page and 'href="/auth/zer0/start?next=/inbox"' in page
     assert 'id="login-form"' not in page and 'id="login-password"' not in page
     r = c.post("/login", data={"email": "admin@local.test", "password": "whatever-long"})
-    assert r.status_code == 403 and "Password login is turned off" in r.text
+    assert r.status_code == 405  # there is no password login at all
     assert "sales0_session=" not in r.headers.get("set-cookie", "")
 
 
-def test_without_zer0_settings_login_is_unchanged(make_client) -> None:  # noqa: ANN001
-    c = make_client(zer0=False, SALES0_APP_PASSWORD=LEGACY_PASSWORD)
-    page = c.get("/login").text
-    assert 'id="login-form"' in page and 'id="zer0-signin"' not in page
+def test_without_zer0_settings_there_is_no_login(make_client) -> None:  # noqa: ANN001
+    c = make_client(zer0=False, SALES0_APP_PASSWORD="ignored-old-setting")
+    assert c.get("/login").status_code == 303  # local open mode: nothing to sign in to
     assert c.get("/auth/zer0/start").status_code == 404
     assert c.get("/auth/zer0/callback?code=x&state=y").status_code == 404
 
 
-def test_legacy_login_keeps_the_password_form_as_break_glass(make_client, fake: FakeZer0) -> None:  # noqa: ANN001, ARG001
-    c = make_client(SALES0_APP_PASSWORD=LEGACY_PASSWORD, SALES0_LEGACY_LOGIN="true", SALES0_ADMIN_EMAIL="boss@smalltech.in")
-    page = c.get("/login").text
-    assert 'id="zer0-signin"' in page and 'id="login-form"' in page
-    r = c.post("/login", data={"email": "boss@smalltech.in", "password": LEGACY_PASSWORD})
-    assert r.status_code == 303
-    assert c.get("/inbox").status_code == 200
-
-
-def test_app_password_ignored_without_legacy_login(make_client, fake: FakeZer0) -> None:  # noqa: ANN001, ARG001
-    c = make_client(SALES0_APP_PASSWORD=LEGACY_PASSWORD, SALES0_ADMIN_EMAIL="boss@smalltech.in")
-    r = c.post("/login", data={"email": "boss@smalltech.in", "password": LEGACY_PASSWORD})
-    assert r.status_code == 403 and "sales0_session=" not in r.headers.get("set-cookie", "")
-
-
-# ---------------------------------------------------------------------- the flow
 def test_full_sign_in_creates_own_session(make_client, fake: FakeZer0) -> None:  # noqa: ANN001
     c = make_client()
     location = start(c, "/pipeline?tab=leads")
@@ -244,9 +226,10 @@ def test_offsite_next_is_dropped(make_client, fake: FakeZer0) -> None:  # noqa: 
 
 # ---------------------------------------------------------------------- mapping + Gmail continuity
 def _seed_password_member_with_gmail(email: str) -> int:
+    """A member from the password era (an unused hash still stored) with a Gmail connection."""
     with session_scope() as db:
         m = TeamMember(name="Priya (old)", email=email, role="member", active=True,
-                       password_hash=passwords.hash_password(LEGACY_PASSWORD))
+                       password_hash="$argon2id$v=19$m=65536,t=3,p=4$old$old")
         db.add(m)
         db.flush()
         token = StoredToken("cid", "csecret", "refresh-token-xyz", list(SCOPES), email=email)
@@ -288,7 +271,7 @@ def test_deactivated_member_stays_out(make_client, fake: FakeZer0) -> None:  # n
     assert r.status_code == 403 and "deactivated" in r.text
 
 
-def test_old_password_sessions_end_when_zer0_login_is_on(make_client, fake: FakeZer0, monkeypatch) -> None:  # noqa: ANN001, ARG001
+def test_old_password_sessions_no_longer_work(make_client, fake: FakeZer0, monkeypatch) -> None:  # noqa: ANN001, ARG001
     member_id = _seed_password_member_with_gmail(PRIYA)
     c = make_client()
     from sales0.config import get_settings

@@ -1237,9 +1237,9 @@ tests/e2e/test_phase2_journey.py  tests/integration/db/test_migration_realistic.
 ## Settings added in step 0 (`config.py`, `.env.example` `# --- CRM / login ---` block)
 | Variable (`SALES0_` prefix) | Field | Default | Purpose |
 |---|---|---|---|
-| `APP_PASSWORD` | `app_password: SecretStr \| None` | unset | Shared password. Unset = open (loopback only, as in Phase 1). Empty string counts as unset. `check_startup` refuses a non-loopback `SALES0_HOST` while it is unset ("Set SALES0_APP_PASSWORD before binding to a public host"). |
+| `APP_PASSWORD` | removed | - | (Removed: sign-in is Zer0-only.) Shared password. Unset = open (loopback only, as in Phase 1). Empty string counts as unset. `check_startup` refuses a non-loopback `SALES0_HOST` while it is unset ("Set SALES0_APP_PASSWORD before binding to a public host"). |
 | `SESSION_DAYS` | `session_days: int` (1-90) | `14` | Login cookie lifetime |
-| `LOGIN_MAX_ATTEMPTS` / `LOGIN_LOCKOUT_S` | `login_max_attempts`, `login_lockout_s` | `5` / `60` | Failed logins per minute per client IP before a lockout |
+| `LOGIN_MAX_ATTEMPTS` / `LOGIN_LOCKOUT_S` | removed | - | (Removed with the password login.) Failed logins per minute per client IP before a lockout |
 | `FOLLOWUP_DAYS_1` / `_2` / `_FINAL` | `followup_days_1/2/final` | `3` / `7` / `14` | Reminder offsets in calendar days from the contact date (`data.md` → follow_ups) |
 | `STALE_LEAD_DAYS` | `stale_lead_days` | `14` | A lead with no timeline event for this long is "stale" (digest) |
 | `REPEAT_POSTER_MIN` / `_DAYS` | `repeat_poster_min`, `repeat_poster_days` | `3` / `60` | Flag threshold |

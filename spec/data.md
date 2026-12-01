@@ -10,16 +10,16 @@ Phase 1 created it empty as the FK target of `actor_user_id`. **Team members are
 ### team_members account columns (Phase 5)
 | Field | Type | Notes |
 |---|---|---|
-| password_hash | str(255) null | argon2id; NULL = cannot log in until a set-password link is used |
-| password_set_at | datetime null | |
-| must_reset | bool, default false | set by a forced reset: the old password is refused until a new one is chosen |
+| password_hash | str(255) null | UNUSED since sign-in became Zer0-only (kept, never read) |
+| password_set_at | datetime null | UNUSED |
+| must_reset | bool, default false | UNUSED |
 | last_login_at | datetime null | |
 
 ### member_sessions (Phase 5)
-Server-side login sessions. `member_id` FK `team_members` CASCADE (indexed), `sid_hash` str(64) unique (SHA-256 of the cookie id; the id itself is never stored), `prev_sid_hash` + `prev_expires_at` (the previous id, valid 60 s after a rotation), `remember` bool, `created_at`, `rotated_at`, `expires_at`, `last_ip` str(64) null. Deleted on logout, deactivation, reset and password change.
+Server-side login sessions. `member_id` FK `team_members` CASCADE (indexed), `sid_hash` str(64) unique (SHA-256 of the cookie id; the id itself is never stored), `prev_sid_hash` + `prev_expires_at` (the previous id, valid 60 s after a rotation), `remember` bool, `created_at`, `rotated_at`, `expires_at`, `last_ip` str(64) null. `zer0_role` (the Zer0 role at sign-in; a row without it, from the removed password login, is not honoured). Deleted on logout and deactivation.
 
 ### password_tokens (Phase 5)
-One-time set-password links. `member_id` FK `team_members` CASCADE (indexed), `token_hash` str(64) unique (SHA-256; the token is shown once and never stored), `created_at`, `expires_at` (`SALES0_PASSWORD_RESET_TTL_H`), `used_at` null (single use; a newer link marks older ones used), `created_by_member_id` FK `team_members` SET NULL.
+UNUSED since sign-in became Zer0-only (the table is kept, never written). Was: one-time set-password links. `member_id` FK `team_members` CASCADE (indexed), `token_hash` str(64) unique (SHA-256; the token is shown once and never stored), `created_at`, `expires_at` (`SALES0_PASSWORD_RESET_TTL_H`), `used_at` null (single use; a newer link marks older ones used), `created_by_member_id` FK `team_members` SET NULL.
 
 ### offering_groups
 | Field | Type | Notes |

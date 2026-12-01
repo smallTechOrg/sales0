@@ -22,7 +22,6 @@ from sales0.services.keywords import seed_suggested_once
 from sales0.services.metrics import digest_section as metrics_digest_section
 from sales0.services.runs import recover_interrupted_runs_on_startup
 from sales0.services.sheetsync import sql_repository
-from sales0.services.team import accounts
 from sales0.services.team.members import seed_admin
 from sales0.web import auth as web_auth
 from sales0.web.envelope import install_exception_handlers
@@ -80,7 +79,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             seed_suggested_once(db)  # Phase 1.4: the 60 suggested keywords, once
             seed_new_phrases(db)  # fixscrape: v2 phrases for DBs that took v1
             seed_admin(db, settings)  # Phase 3: first admin from SALES0_ADMIN_EMAIL (idempotent)
-            accounts.bootstrap_admin(db, settings)  # Phase 5: SALES0_APP_PASSWORD = first admin's initial password
         crm.install()  # Phase 2: CRM event hooks, SQL sheet repository, CRM digest sections
         sql_repository.install()
         crm_digest_sections.register()

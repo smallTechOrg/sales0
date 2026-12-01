@@ -14,7 +14,6 @@ Only counts are ever printed - never row contents.
 from __future__ import annotations
 
 import os
-import secrets
 import shlex
 import stat
 from collections.abc import Callable
@@ -47,7 +46,6 @@ class PullResult:
     ok: bool
     db_path: Path
     run_script: Path | None = None
-    admin_password: str | None = None
     counts: dict[str, tuple[int, int, int]] = field(default_factory=dict)  # table -> (server, received, local)
     fk_violations: int = 0
 
@@ -153,8 +151,7 @@ def pull(
     for f in _sqlite_files(partial):
         f.unlink(missing_ok=True)
     url = f"sqlite:///{partial}"
-    password = secrets.token_urlsafe(16)
-    result = PullResult(ok=False, db_path=out_path, admin_password=password)
+    result = PullResult(ok=False, db_path=out_path)
     engine = build_engine(url)
     _disable_fk(engine)
     try:
@@ -165,7 +162,7 @@ def pull(
             accounts = {int(r[0]) for r in conn.execute(text("SELECT id FROM linkedin_accounts"))}
             for name in reversed(wanted):  # drop what the migrations seeded; the server's copy replaces it
                 conn.execute(delete(by_name[name]))
-            _create_admin(conn, password)
+            _create_admin(conn)
             for name in wanted:
                 table = by_name[name]
                 received = _pull_table(client, conn, table, server_counts[name], accounts, out)
@@ -206,15 +203,13 @@ def pull(
     return result
 
 
-def _create_admin(conn: Any, password: str) -> None:
-    from sales0.services.team.passwords import hash_password
-
+def _create_admin(conn: Any) -> None:
     members = plan._members_table()
     conn.execute(delete(members))
     now = utcnow()
     conn.execute(insert(members).values(
         id=ADMIN_ID, name="Local admin", email=ADMIN_EMAIL, role="admin", active=True, created_at=now,
-        password_hash=hash_password(password), password_set_at=now, must_reset=False,
+        must_reset=False,
     ))  # fmt: skip
 
 
@@ -267,7 +262,7 @@ export SALES0_GMAIL_DAILY_SEND_CAP=0
 export SALES0_GOOGLE_TOKEN_PATH={q(str(data_dir / "google_token.json"))}
 export SALES0_GOOGLE_CLIENT_SECRET_PATH={q(str(data_dir / "google_client_secret.json"))}
 export SALES0_ANTHROPIC_API_KEY="${{SALES0_ANTHROPIC_API_KEY:-sk-ant-pulled-data-dummy-key}}"
-echo "sales0 on pulled data: http://127.0.0.1:{PORT}  (log in as {ADMIN_EMAIL}; Ctrl-C to stop)"
+echo "sales0 on pulled data: http://127.0.0.1:{PORT}  (open mode on loopback, no login; Ctrl-C to stop)"
 exec uv run python -m sales0
 """
     path = data_dir / "run.sh"

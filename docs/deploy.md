@@ -45,8 +45,8 @@ and scraping happens on a laptop running `sales0 worker`.
 |---|---|
 | Cloud SQL role (on the existing instance) | `sales0_app` |
 | Database (created by the app itself at first boot, owned by `sales0_app`) | `sales0` |
-| Secret Manager secrets | `sales0-db-password`, `sales0-secret-key`, `sales0-worker-token`, `sales0-app-password`, `sales0-anthropic-api-key`, `sales0-anthropic-workspace-id`, `sales0-google-client-secret` |
-| IAM | `secretmanager.secretAccessor` for `870371939888-compute@developer.gserviceaccount.com` on those 7 secrets only |
+| Secret Manager secrets | `sales0-db-password`, `sales0-secret-key`, `sales0-worker-token`, `sales0-mcp-token`, `sales0-anthropic-api-key`, `sales0-anthropic-workspace-id`, `sales0-google-client-secret`, `sales0-zer0-client-secret` |
+| IAM | `secretmanager.secretAccessor` for `870371939888-compute@developer.gserviceaccount.com` on those secrets only |
 | Cloud Storage bucket | `sales0-files` (already created; us-central1, Standard, uniform bucket-level access, public access prevention enforced, default soft delete) - outreach attachments (deck PDFs) |
 | IAM (bucket) | `roles/storage.objectAdmin` for the same service account on **that bucket only** |
 | Cloud Run service | `sales0` (min 0, max 1, timeout 900 s, Direct VPC egress `default`/`default`, `private-ranges-only`) |
@@ -102,9 +102,8 @@ Set by the image / `deploy.sh` (nothing to do by hand):
 | `SALES0_SECRET_KEY` | secret `sales0-secret-key` | encrypts Gmail tokens, signs cookies. **Back it up**; losing it makes stored Gmail tokens unreadable |
 | `SALES0_WORKER_TOKEN` | secret `sales0-worker-token` | bearer token of the laptop worker |
 | `SALES0_MCP_TOKEN` | secret `sales0-mcp-token` | bearer token of the read-only `POST /mcp` endpoint Zer0 calls (see [mcp.md](mcp.md)); empty = disabled |
-| `SALES0_APP_PASSWORD` | secret `sales0-app-password` | the first admin's initial password (bootstrap only; with Zer0 sign-in on, used only when `SALES0_LEGACY_LOGIN=true`) |
-| `SALES0_ZER0_ISSUER`, `SALES0_ZER0_TENANT`, `SALES0_ZER0_CLIENT_ID`, `SALES0_REQUIRE_IDENTITY`, `SALES0_LEGACY_LOGIN` | env (`deploy.sh`: `ZER0_ISSUER`, `ZER0_TENANT`=smalltech, `ZER0_CLIENT_ID`=sales0, `REQUIRE_IDENTITY`=false, `LEGACY_LOGIN`=false) | Zer0 identity ([zer0-identity.md](zer0-identity.md)). Only set when `ZER0_ISSUER` is non-empty (default empty = off, nothing changes) |
-| `SALES0_ZER0_CLIENT_SECRET` | secret `sales0-zer0-client-secret` (created by `--step secrets` when `SALES0_ZER0_CLIENT_SECRET` is in the environment; mounted only when `ZER0_ISSUER` is set) | OIDC client secret for "Sign in with Google" via Zer0 |
+| `SALES0_ZER0_ISSUER`, `SALES0_ZER0_TENANT`, `SALES0_ZER0_CLIENT_ID` | env (`deploy.sh`: `ZER0_ISSUER`=https://zer0.smalltech.in, `ZER0_TENANT`=smalltech, `ZER0_CLIENT_ID`=sales0; always set) | Zer0 identity ([zer0-identity.md](zer0-identity.md)): the only login, and every MCP `tools/call` needs `X-Zer0-Identity` |
+| `SALES0_ZER0_CLIENT_SECRET` | secret `sales0-zer0-client-secret` (created by `--step secrets` when `SALES0_ZER0_CLIENT_SECRET` is in the environment; always mounted) | OIDC client secret for "Sign in with Google" via Zer0 |
 | `SALES0_ANTHROPIC_API_KEY`, `SALES0_ANTHROPIC_WORKSPACE_ID` | secrets | Haiku (`claude-haiku-5-5` only) |
 | Google OAuth client JSON | secret `sales0-google-client-secret` (file mount) | per-member Gmail OAuth |
 
@@ -114,27 +113,28 @@ Optional: `SALES0_ADMIN_EMAIL` / `SALES0_ADMIN_NAME` (first admin; default `admi
 `SALES0_SHEET_CLIENT_SOURCING_ID` / `SALES0_SHEET_METRICS_ID` to enable the read-only sheet sync. The full table is in the README.
 
 The app **refuses to boot** in hosted mode (clear message, exit code 2) unless: the database is PostgreSQL, a secret key
-is set, `SALES0_PUBLIC_BASE_URL` is https, a worker token is set, `SALES0_LINKEDIN_MODE` is `live`, and a login exists
-(`SALES0_APP_PASSWORD`, an account that already has a password, or Zer0 sign-in). Open mode is impossible.
-`SALES0_REQUIRE_IDENTITY=true` without `SALES0_ZER0_ISSUER` + `SALES0_ZER0_TENANT` also refuses to boot.
+is set, `SALES0_PUBLIC_BASE_URL` is https, a worker token is set, `SALES0_LINKEDIN_MODE` is `live`, and all four
+`SALES0_ZER0_ISSUER` / `_TENANT` / `_CLIENT_ID` / `_CLIENT_SECRET` are set ("Sign in with Google" via Zer0 is the only
+login; there is no password login and no fallback). Open mode is impossible.
 
 ### Zer0 sign-in (one Google login for every agent)
 
-Off by default. To switch it on: register client `sales0` in Zer0 with redirect URI
-`https://sales0.smalltech.in/auth/zer0/callback`, run
-`SALES0_ZER0_CLIENT_SECRET=<value> bash deploy/deploy.sh --apply --step secrets`, then set `ZER0_ISSUER` in
-`deploy/deploy.sh` to Zer0's public URL and deploy. The login page then offers only "Sign in with Google"; existing
-people keep their account and Gmail connection (matched by e-mail). Break-glass: `LEGACY_LOGIN=true`. Later, when Zer0
-always sends `X-Zer0-Identity` to `/mcp`, set `REQUIRE_IDENTITY=true`. See [zer0-identity.md](zer0-identity.md).
+Always on, the only login. Setup: register client `sales0` in Zer0 with redirect URI
+`https://sales0.smalltech.in/auth/zer0/callback` and run
+`SALES0_ZER0_CLIENT_SECRET=<value> bash deploy/deploy.sh --apply --step secrets` once; every deploy then sets the Zer0
+settings (`ZER0_ISSUER` defaults to `https://zer0.smalltech.in`; the GitHub variable `SALES0_ZER0_ISSUER` may override
+it). The login page offers only "Sign in with Google"; people keep their account and Gmail connection (matched by
+e-mail). Every `/mcp` `tools/call` must carry a valid `X-Zer0-Identity`. See [zer0-identity.md](zer0-identity.md).
 
-## 4. Admin bootstrap and inviting teammates
+## 4. First admin and teammates
 
-1. Read the first admin password once: `gcloud secrets versions access latest --secret sales0-app-password --project ai-agent-boilerplate0`.
-2. Open the service URL, log in as `SALES0_ADMIN_EMAIL` (default `admin@smalltech.in`) with that password, and change it
-   on the account page. (`SALES0_APP_PASSWORD` is only the *initial* password of an admin that has none; changing it
-   later has no effect.)
-3. **Users** page: add each teammate, press **Set-password link**, send them the link (valid 24 h). They choose their
-   own password. Roles: admin / member.
+1. In Zer0, give the people who use sales0 a role (Zer0 `admin` = sales0 admin, `editor` / `viewer` = member; a viewer
+   is read-only).
+2. Open the service URL and press **Sign in with Google**. The first sign-in matches an existing member by e-mail
+   (`SALES0_ADMIN_EMAIL`, default `admin@smalltech.in`, is seeded as admin) or creates one; the role follows Zer0 at
+   every sign-in.
+3. **Users** page (admins): add a teammate ahead of their first sign-in if you want to assign data to them early, and
+   deactivate people who leave. Nothing is e-mailed and there are no passwords.
 4. Add keywords and offerings on **Setup** (or use "Add suggested keywords").
 
 ## 5. Running the worker (laptop)
@@ -359,7 +359,6 @@ Rough, us-central1, a handful of users; check the billing console for real numbe
 | Header says "Worker offline" | Start `uv run sales0 worker` on the laptop; check `SALES0_WORKER_SERVER_URL` / token (a wrong token prints "the hosted app refused the token") |
 | A run shows "worker lost" | The laptop slept or lost network for > 3 min. Queue again; keywords not reached are planned first |
 | "Time budget used - click again" on Replies | Normal for a big mailbox: press Check now again |
-| Login throttle locks everyone | See Risks (`SALES0_TRUSTED_PROXIES`) |
 | Slow first page after idle | Cloud Run cold start (min instances 0 by decision) |
 
 Logs: `gcloud run services logs read sales0 --region us-central1 --project ai-agent-boilerplate0` (JSON lines; counts
@@ -367,12 +366,11 @@ only, no personal data).
 
 ## 11. Risks and known limits
 
-* **Cold start + in-memory state.** Gmail OAuth state and the login throttle live in the instance's memory. Max
-  instances is 1 so they are consistent; a scale-to-zero in the middle of an OAuth consent forces a retry.
-* **Client IP / login throttle.** Behind Cloud Run every request arrives from the front end, so unless
-  `SALES0_TRUSTED_PROXIES` lists that peer, all users share one throttle bucket (5 failures lock logins for 60 s for
-  everyone). After the first deploy read the peer address from a request log and set `SALES0_TRUSTED_PROXIES` to
-  exactly that range; do not set `0.0.0.0/0` (it would let clients spoof their IP).
+* **Cold start + in-memory state.** Gmail OAuth state lives in the instance's memory. Max instances is 1 so it is
+  consistent; a scale-to-zero in the middle of an OAuth consent forces a retry.
+* **Client IP.** Behind Cloud Run every request arrives from the front end, so unless `SALES0_TRUSTED_PROXIES` lists
+  that peer, logs and sessions record the front end's address. Set it to exactly that range; never `0.0.0.0/0` (it
+  would let clients spoof their IP).
 * **Public invoker.** The service is deployed with `--allow-unauthenticated` (the app has its own login and the worker has
   its own bearer token; Cloud Run IAM cannot sit in front of both a browser and a script without extra tooling). If an
   organisation policy forbids `allUsers` as invoker the deploy step fails with a clear error; the alternatives (IAP, or an

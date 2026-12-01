@@ -21,8 +21,8 @@ sales-pipeline questions in enough detail to act on (who, what stage, what next,
 Zer0 also sends `X-Zer0-Identity: <JWT>` naming the person. On `tools/call` sales0 verifies it (RS256 via Zer0's JWKS,
 `iss`, `aud=sales0`, `exp`, `typ`, `tenant = SALES0_ZER0_TENANT`) and enforces the person's sales0 role: any tool needs
 `viewer`+, `include_contact_details=true` needs `editor`+. A refusal is an `isError` result with a plain reason ("You
-don't have access to sales0. Ask a Zer0 admin."). Without the header the call is legacy (as before, logged "no identity")
-unless `SALES0_REQUIRE_IDENTITY=true`; with no `SALES0_ZER0_ISSUER` the header is ignored. The token is never logged.
+don't have access to sales0. Ask a Zer0 admin."). A `tools/call` without the header, or while
+`SALES0_ZER0_ISSUER` / `SALES0_ZER0_TENANT` are unset, is refused the same way. The token is never logged.
 Full rules: [zer0-identity.md](zer0-identity.md).
 
 ## Tools (all `annotations: {readOnlyHint: true}`)

@@ -1,4 +1,4 @@
-"""SALES0_MODE=hosted: settings, URL building, and the boot-time refusals (no open mode, no SQLite, no missing secret)."""
+"""SALES0_MODE=hosted: settings, URL building, and the boot-time refusals (no open mode / no Zer0 sign-in, no SQLite, no missing secret)."""
 
 from __future__ import annotations
 
@@ -17,8 +17,11 @@ GOOD: dict[str, Any] = {
     "secret_key": "k" * 32,
     "public_base_url": "https://sales0.example.com",
     "worker_token": "w" * 40,
-    "app_password": "bootstrap-password",
     "host": "0.0.0.0",
+    "zer0_issuer": "https://zer0.test/",
+    "zer0_client_id": "sales0",
+    "zer0_client_secret": "s" * 32,
+    "zer0_tenant": "smalltech",
 }
 
 
@@ -38,7 +41,11 @@ def test_a_complete_hosted_configuration_boots() -> None:
         ({"public_base_url": "http://example.test"}, "https"),
         ({"public_base_url": None}, "https"),
         ({"worker_token": None}, "SALES0_WORKER_TOKEN"),
-        ({"app_password": None}, "open mode"),
+        ({"zer0_issuer": None}, "SALES0_ZER0_ISSUER"),
+        ({"zer0_tenant": None}, "SALES0_ZER0_TENANT"),
+        ({"zer0_client_id": None}, "SALES0_ZER0_CLIENT_ID"),
+        ({"zer0_client_secret": None}, "SALES0_ZER0_CLIENT_SECRET"),
+        ({"zer0_client_secret": "  "}, "SALES0_ZER0_CLIENT_SECRET"),
         ({"linkedin_mode": "fixture"}, "fixture"),
     ],
 )
@@ -88,26 +95,38 @@ def test_local_defaults_are_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
 
 # ---------------------------------------------------------------------- Zer0 identity settings
 ZER0 = {"zer0_issuer": "https://zer0.test/", "zer0_client_id": "sales0", "zer0_client_secret": "s" * 32, "zer0_tenant": "smalltech"}
+NO_ZER0 = dict.fromkeys(ZER0)
 
 
-def test_zer0_sign_in_is_a_login_for_hosted_mode() -> None:
-    s = make(app_password=None, **ZER0)
-    assert s.zer0_login_enabled and s.zer0_identity_enabled and not s.password_login_enabled
+def test_zer0_sign_in_is_the_only_login_for_hosted_mode() -> None:
+    s = make()
+    assert s.zer0_login_enabled and s.zer0_identity_enabled
     check_startup(s)
-    assert make(app_password=None, legacy_login=True, **ZER0).password_login_enabled
+    with pytest.raises(StartupError, match="only login"):
+        check_startup(make(**NO_ZER0, app_password="old-bootstrap-password"))  # the old variable is just ignored
 
 
 def test_zer0_switches_need_every_part() -> None:
-    assert not make().zer0_identity_enabled and not make().zer0_login_enabled and make().password_login_enabled
+    none = make(**NO_ZER0)
+    assert not none.zer0_identity_enabled and not none.zer0_login_enabled
     partial = make(zer0_issuer="https://zer0.test", zer0_tenant="smalltech", zer0_client_id="  ", zer0_client_secret="")
-    assert partial.zer0_identity_enabled and not partial.zer0_login_enabled and partial.password_login_enabled
+    assert partial.zer0_identity_enabled and not partial.zer0_login_enabled
     assert partial.zer0_client_id is None and partial.zer0_client_secret is None
 
 
-def test_require_identity_needs_issuer_and_tenant() -> None:
-    with pytest.raises(StartupError, match="SALES0_REQUIRE_IDENTITY"):
-        check_startup(make(require_identity=True))
-    check_startup(make(require_identity=True, zer0_issuer="https://zer0.test", zer0_tenant="smalltech"))
+def test_removed_switches_are_ignored() -> None:
+    s = make(require_identity=False, legacy_login=True, app_password="x" * 12)
+    for name in ("require_identity", "legacy_login", "app_password", "password_login_enabled"):
+        assert not hasattr(s, name)
+    check_startup(s)
+
+
+def test_local_open_mode_only_on_loopback() -> None:
+    local = Settings(_env_file=None, anthropic_api_key=KEY, host="127.0.0.1")
+    check_startup(local)
+    with pytest.raises(StartupError, match="public host"):
+        check_startup(Settings(_env_file=None, anthropic_api_key=KEY, host="0.0.0.0"))
+    check_startup(Settings(_env_file=None, anthropic_api_key=KEY, host="0.0.0.0", **ZER0))
 
 
 def test_zer0_client_secret_is_a_secret() -> None:

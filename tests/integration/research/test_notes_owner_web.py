@@ -19,7 +19,7 @@ JSON = {"Accept": "application/json"}
 def test_only_the_author_changes_a_note(admin: TestClient, make_client: Callable[[], TestClient]) -> None:  # noqa: F811
     pid = make_prospect(website=None, linkedin=None)
     link = add_member(admin, "Ravi Kumar", "ravi@acct.example")
-    ravi = activate(make_client, link, "ravi@acct.example")
+    ravi = activate(make_client, link)
     r = ravi.post(f"/pipeline/prospects/{pid}/notes", data={"body": "Ravi's call notes"}, headers=JSON)
     assert r.status_code == 200 and r.json()["data"]["author"] == "Ravi Kumar"
     with session_scope() as db:

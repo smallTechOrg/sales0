@@ -24,6 +24,7 @@ from tests.conftest import TEST_ENV  # noqa: F401  (documented: the suite's fast
 from tests.integration.jobs.helpers import FakeSearcher
 from tests.integration.services.helpers import post, safety, scrape_error, session_missing
 from tests.integration.worker.conftest import BASE, TOKEN, FlakyHttp
+from tests.support.fake_zer0 import sign_in
 
 TEXT = {
     1: "Acme Logistics wants a training partner for a 2-day GenAI workshop in Pune",
@@ -385,8 +386,8 @@ def test_a_restart_does_not_abort_a_queued_run(hosted: TestClient) -> None:
 def test_header_and_runs_page_say_worker_offline_while_a_run_waits(hosted: TestClient) -> None:
     seed_keywords("ai workshop")
     queue()
-    login = hosted.post("/login", data={"email": get_settings().admin_email, "password": "correct horse battery"}, follow_redirects=False)
-    assert login.status_code in (200, 303), login.text[:200]
+    login = sign_in(hosted, hosted.zer0, get_settings().admin_email, role="admin")
+    assert login.status_code == 303, login.text[:200]
     page = hosted.get("/runs")
     assert page.status_code == 200
     assert "Worker offline: start `sales0 worker` on the laptop" in page.text.replace("&#96;", "`").replace("&#x60;", "`")
@@ -396,7 +397,7 @@ def test_header_and_runs_page_say_worker_offline_while_a_run_waits(hosted: TestC
 
 
 def test_the_schedule_page_has_no_toggles_and_the_watch_job_refuses(hosted: TestClient) -> None:
-    hosted.post("/login", data={"email": get_settings().admin_email, "password": "correct horse battery"}, follow_redirects=False)
+    sign_in(hosted, hosted.zer0, get_settings().admin_email, role="admin")
     page = hosted.get("/schedule")
     assert page.status_code == 200 and "/enable" not in page.text and "Nothing on this hosted app runs on a timer" in page.text
     r = hosted.post("/schedule/profile_watch/run", follow_redirects=False)

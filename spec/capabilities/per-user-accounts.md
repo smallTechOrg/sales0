@@ -1,4 +1,8 @@
 # Capability: Per-User Accounts
+> **Superseded in part:** "Sign in with Google" via Zer0 is now the ONLY login (`docs/zer0-identity.md`). The email +
+> password login, set-password links / force reset, own-password change, `SALES0_APP_PASSWORD` bootstrap, the login
+> throttle and the `SALES0_PASSWORD_*` / `SALES0_LOGIN_*` settings are removed; the password columns stay unused. What
+> still holds: team members are the users, server-side sessions, roles, acting-as, deactivation, open mode (loopback only).
 **Phase 5** · code: `services/team/{accounts,passwords,members,acting}.py`, `web/auth.py`, `web/acting.py`, `web/routes/{auth,users}.py` · migration `p7_accounts_a1d4c6e8`
 (supersedes [shared-login](shared-login.md) - the open paths, unauthenticated behaviour and CSRF rules of that file still hold)
 
@@ -43,7 +47,7 @@ Every person logs in with their own email and password. **Team members ARE the u
 
 ## Zer0 sign-in (later addition)
 
-When `SALES0_ZER0_*` are set, "Sign in with Google" via Zer0 replaces the password login (kept only with
-`SALES0_LEGACY_LOGIN=true`). The signed-in person maps to the team member with the same e-mail (linked by Zer0
+"Sign in with Google" via Zer0 is the only login (hosted mode and any non-loopback host refuse to boot without the four
+`SALES0_ZER0_*` settings). The signed-in person maps to the team member with the same e-mail (linked by Zer0
 `tenant` + `sub`, created on first sign-in), so per-member data such as the Gmail connection is unchanged. Zer0 `admin`
 = admin, `editor`/`viewer` = member; a viewer session is read-only. See `docs/zer0-identity.md`.

@@ -50,16 +50,20 @@ from sales0.web.app import create_app
 from tests.e2e._fast import free_port
 from tests.support.crm_seed import seed_pending_enquiries
 from tests.support.fake_google import FakeGoogle, serve_fake_google
+from tests.support.fake_zer0 import ISSUER, FakeZer0, set_zer0_env, sub_for
 from tests.support.research_site import FixtureSite, serve_fixture_site
 from tests.unit.sheetsync import fixtures as sheet_fx
 
 ADMIN_EMAIL = "admin@team.example"
-PASSWORD = "journey-pass-123"
 
 
 class Env:
-    def __init__(self, base: str, google: FakeGoogle, gmail: FakeGmailClient, site: FixtureSite) -> None:
-        self.base, self.google, self.gmail, self.site = base, google, gmail, site
+    def __init__(self, base: str, google: FakeGoogle, gmail: FakeGmailClient, site: FixtureSite, zer0: FakeZer0) -> None:
+        self.base, self.google, self.gmail, self.site, self.zer0 = base, google, gmail, site, zer0
+
+    def authorize(self, location: str) -> str:
+        """Zer0's consent screen for the admin (Zer0 role admin): the callback URL with a code."""
+        return self.zer0.authorize(location, sub=sub_for(ADMIN_EMAIL), email=ADMIN_EMAIL, name="Ada Admin", roles=["admin"])
 
 
 @pytest.fixture
@@ -73,10 +77,13 @@ def env(db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterato
             "SALES0_LINKEDIN_MODE": "fixture", "SALES0_HOST": "127.0.0.1", "SALES0_PORT": str(port),
             "SALES0_SECRET_KEY": "e2e-secret-key-0123456789abcdef", "SALES0_ADMIN_EMAIL": ADMIN_EMAIL,
             "SALES0_ADMIN_NAME": "Ada Admin", "SALES0_GOOGLE_CLIENT_SECRET_PATH": str(secret),
-            "SALES0_RESEARCH_ALLOW_PRIVATE_HOSTS": "1", "SALES0_APP_PASSWORD": PASSWORD,
+            "SALES0_RESEARCH_ALLOW_PRIVATE_HOSTS": "1",
             "SALES0_SHEET_CLIENT_SOURCING_ID": "client-sourcing-sheet-id", "SALES0_SHEET_METRICS_ID": "metrics-sheet-id", **google.env(),  # sheet sync is opt-in
         }.items():  # fmt: skip
             monkeypatch.setenv(key, value)
+        zer0 = FakeZer0()  # "Sign in with Google" via Zer0 is the only login; the server runs in this process
+        zer0.install(monkeypatch)
+        set_zer0_env(monkeypatch)
         reset_settings()
         gmail = FakeGmailClient(email=ADMIN_EMAIL)
         connections.set_client_factory(lambda member_id, http: gmail)
@@ -90,7 +97,7 @@ def env(db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterato
                 raise RuntimeError("sales0 e2e server did not start")
             time.sleep(0.05)
         try:
-            yield Env(f"http://127.0.0.1:{port}", google, gmail, site)
+            yield Env(f"http://127.0.0.1:{port}", google, gmail, site, zer0)
         finally:
             server.should_exit = True
             thread.join(timeout=15)
@@ -107,16 +114,12 @@ def timeline_kinds(page: Page) -> list[str]:
 
 
 def log_in(page: Page, env: Env, *, target: str = "/pipeline") -> None:
+    # the browser never reaches a real Zer0: its authorize page answers with the redirect back to sales0
+    page.route(f"{ISSUER}/**", lambda route: route.fulfill(status=302, headers={"Location": env.authorize(route.request.url)}))
     page.goto(f"{env.base}{target}")
     expect(page).to_have_url(re.compile(r"/login\?next="))
-    page.fill("#login-email", ADMIN_EMAIL)
-    page.fill("#login-password", "not-the-password")
-    page.click("#login-submit")
-    expect(page.locator("#login-error")).to_have_text("Wrong email or password.")
-    expect(page).to_have_url(re.compile(r"/login"))
-    page.fill("#login-email", ADMIN_EMAIL)
-    page.fill("#login-password", PASSWORD)
-    page.click("#login-submit")
+    expect(page.locator("#login-form")).to_have_count(0)  # no password form
+    page.click("#zer0-signin")
     expect(page).to_have_url(re.compile(re.escape(target) + r"$"))
 
 
@@ -129,9 +132,10 @@ def test_login_gate_is_enforced_before_anything_else(env: Env) -> None:
         assert c.get("/login").status_code == 200
         assert c.get("/static/css/app.css").status_code == 200
         assert c.get("/api/pipeline/summary", headers={"Accept": "application/json"}).status_code == 401
-        bad = c.post("/login", data={"email": ADMIN_EMAIL, "password": "nope", "next": "/pipeline"})
-        assert bad.status_code == 401 and "set-cookie" not in bad.headers
-        good = c.post("/login", data={"email": ADMIN_EMAIL, "password": PASSWORD, "next": "/pipeline"})
+        assert c.post("/login", data={"email": ADMIN_EMAIL, "password": "nope"}).status_code == 405  # no password login
+        start = c.get("/auth/zer0/start", params={"next": "/pipeline"})
+        assert start.status_code == 303 and start.headers["location"].startswith(f"{ISSUER}/authorize")
+        good = c.get(env.authorize(start.headers["location"]))
         assert good.status_code == 303 and good.headers["location"] == "/pipeline" and "set-cookie" in good.headers
         assert c.get("/pipeline").status_code == 200  # the cookie jar now carries the session
 
@@ -141,7 +145,7 @@ def test_enquiry_to_client_journey_with_sync_contacts_and_import(env: Env, ui: P
     page.on("dialog", lambda d: d.accept())
     today = local_today(get_settings().tz)
 
-    # ---- Login (redirect, wrong password, right password lands on the page)
+    # ---- Login (redirect, Sign in with Google via Zer0 lands on the page)
     log_in(page, env, target="/pipeline")
     expect(page.locator("h1")).to_have_text("Pipeline")
     expect(page.locator("#logout")).to_be_visible()

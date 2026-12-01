@@ -238,4 +238,4 @@ def test_run_command_refuses_unmigrated_db_and_public_host(tmp_path: Path) -> No
         text=True,
         timeout=60,
     )
-    assert public.returncode == 2 and "SALES0_APP_PASSWORD" in public.stderr
+    assert public.returncode == 2 and "SALES0_ZER0_ISSUER" in public.stderr

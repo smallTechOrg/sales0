@@ -15,7 +15,7 @@ from tests.integration.outreach.conftest import make_message
 
 
 def test_admin_approving_as_member_records_both_names(admin: TestClient, make_client: Callable[[], TestClient]) -> None:
-    activate(make_client, add_member(admin, "Meera Member", "meera@acct.example"), "meera@acct.example")
+    activate(make_client, add_member(admin, "Meera Member", "meera@acct.example"))
     with session_scope() as db:
         meera = db.scalar(select(TeamMember).where(TeamMember.email == "meera@acct.example"))
         boss = db.scalar(select(TeamMember).where(TeamMember.role == "admin"))
@@ -35,7 +35,7 @@ def test_admin_approving_as_member_records_both_names(admin: TestClient, make_cl
 
 
 def test_member_acting_for_themselves_has_no_audit_suffix(admin: TestClient, make_client: Callable[[], TestClient]) -> None:
-    meera = activate(make_client, add_member(admin, "Meera Member", "meera@acct.example"), "meera@acct.example")
+    meera = activate(make_client, add_member(admin, "Meera Member", "meera@acct.example"))
     with session_scope() as db:
         mid = db.scalar(select(TeamMember.id).where(TeamMember.email == "meera@acct.example"))
         msg_id = make_message(db, db.get(TeamMember, mid)).id

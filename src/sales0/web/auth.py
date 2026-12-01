@@ -1,17 +1,14 @@
-"""Per-user login: signed session cookie bound to a server-side session, throttle, client IP, gate middleware.
+"""Per-user login: signed session cookie bound to a server-side session, client IP, gate middleware.
 
-Open mode (no Zer0 sign-in, no member has a password and ``SALES0_APP_PASSWORD`` is unset) = no login, loopback use.
-Otherwise every path except ``OPEN_PATHS`` needs a live ``sales0_session``. See
-``spec/capabilities/per-user-accounts.md`` and, for "Sign in with Google" via Zer0, ``docs/zer0-identity.md``: a session
-started with the Zer0 role ``viewer`` is read-only (every POST/PUT/PATCH/DELETE to a gated path answers 403;
-/logout still works).
+"Sign in with Google" via Zer0 (``docs/zer0-identity.md``) is the only login: every path except ``OPEN_PATHS`` needs a
+live ``sales0_session`` started by the Zer0 callback. A session started with the Zer0 role ``viewer`` is read-only
+(every POST/PUT/PATCH/DELETE to a gated path answers 403; /logout still works). Without the Zer0 settings the app is in
+local open mode (no login), which ``config.check_startup`` allows on a loopback host only and never in hosted mode.
 """
 
 from __future__ import annotations
 
 import ipaddress
-import math
-import threading
 from datetime import datetime
 from urllib.parse import quote, urlsplit
 
@@ -33,22 +30,20 @@ log = get_logger("sales0.auth")
 
 COOKIE = "sales0_session"
 SESSION_PURPOSE = "session"
-OPEN_PATHS = ("/login", "/logout", "/api/health", "/static/", "/set-password/", "/api/worker/", "/mcp",
+OPEN_PATHS = ("/login", "/logout", "/api/health", "/static/", "/api/worker/", "/mcp",
               "/auth/zer0/start", "/auth/zer0/callback")  # /mcp: bearer-authenticated in routes/mcp.py; plus "/__fixtures/" in fixture mode
 # SMA-8 public front page (routes/public.py). Matched EXACTLY, never as prefixes ("/" would otherwise open everything).
 # "/" itself only renders the landing for an anonymous visitor; the team is still sent on to the gated /inbox.
 PUBLIC_PATHS = frozenset({"/", "/sales-agent", "/robots.txt", "/sitemap.xml"})
 FIXTURE_PREFIX = "/__fixtures/"
 DEFAULT_NEXT = "/inbox"
-THROTTLE_WINDOW_S = 60
-IP_BUCKET_FACTOR = 4  # one address may fail this many times more than one (ip, email) pair before it is locked
 UNAUTHORIZED_MESSAGE = "Please log in."
 READ_ONLY_MESSAGE = "You have view-only access to sales0 (Zer0 role: viewer). Ask a Zer0 admin for editor access."
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def now() -> datetime:
-    """The clock seam for sessions and the throttle (tests patch ``sales0.web.auth.now``)."""
+    """The clock seam for sessions (tests patch ``sales0.web.auth.now``)."""
     return clock.utcnow()
 
 
@@ -80,73 +75,6 @@ def safe_next(value: str | None) -> str:
     if parts.path == "/login" or parts.path.startswith("/logout"):
         return DEFAULT_NEXT
     return value
-
-
-# ---------------------------------------------------------------------- throttle
-class LoginThrottle:
-    """In-memory failed-login limiter per client IP (a restart clears it)."""
-
-    def __init__(self, max_attempts: int, lockout_s: int, window_s: int = THROTTLE_WINDOW_S) -> None:
-        self.max_attempts = max_attempts
-        self.lockout_s = lockout_s
-        self.window_s = window_s
-        self._failures: dict[str, list[float]] = {}
-        self._locked_until: dict[str, float] = {}
-        self._lock = threading.Lock()
-
-    def check(self, ip: str, now_: datetime) -> int | None:
-        """Seconds of lockout left, or None when the client may try."""
-        ts = now_.timestamp()
-        with self._lock:
-            until = self._locked_until.get(ip)
-            if until is None:
-                return None
-            if ts >= until:
-                del self._locked_until[ip]
-                self._failures.pop(ip, None)
-                return None
-            return max(1, math.ceil(until - ts))
-
-    def fail(self, ip: str, now_: datetime) -> None:
-        ts = now_.timestamp()
-        with self._lock:
-            recent = [t for t in self._failures.get(ip, []) if ts - t < self.window_s]
-            recent.append(ts)
-            self._failures[ip] = recent
-            if len(recent) >= self.max_attempts:
-                self._locked_until[ip] = ts + self.lockout_s
-            if len(self._failures) > 5000:  # bounded memory under a spray from many addresses
-                for key in [k for k, v in self._failures.items() if not v or ts - v[-1] >= self.window_s]:
-                    self._failures.pop(key, None)
-                    self._locked_until.pop(key, None)
-
-    def reset(self, ip: str) -> None:
-        with self._lock:
-            self._failures.pop(ip, None)
-            self._locked_until.pop(ip, None)
-
-
-class LoginGuard:
-    """Failed-login limiter per (client IP, email) plus a looser per-IP bucket (stops spraying many emails)."""
-
-    def __init__(self, max_attempts: int, lockout_s: int, window_s: int = THROTTLE_WINDOW_S) -> None:
-        self.pair = LoginThrottle(max_attempts, lockout_s, window_s)
-        self.by_ip = LoginThrottle(max_attempts * IP_BUCKET_FACTOR, lockout_s, window_s)
-
-    @staticmethod
-    def _key(ip: str, email: str) -> str:
-        return f"{ip}|{email.strip().lower()}"
-
-    def check(self, ip: str, email: str, now_: datetime) -> int | None:
-        waits = [w for w in (self.pair.check(self._key(ip, email), now_), self.by_ip.check(ip, now_)) if w is not None]
-        return max(waits) if waits else None
-
-    def fail(self, ip: str, email: str, now_: datetime) -> None:
-        self.pair.fail(self._key(ip, email), now_)
-        self.by_ip.fail(ip, now_)
-
-    def reset(self, ip: str, email: str) -> None:
-        self.pair.reset(self._key(ip, email))  # the per-IP bucket decays on its own
 
 
 # ---------------------------------------------------------------------- client address
@@ -269,23 +197,22 @@ class AuthMiddleware(BaseHTTPMiddleware):
             request.state.auth_enabled = True
             return await call_next(request)
         rotated: tuple[str, datetime] | None = None
-        enabled = settings.app_password_set
-        try:
-            with session_scope() as db:
-                enabled = accounts.auth_enabled(db, settings)
-                if enabled:
-                    sid = cookie_sid(request, settings)
-                    info = accounts.resolve_session(db, sid, settings, ip=client_ip(request, settings), now=now()) if sid else None
+        enabled = accounts.auth_enabled(settings)
+        sid = cookie_sid(request, settings) if enabled else None
+        if sid:
+            try:
+                with session_scope() as db:
+                    info = accounts.resolve_session(db, sid, settings, ip=client_ip(request, settings), now=now())
                     if info is not None:
                         request.state.login_member_id = info.member.id
                         request.state.login_session_id = info.session_id
                         request.state.login_zer0_role = info.zer0_role
                         if info.new_sid:
                             rotated = (info.new_sid, info.expires_at)
-        except SQLAlchemyError:
-            # No readable accounts table (an unmigrated DB: startup refuses that, tests may build a bare app).
-            # Fall back to the bootstrap variable alone; with it set nobody can be logged in, so the gate holds.
-            log.warning("auth_state_unavailable", exc_info=True)
+            except SQLAlchemyError:
+                # No readable sessions table (an unmigrated DB: startup refuses that, tests may build a bare app).
+                # Nobody is logged in, so the gate holds.
+                log.warning("auth_state_unavailable", exc_info=True)
         request.state.auth_enabled = enabled
         if not host_allowed(request, settings, auth_enabled=enabled):
             log.warning("host_rejected", method=request.method, host=request.headers.get("host", "")[:100])
@@ -317,7 +244,6 @@ def install(app: FastAPI, settings: Settings) -> None:
     from sales0.web.routes import zer0_auth
 
     app.state.auth_settings = settings
-    app.state.login_throttle = LoginGuard(settings.login_max_attempts, settings.login_lockout_s)
     app.add_middleware(AuthMiddleware, settings=settings)
     app.include_router(auth_routes.router)
-    app.include_router(zer0_auth.router)  # "Sign in with Google" via Zer0 (404 unless SALES0_ZER0_* are set)
+    app.include_router(zer0_auth.router)  # "Sign in with Google" via Zer0, the only login (404 in local open mode)

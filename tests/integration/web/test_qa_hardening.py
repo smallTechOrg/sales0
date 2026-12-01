@@ -3,14 +3,10 @@ validation, upload/paste caps, link guards, merge confirm text, logout contrast.
 
 from __future__ import annotations
 
-import threading
-import time
 from collections.abc import Iterator
 from html import unescape
 
-import httpx
 import pytest
-import uvicorn
 from fastapi.testclient import TestClient
 
 from sales0.config import reset_settings
@@ -18,7 +14,7 @@ from sales0.db.engine import session_scope
 from sales0.db.models import Contact, Enquiry, LinkedinProfile, Prospect
 from sales0.services.crm import companies, prospects
 from sales0.web.app import UVICORN_OPTIONS, create_app
-from tests.integration.web.conftest import _free_port, make_enquiry
+from tests.integration.web.conftest import make_enquiry
 
 JSON = {"Accept": "application/json"}
 
@@ -40,35 +36,9 @@ def test_compose_keeps_prospect_contact_email_when_newest_enquiry_has_none(web: 
     assert 'value="priya@acme.example"' in html
 
 
-# ---------------------------------------------------------------------- 2. throttle vs X-Forwarded-For
-def test_rotating_x_forwarded_for_still_locks_out(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SALES0_APP_PASSWORD", "right-pass")
-    monkeypatch.setenv("SALES0_SECRET_KEY", "qa-hardening-secret-key")
-    monkeypatch.setenv("SALES0_LOGIN_MAX_ATTEMPTS", "3")
-    reset_settings()
-    port = _free_port()
-    assert UVICORN_OPTIONS["proxy_headers"] is False
-    server = uvicorn.Server(
-        uvicorn.Config(create_app(), host="127.0.0.1", port=port, log_level="warning", **UVICORN_OPTIONS)
-    )
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 20
-    while not server.started:
-        assert time.monotonic() < deadline and thread.is_alive()
-        time.sleep(0.05)
-    try:
-        statuses = []
-        for i in range(5):
-            r = httpx.post(
-                f"http://127.0.0.1:{port}/login", data={"password": "wrong"}, headers={"X-Forwarded-For": f"10.0.0.{i}"}
-            )
-            statuses.append(r.status_code)
-        assert statuses[:3] == [401, 401, 401] and statuses[3:] == [429, 429]
-    finally:
-        server.should_exit = True
-        thread.join(timeout=15)
-        reset_settings()
+# ---------------------------------------------------------------------- 2. X-Forwarded-For is not trusted
+def test_uvicorn_never_trusts_x_forwarded_for() -> None:
+    assert UVICORN_OPTIONS["proxy_headers"] is False  # client IPs come from the TCP peer (auth.client_ip)
 
 
 # ---------------------------------------------------------------------- 3. bounded ids
@@ -176,12 +146,16 @@ def test_merge_confirm_names_ids_and_emails_for_equal_names(web: TestClient) -> 
 
 
 def test_logout_link_has_light_text_on_the_dark_header(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SALES0_APP_PASSWORD", "pw-pw-pw")
+    from tests.support.fake_zer0 import FakeZer0, set_zer0_env, sign_in
+
+    fake = FakeZer0()
+    fake.install(monkeypatch)
+    set_zer0_env(monkeypatch)
     monkeypatch.setenv("SALES0_SECRET_KEY", "qa-hardening-secret-key")
     reset_settings()
     try:
         with TestClient(create_app(), follow_redirects=False) as c:
-            c.post("/login", data={"email": "admin@smalltech.in", "password": "pw-pw-pw"})
+            sign_in(c, fake, "admin@smalltech.in", role="admin")
             assert 'id="logout"' in c.get("/inbox").text
             css = c.get("/static/css/app.css").text
             assert ".site-header .logout-form .btn" in css and "var(--color-header-text)" in css

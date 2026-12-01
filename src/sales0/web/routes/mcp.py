@@ -4,10 +4,10 @@ Not behind the login (the session middleware lists ``/mcp`` as open) but EVERY r
 ``Authorization: Bearer <token>`` against ``SALES0_MCP_TOKEN`` (comma-separated allowed; constant-time compare).
 With no token configured the endpoint is disabled: it answers 401, it is never open. See docs/mcp.md.
 
-Zer0 identity (contract A, docs/zer0-identity.md): a ``tools/call`` may carry ``X-Zer0-Identity`` (a JWT naming the
-person asking). With one, it is always verified and the person's sales0 role enforced (viewer+ for every tool, editor+
-for ``include_contact_details=true``). Without one the call is legacy (logged "no identity") unless
-``SALES0_REQUIRE_IDENTITY=true``. Refusals are ``isError`` tool results with a plain reason. The token is never logged.
+Zer0 identity (contract A, docs/zer0-identity.md): EVERY ``tools/call`` must carry ``X-Zer0-Identity`` (a JWT naming
+the person asking). It is verified and the person's sales0 role enforced (viewer+ for every tool, editor+ for
+``include_contact_details=true``); a call without one, or with SALES0_ZER0_ISSUER / _TENANT unset, is refused.
+Refusals are ``isError`` tool results with a plain reason. The token is never logged.
 """
 
 from __future__ import annotations
@@ -75,6 +75,7 @@ WRONG_TENANT = "You don't have access to sales0 for this organisation. Ask a Zer
 NEEDS_EDITOR = ("Contact details (e-mail addresses, phone numbers, personal LinkedIn links) need the editor role in sales0, and "
                 "you are a viewer. Ask again without include_contact_details, or ask a Zer0 admin for editor access.")
 UNAVAILABLE = "sales0 could not check your Zer0 identity right now (Zer0 unreachable). Try again shortly."
+NOT_CONFIGURED = "sales0 cannot verify Zer0 identities: SALES0_ZER0_ISSUER and SALES0_ZER0_TENANT are not set. Ask a sales0 admin."
 
 
 class Refusal(Exception):
@@ -84,16 +85,13 @@ class Refusal(Exception):
         self.decision = decision
 
 
-def _identity(header: str | None, settings: Settings) -> zer0.Identity | None:
-    """The verified caller, None for a legacy call, or Refusal. Never logs the token."""
+def _identity(header: str | None, settings: Settings) -> zer0.Identity:
+    """The verified caller, or Refusal. Never logs the token."""
     if header is None or not header.strip():
-        if settings.require_identity:
-            raise Refusal(NEEDS_IDENTITY, "refused_no_identity")
-        return None
+        raise Refusal(NEEDS_IDENTITY, "refused_no_identity")
     if not settings.zer0_identity_enabled:
-        # Identity cannot be verified without SALES0_ZER0_ISSUER/TENANT: the rollout switch is off, the call is legacy.
         log.warning("mcp_identity_not_configured")
-        return None
+        raise Refusal(NOT_CONFIGURED, "refused_not_configured")
     try:
         return zer0.verify_identity_header(header.strip(), settings)
     except zer0.Zer0Error as exc:
@@ -104,9 +102,7 @@ def _identity(header: str | None, settings: Settings) -> zer0.Identity | None:
         raise Refusal(NOT_VERIFIED.format(reason=exc.message.rstrip(".").lower()), f"refused_invalid_{exc.reason}") from None
 
 
-def _authorize(identity: zer0.Identity | None, args: dict[str, Any]) -> None:
-    if identity is None:
-        return  # legacy: the bearer token alone, as before
+def _authorize(identity: zer0.Identity, args: dict[str, Any]) -> None:
     if not identity.at_least("viewer"):
         raise Refusal(NO_ACCESS, "refused_no_role")
     if args.get("include_contact_details") is True and not identity.at_least("editor"):
@@ -133,11 +129,8 @@ def _call_tool(params: dict[str, Any], identity_header: str | None = None, setti
         log.warning("mcp_tool_call", tool=tool.name, decision=refused.decision,
                     sub=identity.sub if identity else None, tenant=identity.tenant if identity else None)
         return _tool_result({"error": refused.message}, is_error=True)
-    if identity is None:
-        log.info("mcp_tool_call", tool=tool.name, decision="allowed_no_identity", identity="no identity")
-    else:
-        log.info("mcp_tool_call", tool=tool.name, decision="allowed", sub=identity.sub, tenant=identity.tenant,
-                 role=identity.role)
+    log.info("mcp_tool_call", tool=tool.name, decision="allowed", sub=identity.sub, tenant=identity.tenant,
+             role=identity.role)
     try:
         with session_scope() as db:
             return _tool_result(tool.run(db, args))
