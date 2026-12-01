@@ -251,8 +251,24 @@ def get_company(db: Session, company_id: int) -> CompanyDetail:
 
 
 def _filtered_companies(q: str | None, characteristic_id: int | None, offering_id: int | None = None,  # type: ignore[no-untyped-def]
-                        view: str | None = None):
+                        view: str | None = None, *, stage: str | None = None, owner_member_id: int | None = None,
+                        priority_filter: str | None = None, since: datetime | None = None, until: datetime | None = None):
+    """``stage`` = prospect | lead | client; ``since`` / ``until`` bound when the company was added (``until`` exclusive)."""
     stmt = select(Company)
+    if stage:
+        stmt = stmt.where(Company.stage == stage)
+    if owner_member_id is not None:
+        stmt = stmt.where(Company.owner_member_id == owner_member_id)
+    if priority_filter:
+        from sales0.services.crm import priority
+
+        clause = priority.filter_clause(priority.of_company(Company.id), priority_filter)
+        if clause is not None:
+            stmt = stmt.where(clause)
+    if since is not None:
+        stmt = stmt.where(Company.created_at >= since)
+    if until is not None:
+        stmt = stmt.where(Company.created_at < until)
     if view == "archived":  # q24: closed companies (on no board) - reopen returns them to Prospects as New
         stmt = stmt.where(Company.off_ramp.is_not(None))
     elif view == "active":
@@ -284,10 +300,12 @@ def company_ids(db: Session, *, q: str | None = None, characteristic_id: int | N
 
 def list_companies(
     db: Session, *, q: str | None = None, characteristic_id: int | None = None, page: int = 1, page_size: int | None = None,
-    offering_id: int | None = None, view: str | None = None,
+    offering_id: int | None = None, view: str | None = None, stage: str | None = None, owner_member_id: int | None = None,
+    priority_filter: str | None = None, since: datetime | None = None, until: datetime | None = None,
 ) -> CompanyPage:
     page, size = page_params(page, page_size)
-    stmt = _filtered_companies(q, characteristic_id, offering_id, view)
+    stmt = _filtered_companies(q, characteristic_id, offering_id, view, stage=stage, owner_member_id=owner_member_id,
+                               priority_filter=priority_filter, since=since, until=until)
     total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     from sales0.services.crm import priority
 

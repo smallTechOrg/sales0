@@ -42,9 +42,23 @@ def summary(db: Session, *, today: date | None = None, now: datetime | None = No
 def board(
     db: Session, *, kind: str = "prospects", q: str | None = None, flag: str | None = None, per_column: int = 50,
     characteristic_id: int | None = None, priority_filter: str | None = None, category: str | None = None,
-    sort: str | None = None, now: datetime | None = None,
+    sort: str | None = None, now: datetime | None = None, source: str | None = None, owner_member_id: int | None = None,
+    since: datetime | None = None, until: datetime | None = None,
 ) -> Board:
+    """``source`` = the prospect's source; ``owner_member_id`` = the owner of its company; ``since`` / ``until`` bound
+    when the prospect was added (prospects) or the lead was opened (leads), ``until`` exclusive."""
     from sales0.services.crm import characteristics, leads, priority, prospects
+
+    def narrowed(stmt, dated):  # type: ignore[no-untyped-def]
+        if source:
+            stmt = stmt.where(Prospect.source == source)
+        if owner_member_id is not None:
+            stmt = stmt.where(Prospect.company_id.in_(select(Company.id).where(Company.owner_member_id == owner_member_id)))
+        if since is not None:
+            stmt = stmt.where(dated >= since)
+        if until is not None:
+            stmt = stmt.where(dated < until)
+        return stmt
 
     if kind not in ("prospects", "leads"):
         raise invalid("stage_invalid", "The board shows prospects or leads.")
@@ -61,7 +75,7 @@ def board(
                 stmt = stmt.where(exists().where(Flag.entity_type == "prospect", Flag.entity_id == Prospect.id, Flag.kind == flag, Flag.cleared_at.is_(None)))
             if characteristic_id:
                 stmt = stmt.where(characteristics.prospect_filter(characteristic_id))
-            stmt = prospects.apply_priority_category(stmt, priority_filter, category)
+            stmt = narrowed(prospects.apply_priority_category(stmt, priority_filter, category), Prospect.created_at)
             total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
             order = (priority.rank_order(priority.of_prospect()), Prospect.updated_at.desc(), Prospect.id.desc())  # SMA-57
             rows = list(db.scalars(stmt.order_by(*order).limit(per_column)))
@@ -80,7 +94,7 @@ def board(
                 stmt = stmt.where(exists().where(Flag.entity_type == "prospect", Flag.entity_id == Lead.prospect_id, Flag.kind == flag, Flag.cleared_at.is_(None)))
             if characteristic_id:
                 stmt = stmt.where(characteristics.prospect_filter(characteristic_id, Lead.prospect_id))
-            stmt = prospects.apply_priority_category(stmt, priority_filter, category, Lead.prospect_id)
+            stmt = narrowed(prospects.apply_priority_category(stmt, priority_filter, category, Lead.prospect_id), Lead.opened_at)
             total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
             order = (priority.rank_order(priority.of_prospect()), Lead.updated_at.desc(), Lead.id.desc())  # SMA-57
             rows = list(db.scalars(stmt.order_by(*order).limit(per_column)))
