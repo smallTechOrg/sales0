@@ -22,7 +22,7 @@ SA="${SA:-870371939888-compute@developer.gserviceaccount.com}"
 SERVICE="${SERVICE:-sales0}"
 DB_NAME="${DB_NAME:-sales0}"
 DB_USER="${DB_USER:-sales0_app}"
-PUBLIC_URL="${PUBLIC_URL:-https://${SERVICE}-${PROJECT_NUMBER}.${REGION}.run.app}"   # deterministic Cloud Run URL form
+PUBLIC_URL="${PUBLIC_URL:-https://sales0.smalltech.in}"   # the public domain; the Cloud Run run.app URL is turned off
 GOOGLE_CLIENT_SECRET_FILE="${GOOGLE_CLIENT_SECRET_FILE:-data/google_client_secret.json}"
 BUCKET="${BUCKET:-sales0-files}"   # outreach attachments (deck PDFs), SALES0_ATTACHMENTS_BUCKET (bucket exists)
 # Zer0 identity (docs/zer0-identity.md). EMPTY ISSUER = OFF: today's login, /mcp ignores X-Zer0-Identity, and the
@@ -119,7 +119,7 @@ step_deploy() {
   note "Direct VPC egress to the private Cloud SQL IP, same as glitch-api: --network/--subnet default, private-ranges-only"
   run "gcloud run deploy $SERVICE --project $PROJECT --region $REGION --source . \\
     --service-account $SA \\
-    --allow-unauthenticated --port 8080 \\
+    --allow-unauthenticated --no-default-url --port 8080 \\
     --min-instances 0 --max-instances 1 --timeout 900 --concurrency 10 --cpu 1 --memory 1Gi --cpu-boost \\
     --network default --subnet default --vpc-egress private-ranges-only \\
     --set-env-vars SALES0_MODE=hosted,SALES0_DB_HOST=$DB_HOST,SALES0_DB_NAME=$DB_NAME,SALES0_DB_USER=$DB_USER,SALES0_DB_SSLMODE=require,SALES0_PUBLIC_BASE_URL=$PUBLIC_URL,SALES0_ALLOWED_HOSTS=sales0.smalltech.in,SALES0_GOOGLE_CLIENT_SECRET_PATH=/secrets/google/google_client_secret.json,SALES0_ATTACHMENTS_BUCKET=$BUCKET,SALES0_SHEET_CLIENT_SOURCING_ID=1xUdfMXUKFRNd3RXTq-PAynlbFqyI5sfWUtEHDtlw3ag$zer0_env \\
