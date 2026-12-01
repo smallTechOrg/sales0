@@ -789,6 +789,8 @@ LinkedIn is the fragile part of a hosted setup:
 Besides the single-machine setup above, sales0 can run as a shared team app on **Google Cloud Run** with its data in
 **PostgreSQL** (a database on an existing Cloud SQL instance), while LinkedIn is still searched from a **laptop** with its own
 logged-in Chrome. Set `SALES0_MODE=hosted` (the container image does). Full runbook: [docs/deploy.md](docs/deploy.md).
+The service runs as its own service account `sales0-run@ai-agent-boilerplate0.iam.gserviceaccount.com` (read access to
+the `sales0-*` secrets and object access to the bucket `sales0-files`, nothing else), not the default compute account.
 
 | | Local mode (default) | Hosted mode |
 |---|---|---|

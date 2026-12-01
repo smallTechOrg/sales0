@@ -9,7 +9,7 @@
 # Idempotent: every command is guarded ("create only if missing"), so re-running never rotates a secret or
 # re-creates a role. Secret VALUES are generated on the fly and piped into Secret Manager; they are never printed.
 # Creates ONLY: role sales0_app on ai-agent-db, secrets sales0-*, bucket sales0-files (deck
-# PDFs; objectAdmin on THAT bucket only for the runtime SA; bucket + IAM already exist, the step only checks them), Cloud Run service sales0. No Cloud Scheduler, no new
+# PDFs; objectAdmin on THAT bucket only for the runtime SA sales0-run@; bucket + IAM already exist, the step only checks them), Cloud Run service sales0. No Cloud Scheduler, no new
 # Cloud SQL instance. The database `sales0` itself is created by the app at first boot (see docs/deploy.md).
 set -euo pipefail
 
@@ -18,7 +18,9 @@ PROJECT_NUMBER="${PROJECT_NUMBER:-870371939888}"
 REGION="${REGION:-us-central1}"
 INSTANCE="${INSTANCE:-ai-agent-db}"
 DB_HOST="${DB_HOST:-10.110.112.7}"                       # ai-agent-db private IP (Direct VPC egress, like the sibling services)
-SA="${SA:-870371939888-compute@developer.gserviceaccount.com}"
+# Runtime identity of the Cloud Run service: a dedicated account with secretAccessor on the sales0-* secrets and
+# storage.objectAdmin on gs://sales0-files only (created in the infra repo). NOT the default compute account.
+SA="${SA:-sales0-run@ai-agent-boilerplate0.iam.gserviceaccount.com}"
 SERVICE="${SERVICE:-sales0}"
 DB_NAME="${DB_NAME:-sales0}"
 DB_USER="${DB_USER:-sales0_app}"
