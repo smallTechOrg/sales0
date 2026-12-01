@@ -1,4 +1,4 @@
-"""``POST /mcp`` - read-only MCP server (Streamable HTTP, stateless, JSON responses only) for the Zer0 master agent.
+"""``POST /mcp`` - MCP server (Streamable HTTP, stateless, JSON responses only) for the Zer0 master agent.
 
 Not behind the login (the session middleware lists ``/mcp`` as open) but EVERY request is authenticated here with
 ``Authorization: Bearer <token>`` against ``SALES0_MCP_TOKEN`` (comma-separated allowed; constant-time compare).
@@ -7,6 +7,8 @@ With no token configured the endpoint is disabled: it answers 401, it is never o
 Zer0 identity (contract A, docs/zer0-identity.md): EVERY ``tools/call`` must carry ``X-Zer0-Identity`` (a JWT naming
 the person asking). It is verified and the person's sales0 role enforced (viewer+ for every tool, editor+ for
 ``include_contact_details=true``); a call without one, or with SALES0_ZER0_ISSUER / _TENANT unset, is refused.
+Write tools (``mcp/write_tools.py``, SMA-105) need editor+ AND a sales0 team member for the person (the change is made in
+their name); each write is logged as ``mcp_write`` (sub, tool, record ids; never tokens or text).
 Refusals are ``isError`` tool results with a plain reason. The token is never logged.
 """
 
@@ -24,14 +26,20 @@ from starlette.concurrency import run_in_threadpool
 from sales0 import __version__
 from sales0.config import Settings, get_settings
 from sales0.db.engine import session_scope
+from sales0.errors import DomainError
 from sales0.integrations import zer0
 from sales0.logging import get_logger
-from sales0.mcp.tools import BY_NAME, TOOLS, ToolError
+from sales0.mcp.tools import TOOLS as READ_TOOLS
+from sales0.mcp.tools import Tool, ToolError
+from sales0.mcp.write_tools import WRITE_TOOLS, audit_ids
+from sales0.services.team.zer0_login import existing_member_for_identity
 
 router = APIRouter()
 log = get_logger("sales0.mcp")
 
 SUPPORTED_VERSIONS = ("2025-06-18", "2025-03-26")
+TOOLS: list[Tool] = [*READ_TOOLS, *WRITE_TOOLS]
+BY_NAME = {t.name: t for t in TOOLS}
 _HEADERS = {"Cache-Control": "no-store"}
 
 
@@ -74,6 +82,8 @@ NOT_VERIFIED = "Your Zer0 identity could not be verified ({reason}), so sales0 r
 WRONG_TENANT = "You don't have access to sales0 for this organisation. Ask a Zer0 admin."
 NEEDS_EDITOR = ("Contact details (e-mail addresses, phone numbers, personal LinkedIn links) need the editor role in sales0, and "
                 "you are a viewer. Ask again without include_contact_details, or ask a Zer0 admin for editor access.")
+NEEDS_EDITOR_WRITE = ("Changing sales0 data needs the editor role in sales0, and you are a viewer. Ask a Zer0 admin for editor "
+                      "access, or make the change in the sales0 app.")
 UNAVAILABLE = "sales0 could not check your Zer0 identity right now (Zer0 unreachable). Try again shortly."
 NOT_CONFIGURED = "sales0 cannot verify Zer0 identities: SALES0_ZER0_ISSUER and SALES0_ZER0_TENANT are not set. Ask a sales0 admin."
 
@@ -102,9 +112,11 @@ def _identity(header: str | None, settings: Settings) -> zer0.Identity:
         raise Refusal(NOT_VERIFIED.format(reason=exc.message.rstrip(".").lower()), f"refused_invalid_{exc.reason}") from None
 
 
-def _authorize(identity: zer0.Identity, args: dict[str, Any]) -> None:
+def _authorize(identity: zer0.Identity, args: dict[str, Any], tool: Tool) -> None:
     if not identity.at_least("viewer"):
         raise Refusal(NO_ACCESS, "refused_no_role")
+    if tool.write and not identity.at_least("editor"):
+        raise Refusal(NEEDS_EDITOR_WRITE, "refused_write_role")
     if args.get("include_contact_details") is True and not identity.at_least("editor"):
         raise Refusal(NEEDS_EDITOR, "refused_contact_details")
 
@@ -124,13 +136,15 @@ def _call_tool(params: dict[str, Any], identity_header: str | None = None, setti
     identity: zer0.Identity | None = None
     try:
         identity = _identity(identity_header, settings)
-        _authorize(identity, args)
+        _authorize(identity, args, tool)
     except Refusal as refused:
         log.warning("mcp_tool_call", tool=tool.name, decision=refused.decision,
                     sub=identity.sub if identity else None, tenant=identity.tenant if identity else None)
         return _tool_result({"error": refused.message}, is_error=True)
     log.info("mcp_tool_call", tool=tool.name, decision="allowed", sub=identity.sub, tenant=identity.tenant,
              role=identity.role)
+    if tool.write:
+        return _call_write(tool, args, identity)
     try:
         with session_scope() as db:
             return _tool_result(tool.run(db, args))
@@ -139,6 +153,36 @@ def _call_tool(params: dict[str, Any], identity_header: str | None = None, setti
     except Exception:  # noqa: BLE001 - a tool failure is a tool error, never a transport error
         log.exception("mcp_tool_failed", tool=tool.name)
         return _tool_result({"error": "The tool failed unexpectedly."}, is_error=True)
+
+
+def _call_write(tool: Tool, args: dict[str, Any], identity: zer0.Identity) -> dict[str, Any]:
+    """A write tool, attributed to the asker's team member; one ``mcp_write`` audit line per outcome (ids only)."""
+    who = {"tool": tool.name, "sub": identity.sub, "tenant": identity.tenant, "role": identity.role,
+           "slack_user": args.get("asker_slack_id") if isinstance(args.get("asker_slack_id"), str) else identity.slack_user_id}
+    member_id: int | None = None
+    try:
+        with session_scope() as db:
+            try:
+                member = existing_member_for_identity(db, identity)
+            except DomainError as exc:
+                log.warning("mcp_write", **who, decision=f"refused_{exc.code}")
+                return _tool_result({"error": exc.message}, is_error=True)
+            member_id = member.id
+            result = tool.run(db, args, member)
+        log.info("mcp_write", **who, decision="done", member_id=member_id, changed=result.get("changed"), **audit_ids(result))
+        return _tool_result(result)
+    except (ToolError, DomainError) as exc:
+        message = str(exc) if isinstance(exc, ToolError) else exc.message
+        log.info("mcp_write", **who, decision="rejected", member_id=member_id)
+        return _tool_result({"error": message}, is_error=True)
+    except Exception:  # noqa: BLE001 - a tool failure is a tool error, never a transport error
+        log.exception("mcp_tool_failed", tool=tool.name, sub=identity.sub)
+        return _tool_result({"error": "The tool failed unexpectedly; nothing was changed."}, is_error=True)
+
+
+def _annotations(tool: Tool) -> dict[str, Any]:
+    # A write tool must NOT carry readOnlyHint: Zer0 then asks the person to Confirm before calling it.
+    return {"destructiveHint": False} if tool.write else {"readOnlyHint": True}
 
 
 @router.get("/mcp")
@@ -174,7 +218,7 @@ async def mcp_post(request: Request) -> Response:
         return _result(id_, {})
     if method == "tools/list":
         return _result(id_, {"tools": [
-            {"name": t.name, "description": t.description, "inputSchema": t.input_schema, "annotations": {"readOnlyHint": True}}
+            {"name": t.name, "description": t.description, "inputSchema": t.input_schema, "annotations": _annotations(t)}
             for t in TOOLS
         ]})
     if method == "tools/call":

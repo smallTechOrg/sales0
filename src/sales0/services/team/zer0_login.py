@@ -73,3 +73,26 @@ def member_for_identity(db: Session, identity: Identity, *, now: datetime | None
     db.flush()
     log.info("zer0_member_resolved", member_id=member.id, created=created, sub=identity.sub, tenant=identity.tenant, role=role)
     return member
+
+
+def existing_member_for_identity(db: Session, identity: Identity) -> TeamMember:
+    """The team member a verified Zer0 identity acts as, for MCP writes. Same matching as ``member_for_identity`` (the
+    linked member, else the member with the same verified e-mail) but READ-ONLY: nothing is created, linked or changed.
+    A person with no (active) sales0 member is refused: they sign in to sales0 once first."""
+    member = db.execute(
+        select(TeamMember).where(TeamMember.zer0_tenant == identity.tenant, TeamMember.zer0_sub == identity.sub)
+    ).scalar_one_or_none()
+    if member is None:
+        email = members_service.normalise_email(identity.email or "")
+        if email and "@" in email and identity.email_verified is not False:
+            member = members_service.get_member_by_email(db, email)
+        if member is not None and member.zer0_sub and (member.zer0_tenant, member.zer0_sub) != (identity.tenant, identity.sub):
+            raise DomainError(
+                "zer0_conflict", "Your e-mail address is linked to a different Zer0 account in sales0. Ask a sales0 admin.", 409
+            )
+    if member is None:
+        raise DomainError("zer0_no_member", "You are not a sales0 team member yet, so sales0 cannot record changes in your "
+                          "name. Sign in to sales0 once (or ask a sales0 admin to add you), then try again.", 403)
+    if not member.active:
+        raise DomainError("account_inactive", "Your sales0 account is deactivated. Ask a sales0 admin to reactivate it.", 403)
+    return member

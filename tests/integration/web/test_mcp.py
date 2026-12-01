@@ -89,8 +89,11 @@ def test_bad_json_batch_and_unknown_method(mcp: TestClient) -> None:
     assert rpc(mcp, "nope").json()["error"]["code"] == -32601
 
 
-def test_tools_list_all_read_only_with_schema(mcp: TestClient) -> None:
-    tools = rpc(mcp, "tools/list").json()["result"]["tools"]
+def test_tools_list_read_tools_read_only_with_schema(mcp: TestClient) -> None:
+    from sales0.mcp.write_tools import WRITE_TOOLS
+
+    writes = {t.name for t in WRITE_TOOLS}  # covered by test_mcp_writes.py
+    tools = [t for t in rpc(mcp, "tools/list").json()["result"]["tools"] if t["name"] not in writes]
     assert {t["name"] for t in tools} == {"pipeline_summary", "list_pipeline", "due_follow_ups", "search_companies",
                                           "company_details", "outreach_status"}
     for t in tools:

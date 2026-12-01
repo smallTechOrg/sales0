@@ -1,10 +1,10 @@
-"""The read-only MCP tools. Each one wraps an EXISTING service query and returns a small, bounded, plain dict.
+"""The read-only MCP tools (the write tools are in ``write_tools.py``). Each one wraps an EXISTING service query and returns a small, bounded, plain dict.
 
 Privacy decisions (sales0 sends from each person's own Gmail): no email/message bodies, no reply text, no OAuth data,
 no tokens, no LinkedIn post text. Contact e-mail addresses, phone numbers and personal LinkedIn links are returned ONLY
 when the caller passes ``include_contact_details: true`` (default false); free text (notes, activity) has e-mail
 addresses and phone numbers masked otherwise. Outreach e-mails are metadata only (subject, state, dates, sender name).
-No ``audience`` / ``conversation`` / ``asker_slack_id`` argument is declared, so Zer0 injects nothing: the answers are
+No read tool declares ``audience`` / ``conversation`` / ``asker_slack_id``, so Zer0 injects nothing: the answers are
 the same for every asker. Every company / person / follow-up / e-mail carries an absolute ``url`` into the web app when
 ``SALES0_PUBLIC_BASE_URL`` is set (see docs/mcp.md).
 """
@@ -403,7 +403,8 @@ class Tool:
     name: str
     description: str
     input_schema: dict[str, Any]
-    run: Callable[[Session, dict[str, Any]], dict[str, Any]]
+    run: Callable[..., dict[str, Any]]  # read: (db, args); write: (db, args, member)
+    write: bool = False  # a write tool: no readOnlyHint (Zer0 asks the person to confirm), editor+ and a team member
 
 
 _LIMIT = {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT, "description": "Max rows (default 20, max 50)."}

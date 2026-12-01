@@ -42,8 +42,9 @@ The bearer token (`SALES0_MCP_TOKEN`) is still required for every request. On `t
 | header present | verified; invalid (signature, iss, aud, expired, typ, unknown kid) = refused |
 | other tenant | refused: "You don't have access to sales0 for this organisation. Ask a Zer0 admin." |
 | no sales0 role | refused: "You don't have access to sales0. Ask a Zer0 admin." |
-| viewer+ | every tool (all are reads) |
+| viewer+ | every read tool |
 | `include_contact_details=true` | needs editor+; a viewer gets a plain reason to ask again without it or ask for editor |
+| write tool (SMA-105) | needs editor+ AND a sales0 team member for the person (linked `zer0_sub` or same verified e-mail; never created by MCP); the change is made in that member's name (docs/mcp.md) |
 
 A refusal is a tool result with `isError: true` and the reason as text, never a JSON-RPC error. `initialize`,
 `tools/list` and `ping` do not look at the header (`tools/list` stays unfiltered; Zer0 filters what it offers).
