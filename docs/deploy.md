@@ -46,7 +46,8 @@ and scraping happens on a laptop running `sales0 worker`.
 | Cloud SQL role (on the existing instance) | `sales0_app` |
 | Database (created by the app itself at first boot, owned by `sales0_app`) | `sales0` |
 | Secret Manager secrets | `sales0-db-password`, `sales0-secret-key`, `sales0-worker-token`, `sales0-mcp-token`, `sales0-anthropic-api-key`, `sales0-anthropic-workspace-id`, `sales0-google-client-secret`, `sales0-zer0-client-secret` |
-| IAM | `secretmanager.secretAccessor` for `870371939888-compute@developer.gserviceaccount.com` on those secrets only |
+| Runtime service account | `sales0-run@ai-agent-boilerplate0.iam.gserviceaccount.com` (created in the infra repo; `deploy.sh` variable `SA`). The service runs as this account, not the default compute account |
+| IAM | `secretmanager.secretAccessor` for `sales0-run@` on those secrets only |
 | Cloud Storage bucket | `sales0-files` (already created; us-central1, Standard, uniform bucket-level access, public access prevention enforced, default soft delete) - outreach attachments (deck PDFs) |
 | IAM (bucket) | `roles/storage.objectAdmin` for the same service account on **that bucket only** |
 | Cloud Run service | `sales0` (min 0, max 1, timeout 900 s, Direct VPC egress `default`/`default`, `private-ranges-only`) |
@@ -93,7 +94,7 @@ Set by the image / `deploy.sh` (nothing to do by hand):
 | `SALES0_MODE=hosted` | image | enables hosted behaviour and the boot-time refusals below |
 | `SALES0_HOST=0.0.0.0`, `SALES0_PORT` (from `$PORT`) | image | bind address |
 | `SALES0_DATA_DIR=/tmp/sales0` | image | scratch only (nothing persistent lives on disk: it is in-memory and wiped on every restart / scale to zero) |
-| `SALES0_ATTACHMENTS_BUCKET=sales0-files` | env (`deploy.sh`) | **where deck PDFs (email attachments) live**: object `decks/<sha256>.pdf`, read with the service account's Application Default Credentials (no key file). Required in hosted mode: without it deck upload / approve / send refuse with `attachments_not_configured` instead of silently writing to `/tmp` |
+| `SALES0_ATTACHMENTS_BUCKET=sales0-files` | env (`deploy.sh`) | **where deck PDFs (email attachments) live**: object `decks/<sha256>.pdf`, read with the runtime service account's (`sales0-run@`) Application Default Credentials (no key file). Required in hosted mode: without it deck upload / approve / send refuse with `attachments_not_configured` instead of silently writing to `/tmp` |
 | `SALES0_AUTO_MIGRATE=true` | image | create database + `alembic upgrade head` at boot |
 | `SALES0_DB_HOST=10.110.112.7`, `SALES0_DB_NAME=sales0`, `SALES0_DB_USER=sales0_app`, `SALES0_DB_SSLMODE=require` | env | PostgreSQL connection (pool 2 + 2 overflow, recycled every 5 min) |
 | `SALES0_PUBLIC_BASE_URL` | env | https URL of the service |
@@ -293,6 +294,8 @@ Connect again.
 - **Auth is keyless** (Workload Identity Federation): provider `sales0-github` in pool `github`
   (`projects/870371939888/locations/global/workloadIdentityPools/github/providers/sales0-github`), restricted to the repository
   `smallTechOrg/sales0`, impersonating the existing `github-actions-deployer@ai-agent-boilerplate0.iam.gserviceaccount.com`.
+  The deployed service runs as `sales0-run@ai-agent-boilerplate0.iam.gserviceaccount.com`, so the deployer needs
+  `roles/iam.serviceAccountUser` on that account.
   No key is stored in GitHub. Nothing to configure in repository secrets.
 - **Security note:** the deployer account can deploy Cloud Run services project-wide, and the provider trusts every branch of this
   repo (needed for manual deploys from branches). Anyone who can push a branch here can therefore run a deploy: keep write
