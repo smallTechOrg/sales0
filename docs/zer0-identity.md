@@ -65,7 +65,6 @@ A refusal is a tool result with `isError: true` and the reason as text, never a 
 name, the request's own scheme on loopback. Register exactly:
 
 - `https://sales0.smalltech.in/auth/zer0/callback` (the address the team uses)
-- `https://sales0-870371939888.us-central1.run.app/auth/zer0/callback` only if people also sign in on the run.app URL
 - `http://127.0.0.1:8765/auth/zer0/callback` for local testing against a real Zer0, if wanted
 
 **Who you are in sales0.** Team members are sales0's users; the per-person Gmail connection, owned companies, assigned

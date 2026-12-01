@@ -15,7 +15,7 @@ GOOD: dict[str, Any] = {
     "anthropic_api_key": KEY,
     "database_url": "postgresql://u:p@db.internal:5432/sales0",
     "secret_key": "k" * 32,
-    "public_base_url": "https://sales0-1.us-central1.run.app",
+    "public_base_url": "https://sales0.example.com",
     "worker_token": "w" * 40,
     "app_password": "bootstrap-password",
     "host": "0.0.0.0",

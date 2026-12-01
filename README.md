@@ -428,7 +428,7 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_AUTO_MIGRATE` | bool | `False` | Create the database if it is missing and run `alembic upgrade head` at boot, under a PostgreSQL advisory lock. For the single hosted instance; leave off locally. |
 | `SALES0_HOSTED_ACTION_BUDGET_S` | int | `240` | Hosted: a manual action stops starting new work after this many seconds and shows 'more remaining, click again' (the Cloud Run request timeout is 900 s). |
 | `SALES0_WORKER_STALE_S` | int | `180` | A run claimed by a worker that has sent no heartbeat for this many seconds is marked lost and can be re-queued. |
-| `SALES0_WORKER_SERVER_URL` | str | unset | `sales0 worker` only: the hosted app's base URL (e.g. `https://sales0-xxxx.a.run.app`). |
+| `SALES0_WORKER_SERVER_URL` | str | unset | `sales0 worker` only: the hosted app's base URL (e.g. `https://sales0.smalltech.in`). |
 | `SALES0_WORKER_POLL_S` | float | `15.0` | `sales0 worker` only: seconds between polls while idle. |
 | `SALES0_WORKER_REPLY_CHECK_MINUTES` | int | `10` | Hosted replies: Cloud Run has no background timer, so the laptop worker asks the hosted app to check every member's Gmail for replies this often (minutes; the hosted app throttles to the same interval). `0` = off (use Replies -> Check now). |
 | `SALES0_WORKER_HEARTBEAT_S` | float | `30.0` | `sales0 worker` only: seconds between heartbeats while a run is in progress. |
@@ -539,7 +539,7 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_TRUSTED_PROXIES` | str | empty | Comma list of IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for client IPs (login throttle). Empty = never trust it. |
 | `SALES0_PASSWORD_RESET_TTL_H` | int | `24` | Hours an admin-issued set-password link stays valid. |
 | `SALES0_PASSWORD_MIN_LENGTH` | int | `10` | Minimum length of a user password. |
-| `SALES0_ZER0_ISSUER` | str | unset | Zer0's public base URL (the token issuer, e.g. `https://zer0-xxxx.run.app`). Keys come from its OIDC discovery / JWKS. With `SALES0_ZER0_TENANT`: `X-Zer0-Identity` on `POST /mcp` is verified. With the client id and secret too: "Sign in with Google" via Zer0 is the only web login. Unset = no Zer0 (today's login, MCP ignores the header). See docs/zer0-identity.md. |
+| `SALES0_ZER0_ISSUER` | str | unset | Zer0's public base URL (the token issuer, e.g. `https://zer0.smalltech.in`). Keys come from its OIDC discovery / JWKS. With `SALES0_ZER0_TENANT`: `X-Zer0-Identity` on `POST /mcp` is verified. With the client id and secret too: "Sign in with Google" via Zer0 is the only web login. Unset = no Zer0 (today's login, MCP ignores the header). See docs/zer0-identity.md. |
 | `SALES0_ZER0_CLIENT_ID` | str | unset | This app's OIDC client id at Zer0 (normally `sales0`). Needed for Zer0 sign-in. |
 | `SALES0_ZER0_CLIENT_SECRET` | secret | (secret) | This app's OIDC client secret at Zer0 (Secret Manager `sales0-zer0-client-secret` when hosted). Needed for Zer0 sign-in. |
 | `SALES0_ZER0_TENANT` | str | unset | The Zer0 tenant this deployment serves (e.g. `smalltech`); tokens for any other tenant are refused. |
@@ -827,12 +827,12 @@ runs: those need a browser and stay on the laptop (`sales0 worker --connect`). A
 (reply check) stops after `SALES0_HOSTED_ACTION_BUDGET_S` seconds and says "more remaining, click again".
 
 **Single source of truth.** Once hosted, the Cloud SQL database is the one source of truth for the team: the dashboard at
-https://sales0-870371939888.us-central1.run.app reads and writes it, and the laptop only scrapes. SQLite is for local
+https://sales0.smalltech.in reads and writes it, and the laptop only scrapes. SQLite is for local
 development and the automated tests. There is **no scheduler**: sheet sync, reply checks, the digest and the rest are buttons
 on the page, and scraping runs when someone queues a run and `sales0 worker` is running on the laptop.
 
 **Gmail on the hosted app** needs a **Web application** OAuth client with the redirect URI
-`https://sales0-870371939888.us-central1.run.app/oauth/google/callback` (a Desktop client cannot be used there). The JSON is
+`https://sales0.smalltech.in/oauth/google/callback` (a Desktop client cannot be used there). The JSON is
 the Secret Manager secret `sales0-google-client-secret`, mounted as a file; after adding a new secret version, the next new
 instance picks it up.
 
@@ -843,7 +843,7 @@ Deploy: `deploy/deploy.sh` prints the `gcloud` commands (dry run); `deploy/deplo
 ```bash
 # clone the sales0 repository, then in its folder:
 uv sync                                   # needs Python 3.12, uv and Google Chrome
-export SALES0_WORKER_SERVER_URL=https://sales0-870371939888.us-central1.run.app
+export SALES0_WORKER_SERVER_URL=https://sales0.smalltech.in
 export SALES0_WORKER_TOKEN=...            # an admin reads it from Secret Manager (sales0-worker-token) and shares it securely
 # optional: SALES0_DATA_DIR=<folder for this laptop's LinkedIn Chrome profile>; SALES0_WORKER_NAME=<your name>
 uv run sales0 worker --connect            # once: Chrome opens on LinkedIn; log in and finish 2FA (your everyday Chrome is untouched)

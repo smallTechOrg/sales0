@@ -4,7 +4,7 @@ Audience: the person who deploys and runs sales0 for the team. Everything here i
 Cloud project `ai-agent-boilerplate0`, region `us-central1`, with the existing Cloud SQL instance `ai-agent-db`
 (PostgreSQL 17, private IP `10.110.112.7`, `db-f1-micro`).
 
-Live service: https://sales0-870371939888.us-central1.run.app . The Cloud SQL database is the team's **single source of
+Live service: https://sales0.smalltech.in . The Cloud SQL database is the team's **single source of
 truth**; SQLite is only for local development and the automated tests. There is no scheduler: every job is a button in the UI,
 and scraping happens on a laptop running `sales0 worker`.
 
@@ -76,9 +76,9 @@ export GOOGLE_CLIENT_SECRET_FILE=path/to/google_client_secret.json   # a *Web ap
 2. **Apply**: `deploy/deploy.sh --apply`. Steps can be run alone: `--step secrets`, `--step db-user`, `--step bucket`,
    `--step deploy`, `--step verify`. Every command is guarded ("create only if missing"), so re-running never rotates a secret or
    re-creates the role, and a failed run can simply be repeated.
-3. The Cloud Run URL is deterministic: `https://sales0-870371939888.us-central1.run.app`. The script sets
-   `SALES0_PUBLIC_BASE_URL` to it up front (Gmail redirect URI, secure cookies, allowed Host). If you use a custom
-   domain, run with `PUBLIC_URL=https://your.domain deploy/deploy.sh --apply --step deploy`.
+3. The service is reached only at `https://sales0.smalltech.in` (Cloud Run domain mapping; deploys pass `--no-default-url`,
+   so there is no `run.app` URL). The script sets `SALES0_PUBLIC_BASE_URL` to it (Gmail redirect URI, secure cookies,
+   allowed Host). Another domain: `PUBLIC_URL=https://your.domain deploy/deploy.sh --apply --step deploy`.
 4. First boot takes a little longer (database creation + 19 migrations). `curl <url>/api/health` should answer
    `{"ok":true,"data":{"status":"ok"}}`.
 
@@ -121,7 +121,7 @@ is set, `SALES0_PUBLIC_BASE_URL` is https, a worker token is set, `SALES0_LINKED
 ### Zer0 sign-in (one Google login for every agent)
 
 Off by default. To switch it on: register client `sales0` in Zer0 with redirect URI
-`https://sales0.smalltech.in/auth/zer0/callback` (plus the run.app URL's `/auth/zer0/callback` if people use it), run
+`https://sales0.smalltech.in/auth/zer0/callback`, run
 `SALES0_ZER0_CLIENT_SECRET=<value> bash deploy/deploy.sh --apply --step secrets`, then set `ZER0_ISSUER` in
 `deploy/deploy.sh` to Zer0's public URL and deploy. The login page then offers only "Sign in with Google"; existing
 people keep their account and Gmail connection (matched by e-mail). Break-glass: `LEGACY_LOGIN=true`. Later, when Zer0
@@ -143,7 +143,7 @@ always sends `X-Zer0-Identity` to `/mcp`, set `REQUIRE_IDENTITY=true`. See [zer0
 
 ```bash
 uv sync                                   # needs Python 3.12, uv and Google Chrome
-export SALES0_WORKER_SERVER_URL=https://sales0-870371939888.us-central1.run.app
+export SALES0_WORKER_SERVER_URL=https://sales0.smalltech.in
 export SALES0_WORKER_TOKEN=...            # an admin reads it from Secret Manager (sales0-worker-token) and shares it securely
 # optional: SALES0_DATA_DIR=<folder for this laptop's LinkedIn Chrome profile>; SALES0_WORKER_NAME=<your name>
 uv run sales0 worker --connect            # once: Chrome opens on LinkedIn; log in and finish 2FA
@@ -157,7 +157,7 @@ The worker needs the sales0 checkout, Google Chrome and a one-time LinkedIn logi
 hosted one):
 
 ```
-SALES0_WORKER_SERVER_URL=https://sales0-870371939888.us-central1.run.app
+SALES0_WORKER_SERVER_URL=https://sales0.smalltech.in
 SALES0_WORKER_TOKEN=<gcloud secrets versions access latest --secret sales0-worker-token --project ai-agent-boilerplate0>
 # optional: SALES0_WORKER_NAME=sai-macbook  SALES0_DATA_DIR=<where the LinkedIn Chrome profile should live>
 ```
@@ -226,7 +226,7 @@ against production (`GET /api/worker/export/manifest` and `/export/batch`, hoste
 `SALES0_WORKER_TOKEN`, constant-time compare; PostgreSQL transactions are `SET TRANSACTION READ ONLY`).
 
 ```bash
-export SALES0_WORKER_SERVER_URL=https://...run.app SALES0_WORKER_TOKEN=...      # same two variables as push-data
+export SALES0_WORKER_SERVER_URL=https://sales0.smalltech.in SALES0_WORKER_TOKEN=...      # same two variables as push-data
 uv run sales0 pull-data --out data/pulled/sales0.db [--tables a,b] [--force]    # refuses to overwrite without --force
 data/pulled/run.sh                                                              # the app on http://127.0.0.1:8780
 ```
@@ -269,7 +269,7 @@ Gmail needs a **Web application** OAuth client (the Desktop type only allows loo
 console for the project that owns the OAuth consent screen:
 
 1. Credentials -> Create credentials -> OAuth client ID -> **Web application**.
-2. Authorised redirect URI, exactly: `https://sales0-870371939888.us-central1.run.app/oauth/google/callback`
+2. Authorised redirect URI, exactly: `https://sales0.smalltech.in/oauth/google/callback`
    (it must equal `SALES0_PUBLIC_BASE_URL` + `/oauth/google/callback`; no trailing slash).
 3. Download the JSON to `data/google_client_secret.json` (gitignored) and make it the secret:
    `deploy/deploy.sh --apply --step secrets` (creates `sales0-google-client-secret` if missing). To replace it later:
