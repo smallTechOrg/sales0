@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from html import unescape
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -122,3 +123,26 @@ def test_compose_research_button_saves_a_prospect_version(web: TestClient) -> No
 def test_compose_research_without_a_prospect_is_unchanged(web: TestClient) -> None:
     resp = web.post("/outreach/research", headers=HX, data={"company": "Acme Logistics", "website": ""})
     assert resp.status_code == 200 and 'name="brief_id"' in resp.text
+
+
+def test_without_web_search_the_card_says_so_and_research_still_runs(
+    web: TestClient, llm: FakeLLMClient, web_search_on: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An OpenAI-compatible provider (e.g. router0 set by the deployment) has no web search: no error, a note."""
+    from sales0.config import reset_settings
+    from sales0.llm import reset_llm_client
+
+    monkeypatch.setenv("SALES0_LLM_BASE_URL", "https://api.router0.example/v1")
+    monkeypatch.setenv("SALES0_LLM_API_KEY", "r0-sk-test")
+    reset_settings()
+    reset_llm_client()
+    llm.supports_web_search = False  # type: ignore[attr-defined]
+    pid = make_prospect()
+    page = web.get(f"/pipeline/prospects/{pid}").text
+    assert 'id="research-no-web-search"' in page and "a short web search" not in page
+    resp = web.post(f"/pipeline/prospects/{pid}/research", headers=HX)
+    assert resp.status_code == 200, resp.text
+    assert "version 1" in resp.text
+    assert not any(r.server_tools for r in llm.requests)
+    reset_settings()
+    reset_llm_client()

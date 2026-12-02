@@ -94,7 +94,8 @@ TEST_ENV = {
     "SALES0_ALLOW_TESTSERVER_HOST": "true",
 }
 _CLEARED_ENV = ("SALES0_LOG_FILE", "SALES0_HOST", "SALES0_MCP_TOKEN", "SALES0_ZER0_ISSUER",
-                "SALES0_ZER0_CLIENT_ID", "SALES0_ZER0_CLIENT_SECRET", "SALES0_ZER0_TENANT")
+                "SALES0_ZER0_CLIENT_ID", "SALES0_ZER0_CLIENT_SECRET", "SALES0_ZER0_TENANT",
+                "SALES0_LLM_BASE_URL", "SALES0_LLM_API_KEY")
 
 # ----------------------------------------------------------------------- port isolation
 # The user's own sales0. Tests never connect to it (socket guard) and never default to it.

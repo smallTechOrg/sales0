@@ -400,9 +400,11 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 
 | Variable | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `SALES0_ANTHROPIC_API_KEY` | secret | (secret) | Anthropic API key for triage, research, drafting and the digest summary. Required to start the server. |
+| `SALES0_ANTHROPIC_API_KEY` | secret | (secret) | Anthropic API key for triage, research, drafting and the digest summary. Required to start the server unless `SALES0_LLM_BASE_URL` and `SALES0_LLM_API_KEY` are set. |
 | `SALES0_ANTHROPIC_WORKSPACE_ID` | str | unset | Only when the key is not scoped to a workspace: sent as the `anthropic-workspace-id` header. |
 | `SALES0_LLM_MODEL` | str | `claude-haiku-5-5` | Model slug used for every LLM call. |
+| `SALES0_LLM_BASE_URL` | str | empty | OpenAI-compatible endpoint set by the deployment (e.g. router0, `https://api.router0.smalltech.in/v1`). With `SALES0_LLM_API_KEY` and `SALES0_LLM_MODEL` it is the AI provider, ahead of the AI settings page (then read-only); every model the app uses is sent through it by name and priced with the `*_PRICE_*` settings. Prospect research then has no web search. Empty = the AI settings page decides. |
+| `SALES0_LLM_API_KEY` | secret | (secret) | Key for `SALES0_LLM_BASE_URL` (hosted: Secret Manager `sales0-router0-api-key`). |
 | `SALES0_LLM_MAX_OUTPUT_TOKENS` | int | `900` | Max output tokens per LLM call. |
 | `SALES0_LLM_TIMEOUT_S` | float | `30.0` | Per-call LLM timeout in seconds. |
 | `SALES0_LLM_MAX_RETRIES` | int | `3` | Retries on transient LLM errors. |
@@ -455,11 +457,11 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_RESEARCH_ALLOW_PRIVATE_HOSTS` | str | empty | Test only: hosts the research fetcher may reach although private. Ignored unless `SALES0_LINKEDIN_MODE=fixture`. |
 | `SALES0_RESEARCH_SYNTHESIS` | bool | `True` | The final research brief (typed company profile, enquiry analysis, evidence-backed facts, gaps, completeness) is written by `SALES0_RESEARCH_MODEL`; the website reading and web search stay on the default model. `false` = the single-model flow of before. |
 | `SALES0_RESEARCH_MODEL` | str | `claude-sonnet-5-5` | Model for the final research brief only (Sonnet class). Priced with the two `SALES0_RESEARCH_PRICE_*` settings below. |
-| `SALES0_RESEARCH_PRICE_INPUT_USD_PER_MTOK` | float | `3.0` | Input price (USD per 1M tokens) of the research model, used for the spend estimate. Check it against current pricing. |
-| `SALES0_RESEARCH_PRICE_OUTPUT_USD_PER_MTOK` | float | `15.0` | Output price (USD per 1M tokens) of the research model, used for the spend estimate. Check it against current pricing. |
+| `SALES0_RESEARCH_PRICE_INPUT_USD_PER_MTOK` | float | `2.0` | Input price (USD per 1M tokens) of the research model, used for the spend estimate. Check it against current pricing. |
+| `SALES0_RESEARCH_PRICE_OUTPUT_USD_PER_MTOK` | float | `10.0` | Output price (USD per 1M tokens) of the research model, used for the spend estimate. Check it against current pricing. |
 | `SALES0_KEYWORD_IDEAS_MODEL` | str | `claude-opus-5-5` | Model for the Keywords page's AI suggestions (Opus class): one call over winning posts, noise posts and keyword performance. |
-| `SALES0_KEYWORD_IDEAS_PRICE_INPUT_USD_PER_MTOK` | float | `5.0` | Input price (USD per 1M tokens) of the keyword-ideas model, for the spend estimate. Check it against current pricing. |
-| `SALES0_KEYWORD_IDEAS_PRICE_OUTPUT_USD_PER_MTOK` | float | `25.0` | Output price (USD per 1M tokens) of the keyword-ideas model, for the spend estimate. Check it against current pricing. |
+| `SALES0_KEYWORD_IDEAS_PRICE_INPUT_USD_PER_MTOK` | float | `4.0` | Input price (USD per 1M tokens) of the keyword-ideas model, for the spend estimate. Check it against current pricing. |
+| `SALES0_KEYWORD_IDEAS_PRICE_OUTPUT_USD_PER_MTOK` | float | `20.0` | Output price (USD per 1M tokens) of the keyword-ideas model, for the spend estimate. Check it against current pricing. |
 | `SALES0_KEYWORD_IDEAS_MAX_TOKENS` | int | `4000` | Output cap of the keyword-ideas call. |
 | `SALES0_RESEARCH_SYNTHESIS_MAX_TOKENS` | int | `4000` | Output cap of the final research-brief call. |
 | `SALES0_RESEARCH_BULK_CHUNK` | int | `5` | Companies researched per click of "Research selected" on the Companies page (hosted: also bounded by the action budget). |

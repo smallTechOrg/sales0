@@ -21,7 +21,7 @@ from sales0.db.models import AiProviderConfig, TeamMember
 from sales0.db.models.ai_provider import AI_PROVIDER_ROW_ID, AI_PROVIDERS
 from sales0.errors import DomainError
 from sales0.llm import LLMError, StructuredRequest, build_client, reset_llm_client
-from sales0.llm.provider import ProviderConfig, from_row, server_config
+from sales0.llm.provider import ProviderConfig, deployment_config, from_row, managed_by_deployment, server_config
 from sales0.logging import get_logger
 
 log = get_logger("sales0.ai_settings")
@@ -54,6 +54,9 @@ class SettingsView:
     updated_by: str | None
     server_model: str
     server_key_present: bool
+    # SALES0_LLM_*: the deployment sets the provider; the page shows it and cannot change it.
+    managed_by_deployment: bool = False
+    deployment: ProviderConfig | None = None
 
 
 def _row(db: Session) -> AiProviderConfig | None:
@@ -80,7 +83,19 @@ def view(db: Session) -> SettingsView:
         updated_by=who.name if who is not None else None,
         server_model=s.llm_model,
         server_key_present=s.api_key_present,
+        managed_by_deployment=s.llm_from_deployment,
+        deployment=deployment_config(s),
     )
+
+
+MANAGED_MESSAGE = ("The AI provider is set by the deployment (SALES0_LLM_BASE_URL, SALES0_LLM_API_KEY, SALES0_LLM_MODEL), "
+                   "so it cannot be changed here. Change or unset those settings and redeploy.")
+
+
+def ensure_editable() -> None:
+    """Refuse a save while the deployment decides the provider (409)."""
+    if managed_by_deployment():
+        raise DomainError("ai_settings_managed", MANAGED_MESSAGE, 409)
 
 
 def clean_url(raw: str) -> str:
@@ -149,6 +164,7 @@ def config_from_form(db: Session, form: dict[str, Any]) -> ProviderConfig:
 
 def save(db: Session, form: dict[str, Any], admin: TeamMember) -> ProviderConfig:
     """Validate and store the form; the new provider is used straight away (other instances within 30 s)."""
+    ensure_editable()
     cfg = config_from_form(db, form)
     row = _row(db)
     if row is None:
@@ -237,4 +253,4 @@ def run_test(cfg: ProviderConfig, *, client: Any = None) -> TestResult:
     return TestResult(all(s.ok for s in steps), label, model, tuple(steps))
 
 
-__all__ = ["PRESETS", "SettingsView", "TestResult", "TestStep", "clean_url", "config_from_form", "run_test", "save", "view"]
+__all__ = ["MANAGED_MESSAGE", "PRESETS", "SettingsView", "ensure_editable", "TestResult", "TestStep", "clean_url", "config_from_form", "run_test", "save", "view"]

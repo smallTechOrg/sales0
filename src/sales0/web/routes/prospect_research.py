@@ -58,6 +58,8 @@ def research_ctx(db: Session, prospect_id: int, member: TeamMember | None) -> di
         "notes": notes_service.list_notes(db, prospect_id, member),
         "li_status": linkedin_page.status_for(db, prospect_id, b.company_linkedin_url),
         "web_search_on": get_settings().research_web_search and _web_search_supported(),
+        # Web search is wanted but the AI provider in use (an OpenAI-compatible one, e.g. router0) has none.
+        "web_search_unsupported": get_settings().research_web_search and not _web_search_supported(),
         "has_website": bool(b.website),
         "sheet_notes": _sheet_notes(db, prospect_id),
     }

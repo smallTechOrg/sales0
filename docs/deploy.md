@@ -106,7 +106,8 @@ Set by the image / `deploy.sh` (nothing to do by hand):
 | `SALES0_MCP_TOKEN` | secret `sales0-mcp-token` | bearer token of the read-only `POST /mcp` endpoint Zer0 calls (see [mcp.md](mcp.md)); empty = disabled |
 | `SALES0_ZER0_ISSUER`, `SALES0_ZER0_TENANT`, `SALES0_ZER0_CLIENT_ID` | env (`deploy.sh`: `ZER0_ISSUER`=https://zer0.smalltech.in, `ZER0_TENANT`=smalltech, `ZER0_CLIENT_ID`=sales0; always set) | Zer0 identity ([zer0-identity.md](zer0-identity.md)): the only login, and every MCP `tools/call` needs `X-Zer0-Identity` |
 | `SALES0_ZER0_CLIENT_SECRET` | secret `sales0-zer0-client-secret` (created by `--step secrets` when `SALES0_ZER0_CLIENT_SECRET` is in the environment; always mounted) | OIDC client secret for "Sign in with Google" via Zer0 |
-| `SALES0_ANTHROPIC_API_KEY`, `SALES0_ANTHROPIC_WORKSPACE_ID` | secrets | Haiku (`claude-haiku-5-5` only) |
+| `SALES0_ANTHROPIC_API_KEY`, `SALES0_ANTHROPIC_WORKSPACE_ID` | secrets | Anthropic directly; not needed once router0 is set (below) |
+| `SALES0_LLM_API_KEY`, `SALES0_LLM_BASE_URL` | secret `sales0-router0-api-key`, env `https://api.router0.smalltech.in/v1` (`deploy.sh`: `LLM_SECRET`, `LLM_BASE_URL`), **both set only when that secret has an enabled version** | the AI provider, set by the deployment: router0, smallTech's OpenAI-compatible gateway (see "AI provider: router0" below) |
 | Google OAuth client JSON | secret `sales0-google-client-secret` (file mount) | per-member Gmail OAuth |
 
 Optional: `SALES0_ADMIN_EMAIL` / `SALES0_ADMIN_NAME` (first admin; default `admin@smalltech.in`),
@@ -118,6 +119,26 @@ The app **refuses to boot** in hosted mode (clear message, exit code 2) unless: 
 is set, `SALES0_PUBLIC_BASE_URL` is https, a worker token is set, `SALES0_LINKEDIN_MODE` is `live`, and all four
 `SALES0_ZER0_ISSUER` / `_TENANT` / `_CLIENT_ID` / `_CLIENT_SECRET` are set ("Sign in with Google" via Zer0 is the only
 login; there is no password login and no fallback). Open mode is impossible.
+
+### AI provider: router0
+
+The AI goes through router0 (`https://api.router0.smalltech.in/v1`), smallTech's OpenAI-compatible LLM gateway, not to
+Anthropic directly. With `SALES0_LLM_BASE_URL`, `SALES0_LLM_API_KEY` and `SALES0_LLM_MODEL` (default `claude-haiku-5-5`)
+all set, that endpoint is the provider for every request:
+
+- Every model the app uses is sent by its own name: `SALES0_LLM_MODEL` for triage, drafting and the rest,
+  `SALES0_RESEARCH_MODEL` (`claude-sonnet-5-5`) for the research brief, `SALES0_KEYWORD_IDEAS_MODEL` (`claude-opus-5-5`)
+  for keyword ideas. Each call is priced with that model's `SALES0_*_PRICE_*` settings (list prices: Haiku 5.5
+  $0.10 / $0.50, Sonnet 5.5 $2 / $10, Opus 5.5 $4 / $20 per million tokens), so the Costs page and the monthly spend
+  cap keep working. Prompt caching is not used on this path.
+- The AI settings page shows "Set by the deployment" read-only (with a Test button) and refuses to save.
+- Prospect research has no web search (an Anthropic server tool): it uses the website, LinkedIn and our records, and
+  the Research card says so. This was an explicit decision when switching.
+- The Anthropic key is not needed to boot.
+
+The key lives in Secret Manager `sales0-router0-api-key` (accessor: `sales0-run@` only; created from a router0 service
+token). `deploy.sh` mounts it and sets the base URL only when that secret has an enabled version; disable its versions
+and deploy again to go back to the AI settings page / Anthropic. Unset, nothing changes.
 
 ### Zer0 sign-in (one Google login for every agent)
 

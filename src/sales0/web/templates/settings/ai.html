@@ -34,17 +34,22 @@
     <section class="card" aria-labelledby="ai-current-title">
       <div class="card__header"><h2 id="ai-current-title">In use now</h2></div>
       <div class="card__body">
-        {% if current.provider == "openai" %}
+        {% if current.managed_by_deployment %}
+          <p id="ai-current">Set by the deployment: OpenAI-compatible <code>{{ current.deployment.base_url }}</code>, model <code>{{ current.deployment.model }}</code>; research and keyword ideas use their own models (<code>{{ current.deployment.research_model }}</code> for research). Key: from the deployment (not shown).</p>
+          <p class="muted" id="ai-managed">This deployment sets the AI provider with <code>SALES0_LLM_BASE_URL</code>, <code>SALES0_LLM_API_KEY</code> and <code>SALES0_LLM_MODEL</code>, so it cannot be changed on this page; anything saved here is ignored while they are set. Costs use the <code>SALES0_*_PRICE_*</code> settings of each model. Prospect research runs without web search with this provider: it uses the website, LinkedIn and your records.</p>
+          <form method="post" action="/settings/ai/test" class="row"><button class="btn" type="submit" id="ai-test">Test</button></form>
+        {% elif current.provider == "openai" %}
           <p id="ai-current">OpenAI-compatible: <code>{{ current.base_url }}</code>, model <code>{{ current.model }}</code>{% if current.research_model %} (research model <code>{{ current.research_model }}</code>){% endif %}.
             Key: {% if current.key_unreadable %}<span class="badge badge--low">stored but unreadable - enter it again</span>{% elif current.key_stored %}stored {{ current.key_hint }}{% else %}none{% endif %}.</p>
         {% else %}
           <p id="ai-current">Anthropic, from the server settings: model <code>{{ current.server_model }}</code>, key {{ "present" if current.server_key_present else "MISSING (SALES0_ANTHROPIC_API_KEY)" }}.</p>
         {% endif %}
-        {% if current.updated_at %}<p class="muted">Last changed {{ current.updated_at|localdt }}{% if current.updated_by %} by {{ current.updated_by }}{% endif %}.</p>{% endif %}
+        {% if current.updated_at and not current.managed_by_deployment %}<p class="muted">Last changed {{ current.updated_at|localdt }}{% if current.updated_by %} by {{ current.updated_by }}{% endif %}.</p>{% endif %}
         <p class="muted">When the AI does not answer, every page shows a banner saying why, and the work it could not do is listed on the <a href="/health">Health page</a> so you can finish it by hand.</p>
       </div>
     </section>
 
+    {% if not current.managed_by_deployment %}
     <section class="card" aria-labelledby="ai-form-title">
       <div class="card__header"><h2 id="ai-form-title">Provider</h2></div>
       <div class="card__body">
@@ -80,5 +85,6 @@
         </form>
       </div>
     </section>
+    {% endif %}
   </div>
 {% endblock %}

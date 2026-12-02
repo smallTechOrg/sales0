@@ -9,7 +9,9 @@ On the prospect page (`/pipeline/prospects/{id}`), three cards next to the timel
 1. **Research** - button "Research" (re-run: "Re-run research"). One press = one AI run = one new **version** of the
    prospect's research brief. Sources: (1) the company website (bounded ReAct loop, SSRF-guarded `SafeFetcher`), (2) our
    own data (enquiries / post text, author headlines, contacts + titles, sheet row, our notes) passed as quoted records,
-   (3) the LinkedIn company page text fetched earlier by the laptop worker, (4) Anthropic server-side web search.
+   (3) the LinkedIn company page text fetched earlier by the laptop worker, (4) Anthropic server-side web search, only when the provider in use is Anthropic: with an OpenAI-compatible provider
+   (production: router0, set by the deployment) research runs without it, without an error, and the Research card's
+   info tip says "No web search" (`#research-no-web-search`).
    Shows the current version (what they do, size, fit, AI-training needs, hooks), its **sources** (chips Website /
    LinkedIn / Web / Our data), who/when, cost, web-search count, an **Edit research** form (saving = a new version marked
    human-edited) and the **history** (every version, who/when, AI vs edited).

@@ -33,6 +33,11 @@ BUCKET="${BUCKET:-sales0-files}"   # outreach attachments (deck PDFs), SALES0_AT
 ZER0_ISSUER="${ZER0_ISSUER:-https://zer0.smalltech.in}"
 ZER0_TENANT="${ZER0_TENANT:-smalltech}"
 ZER0_CLIENT_ID="${ZER0_CLIENT_ID:-sales0}"
+# AI provider set by the deployment (docs/deploy.md "AI provider: router0"): once Secret Manager secret
+# sales0-router0-api-key has an enabled version, the service gets SALES0_LLM_API_KEY from it plus SALES0_LLM_BASE_URL,
+# and uses router0 (an OpenAI-compatible gateway) with SALES0_LLM_MODEL (default claude-haiku-5-5) for everything.
+LLM_BASE_URL="${LLM_BASE_URL:-https://api.router0.smalltech.in/v1}"
+LLM_SECRET="${LLM_SECRET:-sales0-router0-api-key}"
 
 APPLY=0
 STEPS=()
@@ -119,6 +124,11 @@ step_deploy() {
   # offline). Deleting the secret and deploying again removes the variable (--set-secrets replaces the whole set).
   local prev_secret="\$(gcloud secrets versions describe latest --secret sales0-secret-key-previous --project $PROJECT --format='value(state)' 2>/dev/null | grep -qx ENABLED && echo ,SALES0_SECRET_KEY_PREVIOUS=sales0-secret-key-previous:latest)"
   note "SALES0_SECRET_KEY_PREVIOUS is mounted from sales0-secret-key-previous only if that secret exists (key rotation)"
+  # router0: decided when the command runs, like the key above (a dry run stays offline). The secret's value is never read.
+  local llm_on="gcloud secrets versions list $LLM_SECRET --project $PROJECT --filter=state=ENABLED --limit 1 --format='value(name)' 2>/dev/null | grep -q ."
+  local llm_secret="\$($llm_on && echo ,SALES0_LLM_API_KEY=$LLM_SECRET:latest)"
+  local llm_env="\$($llm_on && echo ,SALES0_LLM_BASE_URL=$LLM_BASE_URL)"
+  note "SALES0_LLM_API_KEY ($LLM_SECRET) and SALES0_LLM_BASE_URL=$LLM_BASE_URL are set only if $LLM_SECRET has an enabled version (then the app uses router0)"
   note "Zer0 sign-in (issuer $ZER0_ISSUER, tenant $ZER0_TENANT, client $ZER0_CLIENT_ID); $PUBLIC_URL/auth/zer0/callback must be registered in Zer0"
   note "step: deploy (Cloud Build from ./Dockerfile into Artifact Registry repo cloud-run-source-deploy, then Cloud Run)"
   note "Direct VPC egress to the private Cloud SQL IP, same as glitch-api: --network/--subnet default, private-ranges-only"
@@ -127,8 +137,8 @@ step_deploy() {
     --allow-unauthenticated --no-default-url --port 8080 \\
     --min-instances 0 --max-instances 1 --timeout 900 --concurrency 10 --cpu 1 --memory 1Gi --cpu-boost \\
     --network default --subnet default --vpc-egress private-ranges-only \\
-    --set-env-vars SALES0_MODE=hosted,SALES0_DB_HOST=$DB_HOST,SALES0_DB_NAME=$DB_NAME,SALES0_DB_USER=$DB_USER,SALES0_DB_SSLMODE=require,SALES0_PUBLIC_BASE_URL=$PUBLIC_URL,SALES0_ALLOWED_HOSTS=sales0.smalltech.in,SALES0_GOOGLE_CLIENT_SECRET_PATH=/secrets/google/google_client_secret.json,SALES0_ATTACHMENTS_BUCKET=$BUCKET,SALES0_SHEET_CLIENT_SOURCING_ID=1xUdfMXUKFRNd3RXTq-PAynlbFqyI5sfWUtEHDtlw3ag$zer0_env \\
-    --set-secrets SALES0_DB_PASSWORD=sales0-db-password:latest,SALES0_SECRET_KEY=sales0-secret-key:latest,SALES0_WORKER_TOKEN=sales0-worker-token:latest,SALES0_MCP_TOKEN=sales0-mcp-token:latest,SALES0_ANTHROPIC_API_KEY=sales0-anthropic-api-key:latest,SALES0_ANTHROPIC_WORKSPACE_ID=sales0-anthropic-workspace-id:latest,/secrets/google/google_client_secret.json=sales0-google-client-secret:latest$zer0_secret$prev_secret"
+    --set-env-vars SALES0_MODE=hosted,SALES0_DB_HOST=$DB_HOST,SALES0_DB_NAME=$DB_NAME,SALES0_DB_USER=$DB_USER,SALES0_DB_SSLMODE=require,SALES0_PUBLIC_BASE_URL=$PUBLIC_URL,SALES0_ALLOWED_HOSTS=sales0.smalltech.in,SALES0_GOOGLE_CLIENT_SECRET_PATH=/secrets/google/google_client_secret.json,SALES0_ATTACHMENTS_BUCKET=$BUCKET,SALES0_SHEET_CLIENT_SOURCING_ID=1xUdfMXUKFRNd3RXTq-PAynlbFqyI5sfWUtEHDtlw3ag$zer0_env$llm_env \\
+    --set-secrets SALES0_DB_PASSWORD=sales0-db-password:latest,SALES0_SECRET_KEY=sales0-secret-key:latest,SALES0_WORKER_TOKEN=sales0-worker-token:latest,SALES0_MCP_TOKEN=sales0-mcp-token:latest,SALES0_ANTHROPIC_API_KEY=sales0-anthropic-api-key:latest,SALES0_ANTHROPIC_WORKSPACE_ID=sales0-anthropic-workspace-id:latest,/secrets/google/google_client_secret.json=sales0-google-client-secret:latest$zer0_secret$prev_secret$llm_secret"
 }
 
 step_verify() {

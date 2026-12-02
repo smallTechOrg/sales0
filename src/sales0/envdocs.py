@@ -20,9 +20,11 @@ START = "<!-- env-docs:start -->"
 END = "<!-- env-docs:end -->"
 
 HELP: dict[str, str] = {
-    "anthropic_api_key": "Anthropic API key for triage, research, drafting and the digest summary. Required to start the server.",
+    "anthropic_api_key": "Anthropic API key for triage, research, drafting and the digest summary. Required to start the server unless `SALES0_LLM_BASE_URL` and `SALES0_LLM_API_KEY` are set.",
     "anthropic_workspace_id": "Only when the key is not scoped to a workspace: sent as the `anthropic-workspace-id` header.",
     "llm_model": "Model slug used for every LLM call.",
+    "llm_base_url": "OpenAI-compatible endpoint set by the deployment (e.g. router0, `https://api.router0.smalltech.in/v1`). With `SALES0_LLM_API_KEY` and `SALES0_LLM_MODEL` it is the AI provider, ahead of the AI settings page (then read-only); every model the app uses is sent through it by name and priced with the `*_PRICE_*` settings. Prospect research then has no web search. Empty = the AI settings page decides.",
+    "llm_api_key": "Key for `SALES0_LLM_BASE_URL` (hosted: Secret Manager `sales0-router0-api-key`).",
     "llm_max_output_tokens": "Max output tokens per LLM call.",
     "llm_timeout_s": "Per-call LLM timeout in seconds.",
     "llm_max_retries": "Retries on transient LLM errors.",
