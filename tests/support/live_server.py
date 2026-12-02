@@ -8,7 +8,7 @@
   ``SALES0_PORT`` to a dead port and every inherited ``SALES0_*`` is dropped),
   ``SALES0_LINKEDIN_MODE=fixture``, temp DB/data dir, JSON logs to ``SALES0_LOG_FILE``,
   fast test pacing, and (Phase 1.1) both safety cool-downs 0 and the bundled Chromium
-  channel. ``extra_env`` overrides any of them. The Anthropic key is NOT passed here: the
+  channel. ``extra_env`` overrides any of them. The router0 key is NOT passed here: the
   child reads the repo-root ``.env`` itself, like the real command does.
 * Port 8765 is the user's own sales0: the harness refuses it outright.
 * ``restart()`` keeps the DB and data dir (state-survival check). ``stop()`` always kills

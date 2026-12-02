@@ -16,10 +16,10 @@ permissions:
 env:
   UV_FROZEN: "1" # uv.lock is committed; never re-resolve in CI
   SALES0_TEST_LLM_STRICT: "1" # a llm-marked test module without a recorded cassette FAILS (never silently skips)
-  # llm-marked integration tests REPLAY recorded cassettes (tests/fixtures/llm_cassettes, no key, no
-  # network); only re-recording (scripts/record_llm_cassettes.sh) needs a real key. Push/PR jobs still set an
-  # obviously fake key (settings validation); it is never sent anywhere.
-  CI_FAKE_ANTHROPIC_KEY: ci-placeholder-not-a-real-key
+  # llm-marked integration tests REPLAY recorded router0 cassettes (tests/fixtures/llm_cassettes, no key, no
+  # network); only re-recording (scripts/record_llm_cassettes.sh) needs sales0's real router0 key. Push/PR jobs
+  # still set an obviously fake key (settings validation); it is never sent anywhere.
+  CI_FAKE_LLM_KEY: ci-placeholder-not-a-real-key
 
 jobs:
   lint:
@@ -78,7 +78,7 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Integration tests (no real LLM)
         env:
-          SALES0_ANTHROPIC_API_KEY: ${{ env.CI_FAKE_ANTHROPIC_KEY }}
+          SALES0_LLM_API_KEY: ${{ env.CI_FAKE_LLM_KEY }}
           SHARD_PATHS: ${{ matrix.shard.paths }}
         run: |
           if [ "$SHARD_PATHS" = "REST" ]; then
@@ -92,8 +92,8 @@ jobs:
           fi
 
   # Every test under tests/e2e carries the `llm` marker (tests/e2e/conftest.py) because the
-  # journeys call a real model. CI holds no LLM key (the Anthropic repository secrets were deleted
-  # 2026-12; hosted sales0 uses router0), so this job only checks that the suite collects.
+  # journeys call a real model. CI holds no LLM key (sales0's router0 key lives only in Secret
+  # Manager), so this job only checks that the suite collects.
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -109,7 +109,7 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: E2E collection smoke (no key, no LLM)
         env:
-          SALES0_ANTHROPIC_API_KEY: ${{ env.CI_FAKE_ANTHROPIC_KEY }}
+          SALES0_LLM_API_KEY: ${{ env.CI_FAKE_LLM_KEY }}
         run: uv run pytest tests/e2e --collect-only -q
   # TODO(deploy): tests/conftest.py on feature/sales0-deploy (not pushed, not in this branch)
   # adds the per-test PostgreSQL database harness driven by SALES0_TEST_POSTGRES_URL. Until
@@ -147,5 +147,5 @@ jobs:
       - name: Integration tests on PostgreSQL (no real LLM)
         env:
           SALES0_TEST_POSTGRES_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/postgres
-          SALES0_ANTHROPIC_API_KEY: ${{ env.CI_FAKE_ANTHROPIC_KEY }}
+          SALES0_LLM_API_KEY: ${{ env.CI_FAKE_LLM_KEY }}
         run: uv run pytest tests/integration -q -n auto

@@ -244,7 +244,7 @@ def test_startup_refuses_public_host_without_zer0_sign_in(db_url: str, monkeypat
     from sales0.config import StartupError, check_startup, get_settings, reset_settings
     from tests.support.fake_zer0 import set_zer0_env
 
-    monkeypatch.setenv("SALES0_ANTHROPIC_API_KEY", "k-test")
+    monkeypatch.setenv("SALES0_LLM_API_KEY", "k-test")
     reset_settings()
     public = get_settings().model_copy(update={"host": "0.0.0.0"})
     with pytest.raises(StartupError, match="SALES0_ZER0_ISSUER"):

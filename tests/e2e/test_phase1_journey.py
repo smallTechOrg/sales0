@@ -297,7 +297,7 @@ def test_phase1_journey_setup_connect_run_triage_decide_search_restart(real_llm_
     assert len(ok_calls) >= 9
     assert all(c.get("input_tokens", 0) > 0 and c.get("cost_usd", 0) > 0 for c in ok_calls)
     assert any(e.get("event") == "http_request" and e.get("path") == "/inbox/decide" for e in server.log_events())
-    key = get_settings().anthropic_api_key
+    key = get_settings().llm_api_key
     if key is not None and key.get_secret_value() in log_text:
-        pytest.fail("the Anthropic API key leaked into the server log")
+        pytest.fail("the router0 API key leaked into the server log")
     assert_server_logs_clean(server)  # never the li_at cookie value

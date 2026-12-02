@@ -205,7 +205,7 @@ def test_summary_setting_off_or_with_summary_false_makes_no_call(db: Session, mo
 
 
 def test_no_api_key_skips_the_summary_without_error(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    keyless = get_settings().model_copy(update={"anthropic_api_key": None})
+    keyless = get_settings().model_copy(update={"llm_api_key": None})
     monkeypatch.setattr(dg, "get_settings", lambda: keyless)
     assert keyless.api_key_present is False
     view = dg.generate_digest(db, now=NOW, with_summary=True)

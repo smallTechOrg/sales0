@@ -1,227 +1,193 @@
 {
  "entries": [
   {
-   "key": "a4f90d07d3a7929dee049259",
+   "key": "b305ee96f694a93692f63c6b",
    "loose": "ec39df55ac4817756df4b3e3",
    "lport": null,
-   "message": {
-    "_request_id": "req_011CgWhaE84W5GifwQwrGddU",
-    "container": null,
-    "content": [
-     {
-      "citations": null,
-      "text": "OK",
-      "type": "text"
-     }
-    ],
-    "diagnostics": null,
-    "id": "msg_011CgWhaEUQBBFXyVkx7rsyS",
-    "model": "claude-haiku-5-5",
-    "role": "assistant",
-    "stop_details": null,
-    "stop_reason": "end_turn",
-    "stop_sequence": null,
-    "type": "message",
-    "usage": {
-     "cache_creation": {
-      "ephemeral_1h_input_tokens": 0,
-      "ephemeral_5m_input_tokens": 0
-     },
-     "cache_creation_input_tokens": 0,
-     "cache_read_input_tokens": 0,
-     "inference_geo": "global",
-     "input_tokens": 14,
-     "output_tokens": 4,
-     "output_tokens_details": {
-      "thinking_tokens": 0
-     },
-     "server_tool_use": null,
-     "service_tier": "standard",
-     "speed": "standard"
-    }
-   },
    "model": "claude-haiku-5-5",
    "preview": "Reply with OK",
+   "response": {
+    "body": {
+     "choices": [
+      {
+       "finish_reason": "stop",
+       "index": 0,
+       "message": {
+        "content": "OK",
+        "role": "assistant"
+       }
+      }
+     ],
+     "created": 1796214122,
+     "id": "chatcmpl-cached-req_01M8VB8SPAPP5JKH4NNVZH4ZG4",
+     "model": "claude-haiku-5-5",
+     "object": "chat.completion",
+     "usage": {
+      "completion_tokens": 4,
+      "prompt_tokens": 14,
+      "total_tokens": 18
+     }
+    },
+    "status": 200
+   },
    "tool": null
   },
   {
-   "key": "8f8b70ed56eeb44d0a4c0eb6",
-   "loose": "cb42e6a68f032e85feb17583",
+   "key": "bc2c835f3230e81147de524f",
+   "loose": "f91b821bd325eada37e70ea3",
    "lport": null,
-   "message": {
-    "_request_id": "req_011CgWhaK4UU59tTURp28oPY",
-    "container": null,
-    "content": [
-     {
-      "caller": {
-       "type": "direct"
-      },
-      "id": "toolu_01Uk2uqd8AMLzxtcCqCb73qH",
-      "input": {
-       "colour": "red",
-       "fruit": "apple"
-      },
-      "name": "record_phrase",
-      "toolset_name": null,
-      "type": "tool_use"
-     }
-    ],
-    "diagnostics": null,
-    "id": "msg_011CgWhaKRZctrrrJS2851Fq",
-    "model": "claude-haiku-5-5",
-    "role": "assistant",
-    "stop_details": null,
-    "stop_reason": "tool_use",
-    "stop_sequence": null,
-    "type": "message",
-    "usage": {
-     "cache_creation": {
-      "ephemeral_1h_input_tokens": 0,
-      "ephemeral_5m_input_tokens": 0
-     },
-     "cache_creation_input_tokens": 0,
-     "cache_read_input_tokens": 0,
-     "inference_geo": "global",
-     "input_tokens": 569,
-     "output_tokens": 57,
-     "output_tokens_details": {
-      "thinking_tokens": 0
-     },
-     "server_tool_use": null,
-     "service_tier": "standard",
-     "speed": "standard"
-    }
-   },
    "model": "claude-haiku-5-5",
    "preview": "Classify the phrase 'red apple': give the colour word and the fruit word.",
+   "response": {
+    "body": {
+     "choices": [
+      {
+       "finish_reason": "tool_calls",
+       "index": 0,
+       "message": {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+         {
+          "function": {
+           "arguments": "{\"colour\": \"red\", \"fruit\": \"apple\"}",
+           "name": "record_phrase"
+          },
+          "id": "tooluse_Vgts09xK5EC33RxFnEKdFX",
+          "type": "function"
+         }
+        ]
+       }
+      }
+     ],
+     "created": 1796214123,
+     "id": "chatcmpl-3730e88d32bc61a4bd39",
+     "model": "claude-haiku-5-5",
+     "object": "chat.completion",
+     "usage": {
+      "completion_tokens": 57,
+      "prompt_tokens": 569,
+      "total_tokens": 626
+     }
+    },
+    "status": 200
+   },
    "tool": "record_phrase"
   },
   {
-   "error": {
-    "body": {
-     "error": {
-      "message": "invalid x-api-key",
-      "type": "authentication_error"
-     },
-     "request_id": "req_011CgWhaSbuSjjKRy6j34ty9",
-     "type": "error"
-    },
-    "message": "Error code: 401 - {'type': 'error', 'error': {'type': 'authentication_error', 'message': 'invalid x-api-key'}, 'request_id': 'req_011CgWhaSbuSjjKRy6j34ty9'}",
-    "status": 401,
-    "type": "AuthenticationError"
-   },
-   "key": "5c3b261cce4b1544d7c9d7f7",
+   "key": "0a0cd50cce0f46a355ac76e9",
    "loose": "8187ae14072992fe547b5b79",
    "lport": null,
    "model": "claude-haiku-5-5",
    "preview": "Reply with OK",
+   "response": {
+    "body": {
+     "error": {
+      "code": "invalid_api_key",
+      "message": "Invalid or revoked router0 token",
+      "param": null,
+      "type": "authentication_error"
+     }
+    },
+    "status": 401
+   },
    "tool": null
   },
   {
-   "error": {
-    "body": {
-     "error": {
-      "message": "model: claude-haiku-does-not-exist-0",
-      "type": "not_found_error"
-     },
-     "request_id": "req_011CgWhaUUmnzAdz14opvasd",
-     "type": "error"
-    },
-    "message": "Error code: 404 - {'type': 'error', 'error': {'type': 'not_found_error', 'message': 'model: claude-haiku-does-not-exist-0'}, 'request_id': 'req_011CgWhaUUmnzAdz14opvasd'}",
-    "status": 404,
-    "type": "NotFoundError"
-   },
-   "key": "e0ad3029874b3c41b068cb12",
+   "key": "511b961ff80e0c67e5459ddd",
    "loose": "ce515031b2a2236011971876",
    "lport": null,
    "model": "claude-haiku-does-not-exist-0",
    "preview": "Reply with OK",
+   "response": {
+    "body": {
+     "error": {
+      "code": "model_not_found",
+      "message": "The model 'claude-haiku-does-not-exist-0' is not available for this organization.",
+      "param": "model",
+      "router0": {
+       "attempts": [],
+       "request_id": "r0-13156210fc0a419d803b69561732b9a0"
+      },
+      "type": "invalid_request_error"
+     }
+    },
+    "status": 404
+   },
    "tool": null
   },
   {
-   "key": "a4f90d07d3a7929dee049259",
+   "key": "b305ee96f694a93692f63c6b",
    "loose": "ec39df55ac4817756df4b3e3",
    "lport": null,
-   "message": {
-    "_request_id": "req_011CgWhabhbQWBEGmtaxsBBx",
-    "container": null,
-    "content": [
-     {
-      "citations": null,
-      "text": "OK",
-      "type": "text"
-     }
-    ],
-    "diagnostics": null,
-    "id": "msg_011CgWhacAsxDPpkrS2s8h2a",
-    "model": "claude-haiku-5-5",
-    "role": "assistant",
-    "stop_details": null,
-    "stop_reason": "end_turn",
-    "stop_sequence": null,
-    "type": "message",
-    "usage": {
-     "cache_creation": {
-      "ephemeral_1h_input_tokens": 0,
-      "ephemeral_5m_input_tokens": 0
-     },
-     "cache_creation_input_tokens": 0,
-     "cache_read_input_tokens": 0,
-     "inference_geo": "global",
-     "input_tokens": 14,
-     "output_tokens": 4,
-     "output_tokens_details": {
-      "thinking_tokens": 0
-     },
-     "server_tool_use": null,
-     "service_tier": "standard",
-     "speed": "standard"
-    }
-   },
    "model": "claude-haiku-5-5",
    "preview": "Reply with OK",
+   "response": {
+    "body": {
+     "choices": [
+      {
+       "finish_reason": "stop",
+       "index": 0,
+       "message": {
+        "content": "OK",
+        "role": "assistant"
+       }
+      }
+     ],
+     "created": 1796214127,
+     "id": "chatcmpl-cached-req_01M8VB8YPJNQN849S0Z051T8R3",
+     "model": "claude-haiku-5-5",
+     "object": "chat.completion",
+     "usage": {
+      "completion_tokens": 4,
+      "prompt_tokens": 14,
+      "total_tokens": 18
+     }
+    },
+    "status": 200
+   },
    "tool": null
   },
   {
-   "error": {
-    "body": {
-     "error": {
-      "message": "invalid x-api-key",
-      "type": "authentication_error"
-     },
-     "request_id": "req_011CgWhaj8pceCDoewYvyMU1",
-     "type": "error"
-    },
-    "message": "Error code: 401 - {'type': 'error', 'error': {'type': 'authentication_error', 'message': 'invalid x-api-key'}, 'request_id': 'req_011CgWhaj8pceCDoewYvyMU1'}",
-    "status": 401,
-    "type": "AuthenticationError"
-   },
-   "key": "5c3b261cce4b1544d7c9d7f7",
+   "key": "0a0cd50cce0f46a355ac76e9",
    "loose": "8187ae14072992fe547b5b79",
    "lport": null,
    "model": "claude-haiku-5-5",
    "preview": "Reply with OK",
+   "response": {
+    "body": {
+     "error": {
+      "code": "invalid_api_key",
+      "message": "Invalid or revoked router0 token",
+      "param": null,
+      "type": "authentication_error"
+     }
+    },
+    "status": 401
+   },
    "tool": null
   },
   {
-   "error": {
-    "body": {
-     "error": {
-      "message": "model: claude-haiku-does-not-exist-0",
-      "type": "not_found_error"
-     },
-     "request_id": "req_011CgWhaoxHm8wDbTu8B6EtP",
-     "type": "error"
-    },
-    "message": "Error code: 404 - {'type': 'error', 'error': {'type': 'not_found_error', 'message': 'model: claude-haiku-does-not-exist-0'}, 'request_id': 'req_011CgWhaoxHm8wDbTu8B6EtP'}",
-    "status": 404,
-    "type": "NotFoundError"
-   },
-   "key": "e0ad3029874b3c41b068cb12",
+   "key": "511b961ff80e0c67e5459ddd",
    "loose": "ce515031b2a2236011971876",
    "lport": null,
    "model": "claude-haiku-does-not-exist-0",
    "preview": "Reply with OK",
+   "response": {
+    "body": {
+     "error": {
+      "code": "model_not_found",
+      "message": "The model 'claude-haiku-does-not-exist-0' is not available for this organization.",
+      "param": "model",
+      "router0": {
+       "attempts": [],
+       "request_id": "r0-9ecf7ff2bf8040e1bcb0029688328687"
+      },
+      "type": "invalid_request_error"
+     }
+    },
+    "status": 404
+   },
    "tool": null
   }
  ]

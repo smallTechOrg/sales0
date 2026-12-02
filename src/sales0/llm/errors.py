@@ -14,17 +14,9 @@ class LLMError(Exception):
 
 
 class LLMAuthError(LLMError):
-    """Anthropic rejected the key (401/403) or the key is missing. Fatal."""
+    """The provider (router0) rejected the key (401/403) or the key is missing. Fatal."""
 
     error_type = "auth"
-
-
-class LLMWorkspaceRequired(LLMAuthError):
-    """The key is an org-level key that needs ``SALES0_ANTHROPIC_WORKSPACE_ID`` (HTTP 400
-    naming ``anthropic-workspace-id``). A subclass of ``LLMAuthError`` so every fatal-auth
-    handler still catches it. Fatal, never retried."""
-
-    error_type = "workspace_required"
 
 
 class LLMModelNotFound(LLMError):

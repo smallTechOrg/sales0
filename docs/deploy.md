@@ -45,7 +45,7 @@ and scraping happens on a laptop running `sales0 worker`.
 |---|---|
 | Cloud SQL role (on the existing instance) | `sales0_app` |
 | Database (created by the app itself at first boot, owned by `sales0_app`) | `sales0` |
-| Secret Manager secrets | `sales0-db-password`, `sales0-secret-key`, `sales0-worker-token`, `sales0-mcp-token`, `sales0-anthropic-api-key`, `sales0-anthropic-workspace-id`, `sales0-google-client-secret`, `sales0-zer0-client-secret` (plus `sales0-secret-key-previous` only while rotating the secret key, section 10a; created by hand, never by `deploy.sh`) |
+| Secret Manager secrets | `sales0-db-password`, `sales0-secret-key`, `sales0-worker-token`, `sales0-mcp-token`, `sales0-router0-api-key`, `sales0-google-client-secret`, `sales0-zer0-client-secret` (plus `sales0-secret-key-previous` only while rotating the secret key, section 10a; created by hand, never by `deploy.sh`) |
 | Runtime service account | `sales0-run@ai-agent-boilerplate0.iam.gserviceaccount.com` (created in the infra repo; `deploy.sh` variable `SA`). The service runs as this account, not the default compute account |
 | IAM | `secretmanager.secretAccessor` for `sales0-run@` on those secrets only |
 | Cloud Storage bucket | `sales0-files` (already created; us-central1, Standard, uniform bucket-level access, public access prevention enforced, default soft delete) - outreach attachments (deck PDFs) |
@@ -68,8 +68,6 @@ Prerequisites on the machine that runs the script: `gcloud` logged in with right
 two values that cannot be generated:
 
 ```bash
-export SALES0_ANTHROPIC_API_KEY=...            # the claude-haiku-5-5 key (same as .env)
-export SALES0_ANTHROPIC_WORKSPACE_ID=...       # same as .env
 export GOOGLE_CLIENT_SECRET_FILE=path/to/google_client_secret.json   # a *Web application* OAuth client (section 6)
 ```
 
@@ -106,7 +104,7 @@ Set by the image / `deploy.sh` (nothing to do by hand):
 | `SALES0_MCP_TOKEN` | secret `sales0-mcp-token` | bearer token of the read-only `POST /mcp` endpoint Zer0 calls (see [mcp.md](mcp.md)); empty = disabled |
 | `SALES0_ZER0_ISSUER`, `SALES0_ZER0_TENANT`, `SALES0_ZER0_CLIENT_ID` | env (`deploy.sh`: `ZER0_ISSUER`=https://zer0.smalltech.in, `ZER0_TENANT`=smalltech, `ZER0_CLIENT_ID`=sales0; always set) | Zer0 identity ([zer0-identity.md](zer0-identity.md)): the only login, and every MCP `tools/call` needs `X-Zer0-Identity` |
 | `SALES0_ZER0_CLIENT_SECRET` | secret `sales0-zer0-client-secret` (created by `--step secrets` when `SALES0_ZER0_CLIENT_SECRET` is in the environment; always mounted) | OIDC client secret for "Sign in with Google" via Zer0 |
-| `SALES0_LLM_API_KEY`, `SALES0_LLM_BASE_URL` | secret `sales0-router0-api-key`, env `https://api.router0.smalltech.in/v1` (`deploy.sh`: `LLM_SECRET`, `LLM_BASE_URL`; always set) | the AI provider: router0, smallTech's OpenAI-compatible gateway (see "AI provider: router0" below). The hosted service has no Anthropic key (`SALES0_ANTHROPIC_*` are for a local run only; the `sales0-anthropic-*` secrets are disabled) |
+| `SALES0_LLM_API_KEY`, `SALES0_LLM_BASE_URL` | secret `sales0-router0-api-key`, env `https://api.router0.smalltech.in/v1` (`deploy.sh`: `LLM_SECRET`, `LLM_BASE_URL`; always set) | the AI provider: router0, smallTech's OpenAI-compatible gateway (see "AI provider: router0" below). |
 | Google OAuth client JSON | secret `sales0-google-client-secret` (file mount) | per-member Gmail OAuth |
 
 Optional: `SALES0_ADMIN_EMAIL` / `SALES0_ADMIN_NAME` (first admin; default `admin@smalltech.in`),
@@ -121,9 +119,10 @@ login; there is no password login and no fallback). Open mode is impossible.
 
 ### AI provider: router0
 
-The AI goes through router0 (`https://api.router0.smalltech.in/v1`), smallTech's OpenAI-compatible LLM gateway, not to
-Anthropic directly. With `SALES0_LLM_BASE_URL`, `SALES0_LLM_API_KEY` and `SALES0_LLM_MODEL` (default `claude-haiku-5-5`)
-all set, that endpoint is the provider for every request:
+Every LLM call, hosted or local, goes through router0 (`https://api.router0.smalltech.in/v1`, the default
+`SALES0_LLM_BASE_URL`), smallTech's OpenAI-compatible LLM gateway; sales0 has no direct Anthropic code (the adapter and
+the `anthropic` SDK were removed 2026-12-02). With sales0's router0 key in `SALES0_LLM_API_KEY` and `SALES0_LLM_MODEL`
+(default `claude-haiku-5-5`), router0 is the provider for every request:
 
 - Every model the app uses is sent by its own name: `SALES0_LLM_MODEL` for triage, drafting and the rest,
   `SALES0_RESEARCH_MODEL` (`claude-sonnet-5-5`) for the research brief, `SALES0_KEYWORD_IDEAS_MODEL` (`claude-opus-5-5`)
@@ -131,13 +130,12 @@ all set, that endpoint is the provider for every request:
   $0.10 / $0.50, Sonnet 5.5 $2 / $10, Opus 5.5 $4 / $20 per million tokens), so the Costs page and the monthly spend
   cap keep working. Prompt caching is not used on this path.
 - The AI settings page shows "Set by the deployment" read-only (with a Test button) and refuses to save.
-- Prospect research has no web search (an Anthropic server tool): it uses the website, LinkedIn and our records, and
-  the Research card says so. This was an explicit decision when switching.
-- The Anthropic key is not needed to boot.
+- Prospect research has no web search (it was an Anthropic server tool): it uses the website, LinkedIn and our records,
+  and the Research card says so. This was an explicit decision when switching.
+- The server refuses to boot without `SALES0_LLM_API_KEY`.
 
 The key lives in Secret Manager `sales0-router0-api-key` (accessor: `sales0-run@` only; created from a router0 service
-token). `deploy.sh` always mounts it and sets the base URL; the hosted service has no Anthropic key. Going back to
-Anthropic would mean mounting an Anthropic key again and removing `SALES0_LLM_*` from `deploy.sh`.
+token). `deploy.sh` always mounts it and sets the base URL. A local run puts the same kind of key in `.env`.
 
 **Checking it end to end.** `python -m sales0.cli check-llm --record` makes one tiny call to the provider in use through
 the app's own AI check and records it in `llm_calls` (feature `ping`, on the Costs page); it prints
@@ -275,8 +273,8 @@ data/pulled/run.sh                                                              
 * **Cannot send or scrape.** `run.sh` sets `SALES0_MODE=local`, `SALES0_SCHEDULER_ENABLED=false`,
   `SALES0_REPLY_POLL_MINUTES=0`, `SALES0_SHEET_SYNC_MINUTES=0` (no background work), `SALES0_LINKEDIN_MODE=fixture` (a
   "run" talks to the built-in fake LinkedIn on localhost, never linkedin.com), `SALES0_GMAIL_DAILY_SEND_CAP=0`, and a data
-  directory (`data/pulled/`) with no Google token or client secret and no Gmail connection row. The Anthropic key defaults
-  to a dummy, so AI buttons fail harmlessly; `export SALES0_ANTHROPIC_API_KEY=...` before `run.sh` to use them (prompts then
+  directory (`data/pulled/`) with no Google token or client secret and no Gmail connection row. The router0 key defaults
+  to a dummy, so AI buttons fail harmlessly; `export SALES0_LLM_API_KEY=...` before `run.sh` to use them (prompts then
   contain the real data). Settings still come from your repo `.env` for anything `run.sh` does not set (an exported empty
   value cannot blank a `.env` entry), so keep production credentials out of it.
 * **The file holds real personal data.** `data/` is git-ignored (`data/pulled/` explicitly); never commit, share or back it
@@ -334,10 +332,10 @@ Connect again.
 
 ### Re-recording LLM cassettes
 
-Tests that call Haiku replay recorded responses. If a prompt change makes CI fail with "no recorded LLM response",
-re-record locally with a real Anthropic key in `.env`: `scripts/record_llm_cassettes.sh [paths]` (the cassettes are in
-Anthropic's format). The GitHub `record-cassettes.yml` workflow was removed in 2026-12 together with the repository
-secrets `ANTHROPIC_API_KEY` / `SALES0_ANTHROPIC_WORKSPACE_ID`: hosted sales0 uses router0 only.
+Tests that call the model replay recorded router0 responses (Chat Completions, recorded at the router0 client's HTTP
+layer). If a prompt change makes CI fail with "no recorded LLM response", re-record locally with sales0's router0 key
+in `SALES0_LLM_API_KEY`: `scripts/record_llm_cassettes.sh [paths]`. The cassettes were last fully re-recorded against
+router0 on 2026-12-02.
 
 
 ## 7. Rollback
@@ -376,7 +374,7 @@ Rough, us-central1, a handful of users; check the billing console for real numbe
   `db-f1-micro`). Its connection limit (~25) is shared with the other services: sales0 keeps at most 4.
 * **Secret Manager**: 7 secrets - well inside the free tier.
 * **Cloud Build / Artifact Registry**: a few cents per deploy (image pushed to the existing repo).
-* **Anthropic Haiku**: unchanged from local use; `SALES0_MONTHLY_SPEND_CAP_USD` still applies, and the **Costs** page shows it.
+* **Claude Haiku via router0**: same as local use; `SALES0_MONTHLY_SPEND_CAP_USD` still applies, and the **Costs** page shows it.
 
 ## 10. Operating notes and troubleshooting
 

@@ -80,7 +80,7 @@ def test_transient_failure_marks_enquiry_failed_with_an_error_row(db_url: str) -
 
 def test_fatal_auth_error_propagates_and_leaves_enquiry_pending(db_url: str) -> None:
     eid = make_enquiry(P1_TEXT)
-    fake = FakeLLMClient([LLMAuthError("Anthropic rejected the key — check SALES0_ANTHROPIC_API_KEY in .env")])
+    fake = FakeLLMClient([LLMAuthError("The AI provider rejected the key (HTTP 401) - check SALES0_LLM_API_KEY")])
     with session_scope() as db, pytest.raises(LLMAuthError):
         triage_enquiry(db, eid, fake)
     with session_scope() as db:
@@ -96,14 +96,14 @@ def test_triage_missing_enquiry_is_not_found(db_url: str) -> None:
 @pytest.mark.llm
 def test_retry_triage_with_an_invalid_key_returns_llm_auth_and_keeps_the_card(db_url: str,
                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SALES0_ANTHROPIC_API_KEY", "sk-ant-invalid-slice-d-test")
+    monkeypatch.setenv("SALES0_LLM_API_KEY", "r0-invalid-slice-d-test")
     reset_settings()
     reset_llm_client()
     eid = make_enquiry(P1_TEXT)
     with session_scope() as db, pytest.raises(DomainError) as info:
         inbox.retry_triage(db, eid)
     assert info.value.code == "llm_auth" and info.value.http_status == 502
-    assert "Anthropic rejected the key" in info.value.message
+    assert "rejected the key" in info.value.message
     with session_scope() as db:
         assert db.get(Enquiry, eid).triage_status == "pending"  # type: ignore[union-attr]
     [row] = _llm_rows(eid)

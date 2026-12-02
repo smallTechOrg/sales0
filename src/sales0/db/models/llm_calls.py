@@ -1,4 +1,4 @@
-"""One row per Anthropic request (including repair retries): tokens, cost, latency."""
+"""One row per LLM request (including repair retries): tokens, cost, latency."""
 
 from __future__ import annotations
 

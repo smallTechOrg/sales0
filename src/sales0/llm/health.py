@@ -1,4 +1,4 @@
-"""Is the AI working? The Anthropic adapter notes every call's outcome here (in this process), so the app can say
+"""Is the AI working? The router0 adapter notes every call's outcome here (in this process), so the app can say
 "AI unavailable: <why>" the moment a call fails, with the provider's own reason (e.g. "credit balance is too low")."""
 
 from __future__ import annotations

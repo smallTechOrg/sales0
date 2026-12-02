@@ -31,6 +31,7 @@ DATE_FILTER_VALUES: tuple[str, ...] = ("past-24h", "past-week", "past-month")
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 MIN_WORKER_TOKEN_CHARS = 32
+ROUTER0_BASE_URL = "https://api.router0.smalltech.in/v1"  # our OpenAI-compatible LLM gateway
 MIN_SECRET_KEY_CHARS = 16  # a Fernet key is 44 chars, so "16+ chars or a Fernet key" is just this floor
 
 
@@ -52,15 +53,10 @@ class Settings(BaseSettings):
     )
 
     # --- LLM ---
-    anthropic_api_key: SecretStr | None = None
-    # Only needed when the key is NOT scoped to a workspace (Anthropic then requires the
-    # anthropic-workspace-id header). Not in the original spec table; see .env.example.
-    anthropic_workspace_id: str | None = None
     llm_model: str = "claude-haiku-5-5"
-    # An OpenAI-compatible endpoint set by the deployment (for example router0). With the base URL, the key and
-    # ``llm_model`` all set it is the AI provider for every process, ahead of the admin's AI settings page (which
-    # then shows it read-only); the research / keyword-ideas models are sent through it as they are. Unset: no change.
-    llm_base_url: str = ""
+    # Every LLM call goes through router0, our OpenAI-compatible gateway (POST {base}/chat/completions), with
+    # sales0's own router0 key. The research / keyword-ideas models are sent through it by their own names.
+    llm_base_url: str = ROUTER0_BASE_URL
     llm_api_key: SecretStr | None = None
     llm_max_output_tokens: int = Field(900, ge=1, le=8192)
     llm_timeout_s: float = Field(30.0, gt=0)
@@ -385,7 +381,7 @@ class Settings(BaseSettings):
         return value.upper() if isinstance(value, str) else value
 
     @field_validator(
-        "llm_model", "host", "timezone", "anthropic_workspace_id", mode="before"
+        "llm_model", "llm_base_url", "host", "timezone", mode="before"
     )
     @classmethod
     def _strip_plain(cls, value: Any) -> Any:
@@ -532,26 +528,19 @@ class Settings(BaseSettings):
 
     @property
     def api_key_present(self) -> bool:
-        """The Anthropic key (``SALES0_ANTHROPIC_API_KEY``) is set."""
-        return bool(
-            self.anthropic_api_key and self.anthropic_api_key.get_secret_value().strip()
-        )
+        """sales0's router0 key (``SALES0_LLM_API_KEY``) is set."""
+        return bool(self.llm_api_key and self.llm_api_key.get_secret_value().strip())
 
     @property
     def llm_from_deployment(self) -> bool:
-        """``SALES0_LLM_BASE_URL``, ``SALES0_LLM_API_KEY`` and ``SALES0_LLM_MODEL`` are all set: the deployment
-        decides the AI provider (an OpenAI-compatible endpoint such as router0)."""
-        return bool(
-            self.llm_base_url.strip()
-            and self.llm_model.strip()
-            and self.llm_api_key
-            and self.llm_api_key.get_secret_value().strip()
-        )
+        """``SALES0_LLM_BASE_URL`` (default router0), ``SALES0_LLM_API_KEY`` and ``SALES0_LLM_MODEL`` are all set: the
+        app talks to router0 and the AI settings page shows it read-only."""
+        return bool(self.llm_base_url.strip() and self.llm_model.strip() and self.api_key_present)
 
     @property
     def llm_configured(self) -> bool:
-        """Some AI provider can be reached without the admin page: the deployment's endpoint or the Anthropic key."""
-        return self.llm_from_deployment or self.api_key_present
+        """router0 can be reached: its URL, sales0's key and a model are set."""
+        return self.llm_from_deployment
 
     @property
     def tz(self) -> ZoneInfo:
@@ -747,8 +736,8 @@ def check_startup(settings: Settings) -> None:
     """Fail loudly on configuration that must never reach a running server."""
     if not settings.llm_configured:
         raise StartupError(
-            "SALES0_ANTHROPIC_API_KEY is missing — add it to .env in the repo root (see .env.example), or set "
-            "SALES0_LLM_BASE_URL and SALES0_LLM_API_KEY for an OpenAI-compatible endpoint."
+            "SALES0_LLM_API_KEY is missing — add sales0's router0 key to .env in the repo root (see .env.example). "
+            "Every LLM call goes through router0 (SALES0_LLM_BASE_URL)."
         )
     if settings.is_hosted:
         _check_hosted(settings)

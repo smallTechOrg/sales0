@@ -22,7 +22,12 @@ FORM = {"provider": "openai", "base_url": "https://llm.example/v1/chat/completio
 
 
 @pytest.fixture
-def web(db_url: str) -> Iterator[TestClient]:
+def web(db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    # Without sales0's router0 key the page is editable (with it, the deployment decides: test_ai_settings_deployment).
+    monkeypatch.delenv("SALES0_LLM_API_KEY", raising=False)
+    from sales0.config import reset_settings
+
+    reset_settings()
     with session_scope() as db:
         db.add(TeamMember(name="Ada Admin", email="ada@example.com", role="admin"))
     reset_llm_client()
@@ -60,10 +65,10 @@ def _ok(request: httpx.Request) -> httpx.Response:
                                      "usage": {"prompt_tokens": 5, "completion_tokens": 2}})  # fmt: skip
 
 
-def test_page_shows_anthropic_from_the_server_settings_by_default(web: TestClient) -> None:
+def test_page_shows_router0_from_the_server_settings_by_default(web: TestClient) -> None:
     page = web.get("/settings/ai")
     assert page.status_code == 200 and 'id="ai-settings-form"' in page.text
-    assert "Anthropic, from the server settings" in page.text
+    assert "router0, from the server settings" in page.text and "MISSING (SALES0_LLM_API_KEY)" in page.text
     assert 'href="/settings/ai"' in page.text  # admin nav item
 
 
@@ -82,9 +87,10 @@ def test_save_stores_the_key_encrypted_and_the_app_switches_provider(web: TestCl
     # An empty key field keeps the stored key.
     web.post("/settings/ai", data={**FORM, "api_key": "", "model": "gpt-other"}, follow_redirects=False)
     assert provider.current(refresh=True).api_key == KEY and get_llm_client().model == "gpt-other"
-    # Back to Anthropic.
+    # Back to the server settings (router0).
     web.post("/settings/ai", data={"provider": "anthropic"}, follow_redirects=False)
-    assert provider.current(refresh=True).provider == "anthropic" and supports_web_search() is True
+    cfg = provider.current(refresh=True)
+    assert cfg.source == "server" and cfg.base_url == "https://api.router0.smalltech.in/v1" and supports_web_search() is False
 
 
 @pytest.mark.parametrize(

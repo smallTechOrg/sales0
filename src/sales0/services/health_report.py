@@ -99,10 +99,10 @@ def _ai(db: Session) -> Check:
 
     cfg = provider.current()
     name = f"AI ({cfg.label})"
-    lead = "Key present" if cfg.provider == "anthropic" else f"Model {cfg.model or '(none)'}"
-    if cfg.provider == "anthropic" and not cfg.key_present:
-        return Check("ai", name, "error", "No API key configured: triage, research and drafting are off.",
-                     "Set SALES0_ANTHROPIC_API_KEY on the server, or an admin chooses another provider on the AI settings page.")
+    lead = f"Model {cfg.model or '(none)'}"
+    if cfg.source != "admin" and not cfg.key_present:
+        return Check("ai", name, "error", "No router0 key configured: triage, research and drafting are off.",
+                     "Set SALES0_LLM_API_KEY (sales0's router0 key) on the server.")
     from sales0.services import ai_status
 
     ai = ai_status.status(db)

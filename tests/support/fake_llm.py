@@ -87,7 +87,7 @@ def enquiry_text_from_request(req: StructuredRequest) -> str:
 
 
 class FakeLLMClient:
-    """Scripted or rule-based stand-in for ``AnthropicClient``."""
+    """Scripted or rule-based stand-in for ``OpenAICompatibleClient``."""
 
     def __init__(
         self,

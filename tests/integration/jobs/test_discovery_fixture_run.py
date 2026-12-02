@@ -193,13 +193,13 @@ def test_layout_drift_keyword_is_a_warning_and_counts_as_a_layout_warning(connec
 def test_invalid_key_run_fails_with_clear_message_and_posts_stay_pending(
     connected: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("SALES0_ANTHROPIC_API_KEY", "invalid")
+    monkeypatch.setenv("SALES0_LLM_API_KEY", "invalid")
     reset_settings()
     reset_llm_client()
     add_keywords("ai workshop")
     d = detail(start_and_wait())
     assert d.run.status == "failed"
-    assert "Anthropic rejected the key" in (d.run.error_message or "")
+    assert "rejected the key" in (d.run.error_message or "")
     with session_scope() as db:
         # Phase 1.4: no enquiry exists before a verdict; the 4 scanned posts wait as pending seen_posts.
         assert db.scalar(select(func.count(Enquiry.id))) == 0

@@ -26,7 +26,7 @@ from tests.integration.web.conftest import HX
 from tests.support.fake_llm import FakeLLMClient
 
 TODAY = lambda: local_today(get_settings().tz)  # noqa: E731
-CREDITS = "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."
+CREDITS = "Your credit balance is too low for this request. Raise the key's budget or purchase credits."
 
 
 class Broken(FakeLLMClient):
@@ -41,7 +41,7 @@ class Broken(FakeLLMClient):
 
 @pytest.fixture
 def keyed(db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setenv("SALES0_ANTHROPIC_API_KEY", "sk-ant-test-not-real")
+    monkeypatch.setenv("SALES0_LLM_API_KEY", "r0-test-not-real")
     monkeypatch.setenv("SALES0_FOLLOWUP_AUTO_SCHEDULE", "false")
     reset_settings()
     health.reset()
@@ -52,7 +52,7 @@ def keyed(db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 @pytest.fixture
 def nokey(db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setenv("SALES0_ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("SALES0_LLM_API_KEY", "")
     reset_settings()
     yield
     reset_settings()
@@ -77,7 +77,7 @@ def test_status_up_by_default_and_down_on_a_credits_error(keyed: None) -> None:
         assert ai_status.status(db).down is False
         health.note_failure("bad_response", CREDITS, "summary")
         st = ai_status.status(db)
-        assert st.down and "out of credits" in st.reason and "console.anthropic.com" in st.fix
+        assert st.down and "out of credits" in st.reason and "router0" in st.fix
         health.note_success()
         assert ai_status.status(db).down is False
 
@@ -96,7 +96,7 @@ def test_status_from_stored_calls_after_a_restart(keyed: None) -> None:
 def test_no_key_is_down(nokey: None) -> None:
     with session_scope() as db:
         st = ai_status.status(db)
-        assert st.down and st.reason == "no API key is set"
+        assert st.down and st.reason == "no router0 key is set"
 
 
 def test_banner_and_health_page_say_the_ai_is_down(keyed: None) -> None:
@@ -160,7 +160,7 @@ def test_form_rejects_bad_values(keyed: None) -> None:
 def test_check_ai_now_button(nokey: None) -> None:
     with TestClient(create_app()) as c:
         r = c.post("/health/ai-check", follow_redirects=True)
-        assert r.status_code == 200 and "no API key is set" in unescape(r.text)
+        assert r.status_code == 200 and "no router0 key is set" in unescape(r.text)
     with session_scope() as db:
         assert db.scalar(select(LlmCall.feature).where(LlmCall.feature == "ping")) == "ping"
 

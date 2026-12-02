@@ -182,10 +182,10 @@ def test_page_error_marks_only_that_keyword_and_drift_is_a_warning(db_url: str) 
 
 def test_fatal_llm_error_fails_the_run_leaves_posts_pending_and_stops_searching(db_url: str) -> None:
     setup("corporate ai training", "ai workshop")
-    llm = FakeLLMClient(responder=lambda req: LLMAuthError("Anthropic rejected the key — check SALES0_ANTHROPIC_API_KEY in .env"))
+    llm = FakeLLMClient(responder=lambda req: LLMAuthError("The AI provider rejected the key (HTTP 401) - check SALES0_LLM_API_KEY"))
     searcher = FakeSearcher(corpus())
     d = detail(run_job(searcher, llm))
-    assert d.run.status == "failed" and "Anthropic rejected the key" in (d.run.error_message or "")
+    assert d.run.status == "failed" and "rejected the key" in (d.run.error_message or "")
     assert d.run.posts_new == 3 and d.run.enquiries_triaged == 0 and d.run.posts_relevant == 0
     assert searcher.searched == ["corporate ai training"]
     assert [k.status for k in d.keywords] == ["done", "skipped"]

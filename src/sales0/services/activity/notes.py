@@ -201,7 +201,7 @@ def _ai_ready(db: Session) -> bool:
         cfg = provider.current()
     except Exception:  # noqa: BLE001 - no provider row yet
         return False
-    if cfg.provider == "anthropic" and not get_settings().api_key_present:
+    if cfg.source != "admin" and not get_settings().api_key_present:
         return False
     from sales0.services.costs_report import SpendCapReached, ensure_within_spend_cap
 

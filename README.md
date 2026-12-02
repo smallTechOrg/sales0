@@ -28,12 +28,12 @@ The full plan is in `spec/roadmap.md`.
 
 ## Quickstart (local, single user)
 
-Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), an Anthropic API key, and Google
+Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), a router0 key for sales0 (router0 is smallTech's OpenAI-compatible LLM gateway; every AI call goes through it), and Google
 Chrome (or Playwright's Chromium) for LinkedIn.
 
 ```bash
 # working directory: the repo root
-cp .env.example .env                   # then set SALES0_ANTHROPIC_API_KEY (and SALES0_ANTHROPIC_WORKSPACE_ID if your key needs it)
+cp .env.example .env                   # then set SALES0_LLM_API_KEY (sales0's router0 key)
 uv sync
 uv run playwright install chromium     # only needed when Google Chrome is not installed
 uv run alembic upgrade head            # create / upgrade the database (the server refuses to start on an old schema)
@@ -249,7 +249,7 @@ backup as personal data (see Security notes) and honour deletion requests by del
 
 ### First day (local)
 
-1. `cp .env.example .env`, add the Anthropic key. Set `SALES0_ADMIN_NAME` and `SALES0_ADMIN_EMAIL`
+1. `cp .env.example .env`, add sales0's router0 key (`SALES0_LLM_API_KEY`). Set `SALES0_ADMIN_NAME` and `SALES0_ADMIN_EMAIL`
    **before the first start**: they only seed the first admin (drafts are signed with that name)
    and are ignored on later starts.
 2. `uv sync`, `uv run alembic upgrade head`, `uv run python -m sales0`, then open http://127.0.0.1:8765 (open mode on
@@ -399,11 +399,9 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 
 | Variable | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `SALES0_ANTHROPIC_API_KEY` | secret | (secret) | Anthropic API key for triage, research, drafting and the digest summary. Required to start the server unless `SALES0_LLM_BASE_URL` and `SALES0_LLM_API_KEY` are set. |
-| `SALES0_ANTHROPIC_WORKSPACE_ID` | str | unset | Only when the key is not scoped to a workspace: sent as the `anthropic-workspace-id` header. |
 | `SALES0_LLM_MODEL` | str | `claude-haiku-5-5` | Model slug used for every LLM call. |
-| `SALES0_LLM_BASE_URL` | str | empty | OpenAI-compatible endpoint set by the deployment (e.g. router0, `https://api.router0.smalltech.in/v1`). With `SALES0_LLM_API_KEY` and `SALES0_LLM_MODEL` it is the AI provider, ahead of the AI settings page (then read-only); every model the app uses is sent through it by name and priced with the `*_PRICE_*` settings. Prospect research then has no web search. Empty = the AI settings page decides. |
-| `SALES0_LLM_API_KEY` | secret | (secret) | Key for `SALES0_LLM_BASE_URL` (hosted: Secret Manager `sales0-router0-api-key`). |
+| `SALES0_LLM_BASE_URL` | str | `https://api.router0.smalltech.in/v1` | router0, the OpenAI-compatible gateway every LLM call goes through. Every model the app uses is sent through it by name and priced with the `*_PRICE_*` settings; the AI settings page shows it read-only. Prospect research has no web search. |
+| `SALES0_LLM_API_KEY` | secret | (secret) | sales0's router0 key (hosted: Secret Manager `sales0-router0-api-key`). Required to start the server. |
 | `SALES0_LLM_MAX_OUTPUT_TOKENS` | int | `900` | Max output tokens per LLM call. |
 | `SALES0_LLM_TIMEOUT_S` | float | `30.0` | Per-call LLM timeout in seconds. |
 | `SALES0_LLM_MAX_RETRIES` | int | `3` | Retries on transient LLM errors. |
@@ -614,7 +612,7 @@ WantedBy=multi-user.target
 ```
 
 `/etc/sales0.env` (mode 600, owned by root or `sales0`) holds the same `KEY=value` lines as
-`.env`: at minimum `SALES0_ANTHROPIC_API_KEY`, `SALES0_SECRET_KEY`, `SALES0_DATA_DIR`,
+`.env`: at minimum `SALES0_LLM_API_KEY`, `SALES0_SECRET_KEY`, `SALES0_DATA_DIR`,
 `SALES0_DATABASE_URL`, the four `SALES0_ZER0_*` sign-in settings, `SALES0_PUBLIC_BASE_URL`, `SALES0_TRUSTED_PROXIES`.
 Then `systemctl daemon-reload && systemctl enable --now sales0`, and `journalctl -u sales0 -f`.
 Adjust `ReadWritePaths` if your data directory is elsewhere. This unit is a template that has not been
@@ -885,7 +883,7 @@ Not supported today (do not rely on these):
 - **Encrypted at rest:** Gmail refresh tokens and LinkedIn session state in the database.
 - **NOT protected:** the SQLite file itself is not encrypted (it holds enquiry text, contacts, drafted
   emails; use disk encryption and file permissions); logs and backups are plain files; `.env` / `/etc/sales0.env`
-  contains the Anthropic key in clear text; anyone with shell access to the server can read everything; there is no
+  contains the router0 key in clear text; anyone with shell access to the server can read everything; there is no
   audit trail beyond the CRM timeline; the research fetcher blocks private network addresses but runs on your server.
 - **Personal data.** Enquiries and contacts are personal data, and so are the other people's posts sales0 scans
   (see "Third-party personal data sales0 stores" for what is kept and the retention). Fixtures in this repo are synthetic.
@@ -894,7 +892,7 @@ Not supported today (do not rely on these):
 
 | Symptom | Fix |
 |---|---|
-| `sales0: SALES0_ANTHROPIC_API_KEY is missing` | Add the key to `.env` / the service environment file. |
+| `sales0: SALES0_LLM_API_KEY is missing` | Add sales0's router0 key to `.env` / the service environment file. |
 | `Refusing to bind to a public host without a login` | You set a non-loopback `SALES0_HOST`; set the four `SALES0_ZER0_*` sign-in settings (also when binding to `127.0.0.1` behind a proxy). |
 | `Run: uv run alembic upgrade head` at start | The database is older than the code; run the migration (back up first). |
 | Gmail "redirect_uri_mismatch" from Google | The redirect URI sales0 sent is not registered on the *Web application* client. Copy the exact URI from the Team page into Authorized redirect URIs. |
@@ -916,9 +914,8 @@ uv run pytest tests/e2e -q           # live servers on ports 8766 / 8792 (Phase 
 uv run pytest tests -q               # everything (the suites are also safe to run in one process)
 ```
 
-- Integration and E2E tests make **real** Anthropic calls with the key from `.env`. A full
-  run costs a few US cents. If the key is missing, the session fails ("SALES0_ANTHROPIC_API_KEY
-  missing in .env"); it is not skipped.
+- `llm`-marked integration tests replay recorded router0 responses (no key, no network); re-recording
+  (`scripts/record_llm_cassettes.sh`) and the real-model E2E journeys call router0 with the key from `.env`.
 - The tests are safe to run **while your own sales0 is running on port 8765**: no test binds
   or connects to 8765 (a guard fails any test that tries), and none uses `data/sales0.db` or
   the profiles under `data/`. Each test uses a fresh temporary SQLite file migrated with
@@ -964,7 +961,7 @@ uv run pytest tests -q               # everything (the suites are also safe to r
 
 See `spec/architecture.md` → Layout. Source is in `src/sales0/` (`web/` pages and routes,
 `services/` domain logic, `jobs/` background runner (resumable discovery), `scraper/` Playwright LinkedIn,
-`agent/` + `prompts/` Haiku triage, `llm/` Anthropic adapter, `db/` models, and
+`agent/` + `prompts/` Haiku triage, `llm/` router0 (OpenAI-compatible) adapter, `db/` models, and
 `linkedin_fixture/` the fake LinkedIn). Migrations are in `migrations/` and tests in
 `tests/`. Runtime data (database, browser profiles, logs) lives in the gitignored `data/`
 directory: `sales0.db`, `linkedin-chrome-profile/` (the sales0 Chrome profile),

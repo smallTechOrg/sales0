@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 from sqlalchemy.orm import Session
 
-from sales0.config import get_settings
+from sales0.config import ROUTER0_BASE_URL, get_settings
 from sales0.db.models import AiProviderConfig, TeamMember
 from sales0.db.models.ai_provider import AI_PROVIDER_ROW_ID, AI_PROVIDERS
 from sales0.errors import DomainError
@@ -26,15 +26,8 @@ from sales0.logging import get_logger
 
 log = get_logger("sales0.ai_settings")
 
-# Shown as one-click presets on the page (the admin can type any other OpenAI-compatible URL).
-PRESETS: tuple[tuple[str, str], ...] = (
-    ("OpenAI", "https://api.openai.com/v1"),
-    ("OpenRouter", "https://openrouter.ai/api/v1"),
-    ("Groq", "https://api.groq.com/openai/v1"),
-    ("Together", "https://api.together.xyz/v1"),
-    ("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
-    ("Ollama (this machine)", "http://localhost:11434/v1"),
-)
+# Shown as a one-click preset on the page. Every LLM call goes through router0.
+PRESETS: tuple[tuple[str, str], ...] = (("router0", ROUTER0_BASE_URL),)
 _BLOCKED_HOSTS = frozenset({"metadata.google.internal", "metadata", "169.254.169.254"})
 TEST_TOOL = "report_status"
 
@@ -102,7 +95,7 @@ def clean_url(raw: str) -> str:
     """A usable base URL (http/https, a host, no credentials), without a trailing ``/chat/completions`` or slash."""
     url = (raw or "").strip()
     if not url:
-        raise DomainError("invalid_ai_settings", "Enter the endpoint URL (for example https://api.openai.com/v1).", 422)
+        raise DomainError("invalid_ai_settings", "Enter the endpoint URL (for example https://api.router0.smalltech.in/v1).", 422)
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise DomainError("invalid_ai_settings", "The endpoint URL must start with https:// (or http:// for a local server).", 422)
@@ -138,16 +131,16 @@ def config_from_form(db: Session, form: dict[str, Any]) -> ProviderConfig:
     """The ``ProviderConfig`` the submitted form stands for (an empty key field = the stored key)."""
     provider = str(form.get("provider") or "anthropic").strip()
     if provider not in AI_PROVIDERS:
-        raise DomainError("invalid_ai_settings", "Choose Anthropic or OpenAI-compatible.", 422)
+        raise DomainError("invalid_ai_settings", "Choose the server settings or an OpenAI-compatible endpoint.", 422)
     if provider == "anthropic":
         return server_config()
     model = " ".join(str(form.get("model") or "").split())[:200]
     if not model:
-        raise DomainError("invalid_ai_settings", "Enter the model name (for example gpt-4o-mini).", 422)
+        raise DomainError("invalid_ai_settings", "Enter the model name (for example claude-haiku-5-5).", 422)
     key = str(form.get("api_key") or "").strip()
     stored = from_row(_row(db)) if not key else None
     unreadable = False
-    if stored is not None and stored.provider == "openai":
+    if stored is not None and stored.source == "admin":
         key, unreadable = stored.api_key, stored.key_unreadable
     return ProviderConfig(
         provider="openai",
@@ -170,10 +163,11 @@ def save(db: Session, form: dict[str, Any], admin: TeamMember) -> ProviderConfig
     if row is None:
         row = AiProviderConfig(id=AI_PROVIDER_ROW_ID)
         db.add(row)
-    row.provider = cfg.provider
+    # "anthropic" is the stored name of "the server settings" (router0 with SALES0_LLM_API_KEY); kept for old rows.
+    row.provider = "anthropic" if cfg.source == "server" else cfg.provider
     row.updated_at = datetime.now(UTC)
     row.updated_by_id = admin.id
-    if cfg.provider == "openai":
+    if cfg.source == "admin":
         from sales0.services.team import crypto
 
         row.base_url, row.model, row.research_model = cfg.base_url, cfg.model, cfg.research_model or None
