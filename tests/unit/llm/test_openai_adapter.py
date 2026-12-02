@@ -97,6 +97,25 @@ def test_a_server_that_rejects_a_named_tool_choice_is_retried_with_required() ->
 
     c, seen = client(handler)
     assert c.structured(req()).tool_input == {"a": 2} and len(seen) == 2
+    assert c.structured(req()).tool_input == {"a": 2} and len(seen) == 3  # remembered: straight to "required"
+
+
+def test_a_model_that_refuses_any_forced_tool_is_remembered_per_model() -> None:
+    """Claude Sonnet / Opus 5.5 through router0: forced and "required" are both refused; without tool_choice it works."""
+    refusal = {"error": {"message": 'meshapi: tool_choice: type "tool" and "any" are not supported for this model.'}}
+
+    def handler(r: httpx.Request, n: int) -> httpx.Response:
+        body = json.loads(r.content)
+        if body["model"] == "strong-model" and "tool_choice" in body:
+            return httpx.Response(400, json=refusal)
+        return httpx.Response(200, json=answer({"a": 5}))
+
+    c, seen = client(handler, source="deployment")  # the requested model is sent as it is
+    assert c.structured(req(model="strong-model")).tool_input == {"a": 5} and len(seen) == 3
+    assert c.structured(req(model="strong-model")).tool_input == {"a": 5} and len(seen) == 4
+    assert "tool_choice" not in json.loads(seen[-1].content)
+    c.structured(req())  # the default model keeps its forced tool
+    assert json.loads(seen[-1].content)["tool_choice"]["type"] == "function"
 
 
 @pytest.mark.parametrize(
