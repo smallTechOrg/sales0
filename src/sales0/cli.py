@@ -17,10 +17,8 @@ if TYPE_CHECKING:
     from sales0.config import Settings
     from sales0.scraper.browser import BrowserChoice
 
-# CLI ``type=`` labels (architecture.md -> LLM layer). Most specific class first: a
-# workspace-required error is also an ``LLMAuthError``.
+# CLI ``type=`` labels (architecture.md -> LLM layer). Most specific class first.
 _ERROR_LABELS: tuple[tuple[str, str], ...] = (
-    ("LLMWorkspaceRequired", "workspace-required"),
     ("LLMAuthError", "auth"),
     ("LLMModelNotFound", "model-not-found"),
     ("LLMTransientError", "transient"),
@@ -56,7 +54,7 @@ def _check_llm(record: bool = False) -> int:
 
     # Logs go to stderr so stdout carries only the result line.
     configure_logging(settings, stream=sys.stderr)
-    cfg = provider.current()  # SALES0_LLM_* (deployment), else the AI settings page, else Anthropic
+    cfg = provider.current()  # router0 from SALES0_LLM_* (the server refuses to start without its key)
     if record:
         return _check_llm_recorded(cfg, settings)
     try:

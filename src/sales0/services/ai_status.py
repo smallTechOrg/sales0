@@ -21,7 +21,7 @@ from sales0.logging import get_logger
 
 log = get_logger("sales0.ai_status")
 
-FATAL = ("auth", "workspace_required", "model_not_found", "transient")
+FATAL = ("auth", "model_not_found", "transient")
 WINDOW = timedelta(hours=24)
 
 
@@ -39,25 +39,25 @@ def _explain(error_type: str, message: str) -> tuple[str, str]:
 
     cfg = provider.current()
     text = (message or "").lower()
-    if cfg.provider == "openai":
+    if cfg.source == "admin":
         who = "the AI provider"
         if "credit" in text or "quota" in text or "billing" in text:
             return f"{who} account is out of credits", "Top up the provider account, or switch provider on the AI settings page."
-        if error_type in ("auth", "workspace_required"):
+        if error_type == "auth":
             return f"{who} rejected the API key", "An admin checks the key on the AI settings page (Health -> AI settings)."
         if error_type == "model_not_found":
             return f"{who} does not know the model or the endpoint URL", "An admin checks the endpoint URL and model on the AI settings page."
         if error_type == "transient":
             return f"{who} is not responding (overloaded or unreachable)", "Usually passes by itself - try again in a few minutes, or check the endpoint URL."
         return "AI calls are failing", "An admin presses Test on the AI settings page; the server log has the provider's message."
-    if "credit balance" in text or "billing" in text:
-        return "the Anthropic account is out of credits", "Top up the Anthropic account (console.anthropic.com, Plans & Billing)."
-    if error_type in ("auth", "workspace_required"):
-        return "Anthropic rejected the API key", "Check SALES0_ANTHROPIC_API_KEY (and the workspace id) on the server."
+    if "credit" in text or "quota" in text or "billing" in text or "budget" in text:
+        return "router0 is out of credits or budget for sales0", "Raise sales0's router0 budget (router0 dashboard), or wait for it to reset."
+    if error_type == "auth":
+        return "router0 rejected the API key", "Check SALES0_LLM_API_KEY (sales0's router0 key) on the server."
     if error_type == "model_not_found":
-        return "the AI model is not available on this account", "Check SALES0_LLM_MODEL / SALES0_RESEARCH_MODEL."
+        return "the AI model is not available on router0", "Check SALES0_LLM_MODEL / SALES0_RESEARCH_MODEL."
     if error_type == "transient":
-        return "Anthropic is not responding (overloaded or unreachable)", "Usually passes by itself - try again in a few minutes."
+        return "router0 is not responding (overloaded or unreachable)", "Usually passes by itself - try again in a few minutes."
     return "AI calls are failing", "See the Health page; the server log has the provider's message."
 
 
@@ -73,12 +73,12 @@ def _status(db: Session, now: datetime) -> AiStatus:
     from sales0.llm import provider
 
     cfg = provider.current()
-    if cfg.provider == "openai" and (not cfg.base_url or not cfg.model):
+    if not cfg.base_url or not cfg.model:
         return AiStatus(True, "AI unavailable", "the AI provider has no endpoint URL or model", "An admin fills them in on the AI settings page.")
     if cfg.key_unreadable:
         return AiStatus(True, "AI unavailable", "the stored AI provider key cannot be decrypted", "An admin enters the key again on the AI settings page.")
-    if cfg.provider == "anthropic" and not cfg.key_present:
-        return AiStatus(True, "AI unavailable", "no API key is set", "Set SALES0_ANTHROPIC_API_KEY on the server, or choose another provider on the AI settings page.")
+    if cfg.source != "admin" and not cfg.key_present:
+        return AiStatus(True, "AI unavailable", "no router0 key is set", "Set SALES0_LLM_API_KEY (sales0's router0 key) on the server.")
     from sales0.services import costs_report
 
     cap = costs_report.spend_cap_status(db)

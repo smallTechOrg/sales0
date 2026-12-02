@@ -68,7 +68,7 @@ def configure_logging(settings: Settings, *, stream: IO[str] | None = None) -> N
         lg.handlers.clear()
         lg.propagate = True
     # Parent "alembic" covers alembic.runtime.migration and alembic.runtime.plugins INFO noise.
-    for noisy in ("httpx", "httpx2", "httpcore", "anthropic", "alembic"):
+    for noisy in ("httpx", "httpcore", "alembic"):
         logging.getLogger(noisy).setLevel(max(logging.WARNING, root.level))
 
     structlog.configure(

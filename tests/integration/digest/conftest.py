@@ -6,13 +6,28 @@ from datetime import UTC, datetime, timedelta
 from itertools import count
 from typing import Any
 
+import pytest
 from sqlalchemy.orm import Session
 
 from sales0.db.models import Enquiry, LlmCall, OutreachMessage, ScrapeRun, TeamMember
+from sales0.services import digest as dg
 from tests.integration.outreach.conftest import Team, db, team  # noqa: F401  (fixtures re-exported)
 
 NOW = datetime(2026, 10, 28, 12, 0, tzinfo=UTC)
 _n = count(1)
+
+
+@pytest.fixture(autouse=True)
+def _builtin_sections_only() -> Any:
+    """``create_app()`` (run by other tests in the same xdist worker) registers more sections (CRM, weekly pulse,
+    'insights', which makes its own AI call). These tests build the digest from the built-in sections only, so neither
+    their results nor the recorded AI requests depend on test order."""
+    saved = dict(dg._REGISTRY)
+    dg._REGISTRY.clear()
+    dg._register_builtins()
+    yield
+    dg._REGISTRY.clear()
+    dg._REGISTRY.update(saved)
 
 
 def hours_ago(h: float) -> datetime:

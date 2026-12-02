@@ -1,10 +1,11 @@
-"""SMA-48: which AI provider the app talks to.
+"""SMA-48: which AI endpoint the app talks to. Every LLM call goes through router0 (OpenAI-compatible).
 
-The deployment can decide: with ``SALES0_LLM_BASE_URL``, ``SALES0_LLM_API_KEY`` and ``SALES0_LLM_MODEL`` all set, that
-OpenAI-compatible endpoint (for example router0) is the provider for every process, the stored row is not read and the
-AI settings page shows it read-only. Otherwise the admin picks it on the AI settings page (``ai_provider_config`` row).
-Without a row, or with provider 'anthropic', it is the server's own Anthropic settings (``SALES0_ANTHROPIC_API_KEY`` /
-``SALES0_LLM_MODEL``), as before. 'openai' is any OpenAI-compatible Chat Completions endpoint: base URL + model + key.
+With sales0's router0 key set (``SALES0_LLM_API_KEY``; ``SALES0_LLM_BASE_URL`` defaults to router0 and
+``SALES0_LLM_MODEL`` has a default) the deployment decides: router0 is the provider for every process, the stored row is
+not read and the AI settings page shows it read-only. The server refuses to start without that key, so the
+``ai_provider_config`` row (an admin-chosen OpenAI-compatible endpoint) only matters to tools that run without it.
+Without a row, or with the retired provider 'anthropic', it is the server settings: router0 with no key, which fails
+with "SALES0_LLM_API_KEY is missing".
 
 ``current()`` re-reads the row at most every ``REFRESH_S`` seconds, so a change saved on one Cloud Run instance
 reaches the others (and the worker processes) within that time without a restart. A failed read never breaks
@@ -25,13 +26,13 @@ from sales0.logging import get_logger
 log = get_logger("sales0.llm.provider")
 
 REFRESH_S = 30.0
-ProviderName = Literal["anthropic", "openai"]
-PROVIDER_LABELS = {"anthropic": "Anthropic", "openai": "OpenAI-compatible"}
+ProviderName = Literal["openai"]
+PROVIDER_LABELS = {"openai": "OpenAI-compatible"}
 
 
 @dataclass(frozen=True)
 class ProviderConfig:
-    provider: ProviderName = "anthropic"
+    provider: ProviderName = "openai"
     model: str = ""
     research_model: str = ""  # "" = use ``model``
     base_url: str = ""
@@ -43,22 +44,18 @@ class ProviderConfig:
 
     @property
     def key_present(self) -> bool:
-        if self.provider == "anthropic":
-            return get_settings().api_key_present
         return bool(self.api_key)
 
     @property
     def label(self) -> str:
-        """'Anthropic' or 'OpenAI-compatible (api.groq.com)': how pages name the provider."""
-        if self.provider == "anthropic":
-            return "Anthropic"
+        """'OpenAI-compatible (api.router0.smalltech.in)': how pages name the provider."""
         host = urlparse(self.base_url).hostname or self.base_url
         return f"{PROVIDER_LABELS['openai']} ({host})" if host else PROVIDER_LABELS["openai"]
 
     @property
     def supports_web_search(self) -> bool:
-        """Server-side web search (prospect research) is an Anthropic tool."""
-        return self.provider == "anthropic"
+        """Server-side web search (prospect research) was an Anthropic-only tool; router0 does not offer it."""
+        return False
 
     def fingerprint(self) -> tuple[object, ...]:
         return (self.provider, self.model, self.research_model, self.base_url, self.api_key,
@@ -66,8 +63,18 @@ class ProviderConfig:
 
 
 def server_config(settings: Settings | None = None) -> ProviderConfig:
+    """router0 from the server settings (the key may be missing: building a client then fails, saying so)."""
     s = settings or get_settings()
-    return ProviderConfig(provider="anthropic", model=s.llm_model, research_model=s.research_model, source="server")
+    return ProviderConfig(
+        provider="openai",
+        model=s.llm_model.strip(),
+        research_model=s.research_model.strip(),
+        base_url=s.llm_base_url.strip().rstrip("/"),
+        api_key=s.llm_api_key.get_secret_value().strip() if s.llm_api_key else "",
+        price_input_usd_per_mtok=s.llm_price_input_usd_per_mtok,
+        price_output_usd_per_mtok=s.llm_price_output_usd_per_mtok,
+        source="server",
+    )
 
 
 def deployment_config(settings: Settings | None = None) -> ProviderConfig | None:
@@ -94,7 +101,7 @@ def managed_by_deployment(settings: Settings | None = None) -> bool:
 
 
 def from_row(row: object | None, settings: Settings | None = None) -> ProviderConfig:
-    """The config a stored ``AiProviderConfig`` row stands for (None / 'anthropic' = the server settings)."""
+    """The config a stored ``AiProviderConfig`` row stands for (None / the retired 'anthropic' = the server settings)."""
     settings = settings or get_settings()
     if row is None or getattr(row, "provider", "anthropic") != "openai":
         return server_config(settings)

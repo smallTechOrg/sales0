@@ -5,8 +5,8 @@
 #   scripts/test.sh unit|integration|e2e   one layer
 #   scripts/test.sh -- <pytest args>       anything else, e.g. scripts/test.sh -- tests/unit/crm -k keys
 # Env: SALES0_TEST_WORKERS (default: min(cores, 6)), SALES0_TEST_E2E_WORKERS (default 3; each e2e
-# worker is a Chromium + a server, ~1 GB). The real Anthropic key is read from .env by the app;
-# with no .env and no SALES0_ANTHROPIC_API_KEY a dummy is used and `llm` tests are deselected.
+# worker is a Chromium + a server, ~1 GB). sales0's router0 key is read from .env by the app;
+# with no .env and no SALES0_LLM_API_KEY a dummy is used and `llm` tests are deselected.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -17,8 +17,8 @@ mode=${1:-all}
 if [ $# -gt 0 ]; then shift; fi
 
 llm_filter=()
-if [ ! -f .env ] && [ -z "${SALES0_ANTHROPIC_API_KEY:-}" ]; then
-  export SALES0_ANTHROPIC_API_KEY=sk-test-dummy
+if [ ! -f .env ] && [ -z "${SALES0_LLM_API_KEY:-}" ]; then
+  export SALES0_LLM_API_KEY=r0-test-dummy
   llm_filter=(-m "not llm")
   echo "[test.sh] no .env / key: using a dummy key and deselecting llm tests" >&2
 fi

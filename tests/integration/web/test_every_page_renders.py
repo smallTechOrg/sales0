@@ -58,7 +58,7 @@ CRM_PAGES = {
     "/health": 'id="health-table"',
     "/metrics?weeks=4&mode=sheet": 'id="secondary-table"',
     "/users": 'id="users-table"',  # Phase 5 accounts (open mode in this fixture: the acting admin may open it)
-    "/settings/ai": 'id="ai-settings-form"',  # SMA-48: admin AI provider settings
+    "/settings/ai": 'id="ai-current"',  # SMA-48: AI provider settings (read-only: router0 from the server settings)
     "/home": 'id="home"',  # SMA-97: the Inbox
     "/account": "My account",
     "/sync": "Google Sheet sync",  # S2 builds the page; the nav entry must never 500

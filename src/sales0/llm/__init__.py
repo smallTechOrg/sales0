@@ -1,4 +1,4 @@
-"""LLM abstraction layer: the LLMClient protocol and its adapters (Anthropic; any OpenAI-compatible endpoint)."""
+"""LLM abstraction layer: the LLMClient protocol and its one adapter, router0 (OpenAI-compatible)."""
 
 from __future__ import annotations
 
@@ -15,21 +15,14 @@ _built: tuple[tuple[object, ...], LLMClient] | None = None  # (provider fingerpr
 def build_client(config, *, record_health: bool = True) -> LLMClient:  # type: ignore[no-untyped-def]
     """A client for ``config`` (an ``llm.provider.ProviderConfig``). Raises ``LLMError`` when it cannot be built."""
     from sales0.config import get_settings
+    from sales0.llm.openai_adapter import OpenAICompatibleClient
 
-    if config.provider == "openai":
-        from sales0.llm.openai_adapter import OpenAICompatibleClient
-
-        return OpenAICompatibleClient(config, get_settings(), record_health=record_health)
-    from sales0.llm.anthropic_adapter import AnthropicClient
-
-    if not record_health:
-        return AnthropicClient(get_settings(), record_health=False)
-    return AnthropicClient(get_settings())
+    return OpenAICompatibleClient(config, get_settings(), record_health=record_health)
 
 
 def get_llm_client() -> LLMClient:
-    """The process-wide client for the provider in use (SMA-48: the admin's choice on the AI settings page, else
-    Anthropic from the server settings). Rebuilt when that choice changes."""
+    """The process-wide client for the provider in use (router0 from the server settings). Rebuilt when the config
+    changes."""
     global _built
     with _lock:
         if _client is not None:
@@ -48,7 +41,7 @@ def get_llm_client() -> LLMClient:
 
 
 def supports_web_search(client: object | None = None) -> bool:
-    """Can ``client`` (default: the one in use) run Anthropic's server-side web search? Clients that do not say
+    """Can ``client`` (default: the one in use) run server-side web search? router0 cannot. Clients that do not say
     (test doubles) are treated as able to, as before."""
     if client is None:
         with _lock:

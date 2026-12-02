@@ -1,6 +1,6 @@
 """SMA-48: the AI provider an admin chose on the AI settings page (one row, id 1).
 
-No row (or provider 'anthropic') = the server's own Anthropic settings (SALES0_ANTHROPIC_API_KEY, SALES0_LLM_MODEL).
+No row (or the retired provider 'anthropic') = the server's own router0 settings (SALES0_LLM_API_KEY, SALES0_LLM_MODEL).
 'openai' = any OpenAI-compatible Chat Completions endpoint (OpenAI, OpenRouter, Groq, Together, a local Ollama /
 vLLM / LM Studio ...). The key is stored Fernet-encrypted (``SALES0_SECRET_KEY``) and never shown again."""
 

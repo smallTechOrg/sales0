@@ -42,7 +42,7 @@
           <p id="ai-current">OpenAI-compatible: <code>{{ current.base_url }}</code>, model <code>{{ current.model }}</code>{% if current.research_model %} (research model <code>{{ current.research_model }}</code>){% endif %}.
             Key: {% if current.key_unreadable %}<span class="badge badge--low">stored but unreadable - enter it again</span>{% elif current.key_stored %}stored {{ current.key_hint }}{% else %}none{% endif %}.</p>
         {% else %}
-          <p id="ai-current">Anthropic, from the server settings: model <code>{{ current.server_model }}</code>, key {{ "present" if current.server_key_present else "MISSING (SALES0_ANTHROPIC_API_KEY)" }}.</p>
+          <p id="ai-current">router0, from the server settings: model <code>{{ current.server_model }}</code>, key {{ "present" if current.server_key_present else "MISSING (SALES0_LLM_API_KEY)" }}.</p>
         {% endif %}
         {% if current.updated_at and not current.managed_by_deployment %}<p class="muted">Last changed {{ current.updated_at|localdt }}{% if current.updated_by %} by {{ current.updated_by }}{% endif %}.</p>{% endif %}
         <p class="muted">When the AI does not answer, every page shows a banner saying why, and the work it could not do is listed on the <a href="/health">Health page</a> so you can finish it by hand.</p>
@@ -56,16 +56,16 @@
         <form method="post" action="/settings/ai" id="ai-settings-form" class="stack" autocomplete="off">
           <fieldset class="field">
             <legend class="field__label">Provider</legend>
-            <label><input type="radio" name="provider" value="anthropic" id="ai-provider-anthropic"{% if values.provider != "openai" %} checked{% endif %}> Anthropic (server settings: <code>{{ current.server_model }}</code>)</label><br>
-            <label><input type="radio" name="provider" value="openai" id="ai-provider-openai"{% if values.provider == "openai" %} checked{% endif %}> OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Together, Gemini, Ollama, vLLM ...)</label>
+            <label><input type="radio" name="provider" value="anthropic" id="ai-provider-anthropic"{% if values.provider != "openai" %} checked{% endif %}> router0 (server settings: <code>{{ current.server_model }}</code>)</label><br>
+            <label><input type="radio" name="provider" value="openai" id="ai-provider-openai"{% if values.provider == "openai" %} checked{% endif %}> Another OpenAI-compatible endpoint</label>
           </fieldset>
-          <p class="muted">The fields below are used only for an OpenAI-compatible endpoint. Prospect research's web search needs Anthropic; with another provider, research uses the website, LinkedIn and your notes only.</p>
+          <p class="muted">The fields below are used only for another OpenAI-compatible endpoint. Prospect research uses the website, LinkedIn and your notes (no web search).</p>
           <div class="field"><label class="field__label" for="ai-base-url">Endpoint URL</label>
-            <input class="input" id="ai-base-url" name="base_url" type="url" maxlength="500" list="ai-presets" value="{{ values.base_url }}" placeholder="https://api.openai.com/v1">
+            <input class="input" id="ai-base-url" name="base_url" type="url" maxlength="500" list="ai-presets" value="{{ values.base_url }}" placeholder="https://api.router0.smalltech.in/v1">
             <datalist id="ai-presets">{% for name, url in presets %}<option value="{{ url }}">{{ name }}</option>{% endfor %}</datalist>
             <span class="hint">The base URL; the app calls <code>/chat/completions</code> under it.</span></div>
           <div class="field"><label class="field__label" for="ai-model">Model</label>
-            <input class="input" id="ai-model" name="model" type="text" maxlength="200" value="{{ values.model }}" placeholder="gpt-4o-mini">
+            <input class="input" id="ai-model" name="model" type="text" maxlength="200" value="{{ values.model }}" placeholder="claude-haiku-5-5">
             <span class="hint">Must support function (tool) calling.</span></div>
           <div class="field"><label class="field__label" for="ai-research-model">Research model (optional)</label>
             <input class="input" id="ai-research-model" name="research_model" type="text" maxlength="200" value="{{ values.research_model }}" placeholder="same as Model">

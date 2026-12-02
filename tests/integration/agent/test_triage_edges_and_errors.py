@@ -10,7 +10,8 @@ from sales0.agent.graph import run_triage
 from sales0.agent.schemas import TriageDeps, TriageInput
 from sales0.config import get_settings
 from sales0.llm import LLMAuthError, LLMModelNotFound
-from sales0.llm.anthropic_adapter import AnthropicClient
+from sales0.llm.openai_adapter import OpenAICompatibleClient
+from sales0.llm.provider import deployment_config
 from tests.integration.agent.conftest import assert_well_formed, triage_real
 from tests.integration.agent.corpus import CORPUS, SEED_OFFERINGS
 
@@ -101,14 +102,14 @@ def test_buyer_post_without_any_contact_details_gets_null_email_and_phone() -> N
 
 
 def test_invalid_api_key_raises_llm_auth_error_from_run_triage() -> None:
-    bad = get_settings().model_copy(update={"anthropic_api_key": SecretStr("sk-ant-invalid-agent-test")})
-    deps = TriageDeps(llm=AnthropicClient(bad), offerings=SEED_OFFERINGS, examples=[], settings=bad)
-    with pytest.raises(LLMAuthError, match="Anthropic rejected the key"):
+    bad = get_settings().model_copy(update={"llm_api_key": SecretStr("r0-invalid-agent-test")})
+    deps = TriageDeps(llm=OpenAICompatibleClient(deployment_config(bad), bad), offerings=SEED_OFFERINGS, examples=[], settings=bad)
+    with pytest.raises(LLMAuthError, match="rejected the key"):
         run_triage(CORPUS["P1"], deps)
 
 
 def test_unknown_model_raises_llm_model_not_found_from_run_triage() -> None:
     bad = get_settings().model_copy(update={"llm_model": "claude-haiku-does-not-exist-0"})
-    deps = TriageDeps(llm=AnthropicClient(bad), offerings=SEED_OFFERINGS, examples=[], settings=bad)
+    deps = TriageDeps(llm=OpenAICompatibleClient(deployment_config(bad), bad), offerings=SEED_OFFERINGS, examples=[], settings=bad)
     with pytest.raises(LLMModelNotFound, match="claude-haiku-does-not-exist-0"):
         run_triage(CORPUS["P1"], deps)

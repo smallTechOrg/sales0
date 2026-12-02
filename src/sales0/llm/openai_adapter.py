@@ -1,15 +1,16 @@
-"""SMA-48: ``LLMClient`` over any OpenAI-compatible Chat Completions endpoint (``POST {base_url}/chat/completions``).
+"""SMA-48: ``LLMClient`` over an OpenAI-compatible Chat Completions endpoint (``POST {base_url}/chat/completions``).
 
-Same contract as the Anthropic adapter: the model must answer by calling the one function (forced
-``tool_choice``), own retry/backoff on 429 / 5xx / timeouts, one log line per call, errors mapped to the
-``LLMError`` family with user-facing messages that never contain the key, and every outcome noted in
-``llm.health`` so the app can say "AI unavailable: <why>".
+sales0's only LLM client: every call goes to router0 (``SALES0_LLM_BASE_URL``, default
+``https://api.router0.smalltech.in/v1``) with sales0's own router0 key (``SALES0_LLM_API_KEY``). The model must answer
+by calling the one function (forced ``tool_choice``), own retry/backoff on 429 / 5xx / timeouts, one log line per call,
+errors mapped to the ``LLMError`` family with user-facing messages that never contain the key, and every outcome noted
+in ``llm.health`` so the app can say "AI unavailable: <why>".
 
-What the Anthropic-only extras become here: server tools (web search) are not sent - callers check
-``supports_web_search`` first; ``effort`` and prompt caching are not sent; a request for the app's stronger model
-(research / keyword ideas) uses the admin's "research model" (else the default model). With the endpoint set by the
-deployment (``SALES0_LLM_*``, e.g. router0, which serves the Claude models by their own names) the requested model is
-sent as it is and each call is priced like on Anthropic, from the app's per-model prices (``llm.pricing``).
+Server tools (web search) are not sent - callers check ``supports_web_search`` first; ``effort`` and prompt caching
+are not sent. With router0 from the server settings (``source`` "deployment" or "server") the requested model is sent
+as it is (router0 serves the Claude models by their own names) and each call is priced from the app's per-model prices
+(``llm.pricing``). An admin-chosen endpoint (``source`` "admin") maps the app's stronger model (research / keyword
+ideas) to the admin's "research model" and is priced with the admin's prices.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ BACKOFF_CAP_S = 30.0
 PING_PROMPT = "Reply with OK"
 PING_MAX_TOKENS = 16  # some reasoning-style models need a few tokens before the word
 FIX = "check it on the AI settings page"
+MISSING_KEY_MESSAGE = "SALES0_LLM_API_KEY is missing — add sales0's router0 key to .env in the repo root"
 
 
 def _error_detail(resp: httpx.Response) -> str:
@@ -104,6 +106,12 @@ def convert_messages(system: str, messages: list[dict[str, Any]]) -> list[dict[s
     return out
 
 
+def new_http_client(*, timeout: float, headers: dict[str, str]) -> httpx.Client:
+    """The HTTP client every ``OpenAICompatibleClient`` talks through. The test suite swaps this function to replay
+    recorded router0 answers (tests/llm_cassette.py)."""
+    return httpx.Client(timeout=timeout, headers=headers)
+
+
 def _parse_arguments(raw: Any) -> dict[str, Any] | None:
     if isinstance(raw, dict):
         return raw
@@ -157,12 +165,14 @@ class OpenAICompatibleClient:
             raise LLMBadResponse(f"No endpoint URL is set for the OpenAI-compatible provider - {FIX}")
         if not config.model:
             raise LLMModelNotFound(f"No model is set for the OpenAI-compatible provider - {FIX}")
+        if config.source != "admin" and not config.api_key:
+            raise LLMAuthError(MISSING_KEY_MESSAGE)
         if config.key_unreadable:
             raise LLMAuthError("The stored AI provider key cannot be decrypted (SALES0_SECRET_KEY changed) - enter it again on the AI settings page")
         headers = {"Content-Type": "application/json"}
         if config.api_key:
             headers["Authorization"] = f"Bearer {config.api_key}"
-        self._http = http or httpx.Client(timeout=self._settings.llm_timeout_s, headers=headers)
+        self._http = http or new_http_client(timeout=self._settings.llm_timeout_s, headers=headers)
         if http is not None:
             self._http.headers.update(headers)
 
@@ -172,7 +182,7 @@ class OpenAICompatibleClient:
 
     def _model_for(self, requested: str | None) -> str:
         s = self._settings
-        if self._cfg.source == "deployment":
+        if self._cfg.source != "admin":
             return requested or self._cfg.model
         if requested and requested in {s.research_model, s.keyword_ideas_model} and requested != s.llm_model:
             return self._cfg.research_model or self._cfg.model
@@ -224,11 +234,13 @@ class OpenAICompatibleClient:
         code = resp.status_code
         lowered = detail.lower()
         if code in (401, 403):
-            return LLMAuthError(f"The AI provider rejected the key (HTTP {code}) - {FIX}{suffix}")
+            fix = FIX if self._cfg.source == "admin" else "check SALES0_LLM_API_KEY (sales0's router0 key)"
+            return LLMAuthError(f"The AI provider rejected the key (HTTP {code}) - {fix}{suffix}")
         if code == 402 or "insufficient_quota" in lowered or ("credit" in lowered and "balance" in lowered):
             return LLMAuthError(f"The AI provider account is out of credits (HTTP {code}){suffix}")
         if code == 404 or ("model" in lowered and ("not found" in lowered or "does not exist" in lowered)):
-            return LLMModelNotFound(f"Model '{model}' or the endpoint URL was not found (HTTP {code}) - {FIX}{suffix}")
+            fix = FIX if self._cfg.source == "admin" else "check SALES0_LLM_MODEL / SALES0_RESEARCH_MODEL"
+            return LLMModelNotFound(f"Model '{model}' or the endpoint URL was not found (HTTP {code}) - {fix}{suffix}")
         if code == 429 or code >= 500:
             return LLMTransientError(f"AI provider unavailable - retry later (HTTP {code}){suffix}")
         return LLMBadResponse(f"The AI provider rejected the request (HTTP {code}){suffix}")
@@ -316,7 +328,7 @@ class OpenAICompatibleClient:
         usage = data.get("usage") or {}
         input_tokens = int(usage.get("prompt_tokens") or 0)
         output_tokens = int(usage.get("completion_tokens") or 0)
-        if self._cfg.source == "deployment":
+        if self._cfg.source != "admin":
             cost = cost_usd_micros(max(0, input_tokens), max(0, output_tokens), self._settings, model=model)
         else:
             cost = round(input_tokens * self._cfg.price_input_usd_per_mtok + output_tokens * self._cfg.price_output_usd_per_mtok)
@@ -355,4 +367,4 @@ class OpenAICompatibleClient:
         )
 
 
-__all__ = ["OpenAICompatibleClient", "convert_messages"]
+__all__ = ["OpenAICompatibleClient", "convert_messages", "new_http_client"]

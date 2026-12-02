@@ -17,7 +17,7 @@ sales0 is a single Python process: one uvicorn worker serving a FastAPI app. It 
 3. **Job runner.** A single-flight background thread that runs browser jobs: `connect`, `check`, `discovery_run`. Only one runs at a time. The persistent browser profile must never be opened by two browser contexts at once. This rule is binding in Phase 1.1: Connect (headed), Re-check and runs (headless) all use the same profile directory.
 4. **Scraper.** Playwright (sync API) `launch_persistent_context` on a dedicated sales0 profile under `data/`. It uses the installed **Google Chrome** (`channel="chrome"`), or the bundled Chromium only when Chrome is not installed (`## LinkedIn browser (Phase 1.1)`). Connect is the only headed launch. Every check and run is headless. The scraper returns plain dataclasses and never touches the DB.
 5. **Triage agent.** A deterministic graph of plain-Python nodes around ONE structured Haiku call per enquiry (`agent.md`).
-6. **LLM layer.** The internal `LLMClient` protocol and its Anthropic adapter: retry/backoff, token usage, cost, and one structured log per call.
+6. **LLM layer.** The internal `LLMClient` protocol and its router0 (OpenAI-compatible) adapter: retry/backoff, token usage, cost, and one structured log per call.
 7. **Persistence.** SQLite file `data/sales0.db` (WAL mode), with migrations managed by Alembic.
 
 ```
@@ -28,7 +28,7 @@ Browser (htmx) ──HTTP──> FastAPI routes ──> services ──> SQLAlch
                                │                               ├─> scraper (Playwright, persistent profile)
                                │                               │      └─> linkedin.com  |  /__fixtures/linkedin (fixture mode, same server)
                                │                               ├─> services.dedupe (persist/merge)
-                               │                               └─> agent.graph.run_triage ─> llm.AnthropicClient ─> Anthropic API (Haiku)
+                               │                               └─> agent.graph.run_triage ─> llm.OpenAICompatibleClient ─> router0 (Haiku)
                                └─> htmx polling: /runs/{id}/progress, /setup/linkedin/status (every 1s while active)
 ```
 
@@ -67,7 +67,7 @@ User-binding constraints: Python 3.12 via asdf, `uv` with a project-local `.venv
 | Frontend | Server-rendered Jinja2 + **htmx 2.x vendored** at `web/static/vendor/htmx.min.js` + one small `app.js`, plain CSS | Zero-build and single-origin. The UI is lists, cards, forms and polling, with no complex client state. |
 | Database | **SQLite (production engine)** with SQLAlchemy 2.0 ORM + Alembic | 1–3 users and low thousands of rows on one laptop. Zero ops, single-file backup. |
 | Browser automation | Playwright for Python (sync API) `chromium.launch_persistent_context`, **`channel="chrome"`** (the installed Google Chrome) on a dedicated sales0 profile. It falls back to bundled Chromium (`channel="chromium"`, new headless) only when Chrome is absent (Phase 1.1). | User gate (binding): the user logs in once in a real Google Chrome window, not in a window that looks like incognito. The installed Chrome engine and version match a normal user's fingerprint. The same library drives the E2E tests. |
-| LLM | Anthropic Python SDK, model `claude-haiku-5-5` from `SALES0_LLM_MODEL`; or an OpenAI-compatible endpoint (`llm/openai_adapter.py`) chosen on the AI settings page or set by the deployment (`SALES0_LLM_BASE_URL` + `SALES0_LLM_API_KEY`, which wins). Production: router0 with the same Claude models | Binding (Haiku only, cheapest). Structured output via forced tool use. The operator moved production to the router0 gateway (2026-12). |
+| LLM | router0, smallTech's OpenAI-compatible gateway (`llm/openai_adapter.py`, `SALES0_LLM_BASE_URL` default `https://api.router0.smalltech.in/v1`, key `SALES0_LLM_API_KEY`), model `claude-haiku-5-5` from `SALES0_LLM_MODEL`. Local and hosted alike; the Anthropic SDK and adapter were removed 2026-12-02 | Binding (Haiku only, cheapest). Structured output via forced tool use. The operator moved production to the router0 gateway (2026-12). |
 | Config | pydantic-settings (`env_prefix="SALES0_"`, `env_file=".env"`, `extra="ignore"`), `SecretStr` for keys | Typed and validated at startup. Secrets cannot be printed. |
 | Logging | structlog → JSON lines on stdout (and `SALES0_LOG_FILE` if set) | Structured request, LLM and scrape logs from day one. |
 | Tests | pytest, pytest-playwright (headless Chromium), httpx (FastAPI TestClient), pytest-timeout | One runner for unit, integration and live E2E tests. |
@@ -83,7 +83,7 @@ User-binding constraints: Python 3.12 via asdf, `uv` with a project-local `.venv
 
 > **Assumed:** no prompt caching in Phase 1. The system prompt plus few-shot is ~1.5k tokens, below the size where caching pays off reliably. Cost math therefore covers plain input and output tokens only.
 
-Dependency rule: everything needed at runtime or deploy time goes in `[project].dependencies`: fastapi, uvicorn[standard], jinja2, python-multipart, sqlalchemy>=2.0, alembic, pydantic>=2, pydantic-settings, structlog, anthropic, playwright, tzdata, httpx. Only pytest, pytest-playwright and pytest-timeout go in `[dependency-groups].dev`. Versions are the latest at scaffold time, locked by the committed `uv.lock`. `uv sync` installs both groups.
+Dependency rule: everything needed at runtime or deploy time goes in `[project].dependencies`: fastapi, uvicorn[standard], jinja2, python-multipart, sqlalchemy>=2.0, alembic, pydantic>=2, pydantic-settings, structlog, playwright, tzdata, httpx. Only pytest, pytest-playwright and pytest-timeout go in `[dependency-groups].dev`. Versions are the latest at scaffold time, locked by the committed `uv.lock`. `uv sync` installs both groups.
 
 **Run command (documented, canonical):** `uv run python -m sales0`. This runs `.venv/bin/python -m sales0` on the pinned 3.12 and serves `http://127.0.0.1:8765/`. Override with `SALES0_PORT` or `SALES0_HOST`. **From Phase 1.1, no automated gate or test uses port 8765, and none connects to it**, because the user's own server may be running there (Conventions → Tests → Port isolation). E2E uses 8766 and the boot gate uses 8767. No gate or test reads or migrates `data/sales0.db`, and none opens a profile under the repo's `data/`.
 
@@ -136,7 +136,7 @@ Dependency rule: everything needed at runtime or deploy time goes in `[project].
 │   ├── llm/                        # scaffold: LLM abstraction layer
 │   │   ├── __init__.py             # get_llm_client(), reset_llm_client()
 │   │   ├── client.py               # LLMClient Protocol, StructuredRequest, LLMResponse
-│   │   ├── anthropic_adapter.py    # AnthropicClient: forced tool use, retries, usage, logging
+│   │   ├── openai_adapter.py       # OpenAICompatibleClient (router0): forced tool use, retries, usage, logging
 │   │   ├── pricing.py              # cost_usd_micros(input_tokens, output_tokens, settings)
 │   │   └── errors.py               # LLMAuthError, LLMModelNotFound, LLMTransientError, LLMBadResponse
 │   ├── prompts/                    # slice B: prompts as files
@@ -222,7 +222,7 @@ Dependency rule: everything needed at runtime or deploy time goes in `[project].
 - Every function crossing a module boundary takes and returns typed objects (Pydantic models or frozen dataclasses), never raw dicts. Routes never touch ORM objects; they receive `services.views.*`.
 - Services are synchronous and take `db: Session` first. Time comes from `sales0.clock` (`now: datetime | None = None` parameters where tests need control). Randomness comes from an injected `random.Random`.
 - Singletons expose reset seams: `get_settings`/`reset_settings`, `get_engine`/`reset_engine`, `get_llm_client`/`reset_llm_client`, `get_runner`/`reset_runner`.
-- Settings: `extra="ignore"`. Enum-like env values (`linkedin_mode`, `log_format`) are resolved through a property that strips inline `# comments` and whitespace and then validates. Startup fails loudly when `SALES0_ANTHROPIC_API_KEY` is missing, when the DB is not at head ("Run: uv run alembic upgrade head"), or when an invalid mode is set.
+- Settings: `extra="ignore"`. Enum-like env values (`linkedin_mode`, `log_format`) are resolved through a property that strips inline `# comments` and whitespace and then validates. Startup fails loudly when `SALES0_LLM_API_KEY` (sales0's router0 key) is missing, when the DB is not at head ("Run: uv run alembic upgrade head"), or when an invalid mode is set.
 - Starlette ≥1.0 form only: `templates.TemplateResponse(request, "x.html", {...})`.
 - No raw SQL strings except Alembic data seeds via `op.bulk_insert`. All queries go through the ORM or Core with bound parameters.
 - Money is stored as integer micro-USD (`cost_usd_micros`). It is displayed with the `usd` filter (≥4 decimals below $0.01, e.g. `$0.0012`). The header cost badge and run costs always show 4 decimals.

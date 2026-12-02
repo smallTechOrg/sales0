@@ -33,7 +33,7 @@ def test_harness_env_pins_port_8766_and_phase11_defaults(tmp_path: Path, monkeyp
     assert env["SALES0_LINKEDIN_BROWSER_CHANNEL"] == "chromium"
     assert env["SALES0_DATABASE_URL"].startswith("sqlite:///") and str(tmp_path) in env["SALES0_DATABASE_URL"]
     assert str(tmp_path) in env["SALES0_DATA_DIR"]
-    assert "SALES0_ANTHROPIC_API_KEY" not in env  # the child reads .env itself
+    assert "SALES0_LLM_API_KEY" not in env  # the child reads .env itself
     assert "SALES0_LINKEDIN_HEADLESS" not in env  # removed in Phase 1.1
     assert env["SALES0_SEED_SUGGESTED_KEYWORDS"] == "false"  # Phase 1.4: the test presses the button itself
     assert env["SALES0_SCRAPE_MAX_KEYWORDS_PER_RUN"] == "6"

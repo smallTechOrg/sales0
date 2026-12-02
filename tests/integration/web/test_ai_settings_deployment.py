@@ -1,8 +1,8 @@
 """SALES0_LLM_BASE_URL + SALES0_LLM_API_KEY (+ SALES0_LLM_MODEL): the deployment sets the AI provider (e.g. router0).
 
 It outranks the AI settings page's stored choice, the page shows it read-only and refuses to save, every model the app
-asks for is sent by name and priced with the app's own per-model prices, and the Anthropic key is not needed. A fake
-endpoint stands in for the gateway (no network).
+asks for is sent by name and priced with the app's own per-model prices. A fake endpoint stands in for the gateway
+(no network).
 """
 
 from __future__ import annotations
@@ -109,12 +109,11 @@ def test_the_test_button_checks_the_deployments_endpoint(web: TestClient, monkey
     assert KEY not in page.text
 
 
-def test_the_server_boots_without_an_anthropic_key(deployed: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SALES0_ANTHROPIC_API_KEY", " ")
+def test_the_server_boots_with_the_router0_key_only(deployed: None) -> None:
     reset_settings()
     s = get_settings()
-    assert not s.api_key_present and s.llm_from_deployment
-    check_startup(s)  # no StartupError about the Anthropic key
+    assert s.api_key_present and s.llm_from_deployment
+    check_startup(s)  # no StartupError about the key
 
 
 def test_partly_set_means_the_page_decides(monkeypatch: pytest.MonkeyPatch, db_url: str) -> None:

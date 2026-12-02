@@ -1,30 +1,29 @@
-"""Record/replay for the real-Haiku ("llm"-marked) tests.
+"""Record/replay for the real-model ("llm"-marked) tests.
 
-The seam is the Anthropic SDK object ``AnthropicClient`` already accepts: everything the app does
-around the HTTP call (retries, cost, ``llm_calls`` rows, error mapping, logging) still runs for real;
-only ``sdk.messages.create(**params)`` is answered from a cassette.
+The seam is the HTTP client of the router0 adapter (``sales0.llm.openai_adapter.new_http_client``):
+everything the app does around the HTTP call (retries, cost, ``llm_calls`` rows, error mapping, logging)
+still runs for real; only ``POST {SALES0_LLM_BASE_URL}/chat/completions`` is answered from a cassette.
 
 * Default (replay): the test's cassette ``tests/fixtures/llm_cassettes/<test module path>.json``
-  (shared by the module's tests) answers each request, keyed by a hash of the exact request params. No key, no network, ~0 s.
+  (shared by the module's tests) answers each request, keyed by a hash of the exact request body. No key, no network, ~0 s.
   A request the cassette does not hold FAILS with the command to re-record.
   A module with no cassette file at all is skipped (reason names the recorder) unless ``SALES0_TEST_LLM_STRICT=1``.
-* ``SALES0_TEST_LLM_REFRESH=1`` (record): the real Anthropic SDK is called (needs a real key) and
-  the cassette is rewritten. Use ``scripts/record_llm_cassettes.sh``.
+* ``SALES0_TEST_LLM_REFRESH=1`` (record): router0 is called for real (needs sales0's router0 key in
+  ``SALES0_LLM_API_KEY``) and the cassette is rewritten. Use ``scripts/record_llm_cassettes.sh``.
 
 Wiring (tests/conftest.py)::
 
     pytest_plugins = ["tests.llm_cassette"]
 
-The plugin patches ``anthropic.Anthropic`` for every test marked ``llm`` (not ``eval``, not ``e2e``), so
-``get_llm_client()``, ``AnthropicClient(settings)`` and monkeypatched keys all go through the cassette.
+The plugin swaps ``new_http_client`` for every test marked ``llm`` (not ``eval``, not ``e2e``), so
+``get_llm_client()``, ``OpenAICompatibleClient(...)`` and monkeypatched keys all go through the cassette.
 Subprocesses (``python -m sales0.cli check-llm``) are covered through ``sitecustomize`` (see
 ``tests/llm_cassette_boot``): the plugin exports the cassette path/mode and a PYTHONPATH to it.
 
-Keying: sha256 of the canonical JSON of the params with ISO dates/timestamps and UUIDs masked, plus a key class
-("ok" or "bad" for a key containing "invalid"), so the bad-key tests do not collide with the good ones.
+Keying: sha256 of the canonical JSON of the request body with ISO dates/timestamps and UUIDs masked, plus a key
+class ("ok" or "bad" for a key containing "invalid"), so the bad-key tests do not collide with the good ones.
 A second, looser key (all digits masked) is the fallback so ids / counters in prompts do not break replay.
-Repeated identical requests replay the recorded responses in order (the last one repeats), which keeps
-prompt-cache tests (first call writes the cache, second reads it) faithful.
+Repeated identical requests replay the recorded responses in order (the last one repeats).
 """
 
 from __future__ import annotations
@@ -36,9 +35,9 @@ import re
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -48,7 +47,8 @@ REFRESH_ENV = "SALES0_TEST_LLM_REFRESH"
 STRICT_ENV = "SALES0_TEST_LLM_STRICT"  # 1: a module without a cassette FAILS (CI) instead of skipping
 FILE_ENV = "SALES0_LLM_CASSETTE_FILE"  # exported for subprocesses
 RECORD_HINT = (
-    "re-record locally with a real Anthropic key in .env: scripts/record_llm_cassettes.sh (SALES0_TEST_LLM_REFRESH=1)"
+    "re-record locally with sales0's router0 key in SALES0_LLM_API_KEY: scripts/record_llm_cassettes.sh "
+    "(SALES0_TEST_LLM_REFRESH=1)"
 )
 
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?")
@@ -61,7 +61,17 @@ def refresh_mode() -> bool:
 
 
 def key_class(api_key: str | None) -> str:
+    """'bad' for a key containing 'invalid' (the bad-key tests), else 'ok'. Takes a key or an Authorization header."""
     return "bad" if api_key and "invalid" in api_key.lower() else "ok"
+
+
+def tool_of(params: dict[str, Any]) -> str | None:
+    """The forced function's name (Chat Completions ``tool_choice``), for the cassette entry and miss messages."""
+    choice = params.get("tool_choice")
+    if isinstance(choice, dict):
+        return (choice.get("function") or {}).get("name")
+    tools = params.get("tools") or []
+    return ((tools[0] or {}).get("function") or {}).get("name") if tools else None
 
 
 def _canonical(params: dict[str, Any], kclass: str) -> str:
@@ -88,54 +98,27 @@ def request_keys(params: dict[str, Any], kclass: str = "ok") -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------- serialisation
-def _dump(obj: Any) -> Any:
-    if hasattr(obj, "model_dump"):
-        return obj.model_dump(mode="json")
-    if isinstance(obj, dict):
-        return {k: _dump(v) for k, v in obj.items()}
-    if isinstance(obj, list | tuple):
-        return [_dump(v) for v in obj]
-    return obj
-
-
-def _ns(obj: Any) -> Any:
-    if isinstance(obj, dict):
-        # a tool_use block's ``input`` stays a plain dict (the adapter checks isinstance(..., dict))
-        return SimpleNamespace(**{k: (v if k == "input" else _ns(v)) for k, v in obj.items()})
-    if isinstance(obj, list):
-        return [_ns(v) for v in obj]
-    return obj
-
-
-def _message_record(message: Any) -> dict[str, Any]:
-    data = _dump(message)
-    req_id = getattr(message, "_request_id", None)
-    if req_id:
-        data["_request_id"] = req_id
-    return {"message": data}
+def _response_record(response: httpx.Response) -> dict[str, Any]:
+    try:
+        body: Any = response.json()
+    except ValueError:
+        body = response.text
+    rec: dict[str, Any] = {"status": response.status_code, "body": body}
+    retry_after = response.headers.get("retry-after")
+    if retry_after is not None:
+        rec["retry_after"] = retry_after
+    return {"response": rec}
 
 
 def _error_record(exc: Exception) -> dict[str, Any]:
-    rec: dict[str, Any] = {"type": type(exc).__name__, "message": str(exc)}
-    status = getattr(exc, "status_code", None)
-    if status is not None:
-        rec["status"] = status
-        rec["body"] = getattr(exc, "body", None)
-    return {"error": rec}
+    return {"error": {"type": type(exc).__name__, "message": str(exc)}}
 
 
-def _rebuild_error(rec: dict[str, Any]) -> Exception:
-    import anthropic
-    import httpx
-
-    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-    cls = getattr(anthropic, rec["type"], anthropic.APIError)
-    if "status" in rec:
-        response = httpx.Response(rec["status"], request=request, headers={"retry-after": "0"})
-        return cls(rec["message"], response=response, body=rec.get("body"))
-    if cls is anthropic.APIConnectionError or cls is anthropic.APITimeoutError:
-        return cls(request=request) if cls is anthropic.APITimeoutError else cls(message=rec["message"], request=request)
-    return anthropic.APIError(rec["message"], request, body=None)
+def _rebuild_error(rec: dict[str, Any], request: httpx.Request) -> Exception:
+    cls = getattr(httpx, rec["type"], None)
+    if isinstance(cls, type) and issubclass(cls, httpx.TransportError):
+        return cls(rec["message"], request=request)
+    return httpx.ConnectError(rec["message"], request=request)
 
 
 # ---------------------------------------------------------------------------- the cassette
@@ -143,7 +126,7 @@ class CassetteMiss(AssertionError):
     pass
 
 
-MISSES: list[str] = []  # the adapter maps SDK errors to LLMBadResponse (hiding this one): the fixture fails the test on any
+MISSES: list[str] = []  # callers may swallow the miss (e.g. a broad except): the fixture fails the test on any
 
 
 class Cassette:
@@ -176,7 +159,7 @@ class Cassette:
     def add(self, params: dict[str, Any], kclass: str, result: dict[str, Any]) -> None:
         exact, loose = request_keys(params, kclass)
         summary = (params.get("messages") or [{}])[-1].get("content", "")
-        entry = {"key": exact, "loose": loose, "model": params.get("model"), "tool": (params.get("tool_choice") or {}).get("name"),
+        entry = {"key": exact, "loose": loose, "model": params.get("model"), "tool": tool_of(params),
                  "lport": loopback_port(params),
                  "preview": (summary if isinstance(summary, str) else json.dumps(summary))[:120], **result}
         with self._lock:
@@ -194,59 +177,50 @@ class Cassette:
                     return hits[min(n, len(hits) - 1)]
         miss = CassetteMiss(
             f"no recorded LLM response for this request in {self.path.as_posix().replace(REPO_ROOT.as_posix() + '/', '')} "
-            f"(key {exact}, model {params.get('model')}, tool {(params.get('tool_choice') or {}).get('name')}); {RECORD_HINT}"
+            f"(key {exact}, model {params.get('model')}, tool {tool_of(params)}); {RECORD_HINT}"
         )
         MISSES.append(str(miss))
         raise miss
 
 
-class _Messages:
-    def __init__(self, owner: CassetteSDK) -> None:
-        self._owner = owner
+class CassetteTransport(httpx.BaseTransport):
+    """Answers the router0 adapter's ``POST .../chat/completions`` from the cassette (or, recording, from router0)."""
 
-    def create(self, **params: Any) -> Any:
-        return self._owner.create(**params)
-
-
-class CassetteSDK:
-    """Stands in for ``anthropic.Anthropic(...)`` (only ``.messages.create`` is used by the adapter)."""
-
-    def __init__(self, cassette: Cassette, *, api_key: str | None, real_factory: Any, kwargs: dict[str, Any]) -> None:
+    def __init__(self, cassette: Cassette, *, real: httpx.BaseTransport | None = None) -> None:
         self.cassette = cassette
-        self.kclass = key_class(api_key)
-        self._real_factory = real_factory
-        self._kwargs = kwargs
-        self._real: Any = None
-        self.messages = _Messages(self)
+        self._real = real
 
-    def create(self, **params: Any) -> Any:
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        params = json.loads(request.read() or b"{}")
+        kclass = key_class(request.headers.get("authorization"))
         if self.cassette.record:
-            return self._record(params)
-        rec = self.cassette.lookup(params, self.kclass)
+            return self._record(request, params, kclass)
+        rec = self.cassette.lookup(params, kclass)
         time.sleep(0.002)  # the adapter reports latency_ms from a monotonic clock; keep it > 0
         if "error" in rec:
-            raise _rebuild_error(rec["error"])
-        data = dict(rec["message"])
+            raise _rebuild_error(rec["error"], request)
+        data = rec["response"]
+        body = data["body"]
         # A fixture site listens on a different port every run: point the recorded URLs at this run's port.
         old, new = rec.get("lport"), loopback_port(params)
         if old and new and old != new:
-            data = json.loads(json.dumps(data).replace(f"127.0.0.1:{old}", f"127.0.0.1:{new}"))
-        req_id = data.pop("_request_id", None)
-        msg = _ns(data)
-        if req_id:
-            msg._request_id = req_id
-        return msg
+            body = json.loads(json.dumps(body).replace(f"127.0.0.1:{old}", f"127.0.0.1:{new}"))
+        headers = {"retry-after": "0"} if data["status"] >= 400 else {}
+        if isinstance(body, str):
+            return httpx.Response(data["status"], text=body, headers=headers, request=request)
+        return httpx.Response(data["status"], json=body, headers=headers, request=request)
 
-    def _record(self, params: dict[str, Any]) -> Any:
+    def _record(self, request: httpx.Request, params: dict[str, Any], kclass: str) -> httpx.Response:
         if self._real is None:
-            self._real = self._real_factory(**self._kwargs)
+            self._real = httpx.HTTPTransport()
         try:
-            message = self._real.messages.create(**params)
+            response = self._real.handle_request(request)
+            response.read()
         except Exception as exc:  # noqa: BLE001 - recorded, then re-raised unchanged
-            self.cassette.add(params, self.kclass, _error_record(exc))
+            self.cassette.add(params, kclass, _error_record(exc))
             raise
-        self.cassette.add(params, self.kclass, _message_record(message))
-        return message
+        self.cassette.add(params, kclass, _response_record(response))
+        return response
 
 
 # ---------------------------------------------------------------------------- patching
@@ -265,25 +239,24 @@ _RESET: set[Path] = set()  # record mode: cassettes already wiped in this proces
 
 
 def install(path: Path, *, record: bool, fresh: bool = True) -> Any:
-    """Patch ``anthropic.Anthropic`` process-wide; returns an undo callable."""
-    import anthropic
+    """Swap the router0 adapter's ``new_http_client`` process-wide; returns an undo callable."""
+    from sales0.llm import openai_adapter
 
-    real_cls = anthropic.Anthropic
+    real_factory = openai_adapter.new_http_client
     fresh = record and fresh and path not in _RESET
     _RESET.add(path)
     cassette = Cassette(path, record=record, fresh=fresh)
 
-    def factory(*args: Any, **kwargs: Any) -> CassetteSDK:
-        api_key = kwargs.get("api_key") if "api_key" in kwargs else (args[0] if args else None)
-        return CassetteSDK(cassette, api_key=api_key, real_factory=real_cls, kwargs=dict(kwargs))
+    def factory(*, timeout: float, headers: dict[str, str]) -> httpx.Client:
+        return httpx.Client(timeout=timeout, headers=headers, transport=CassetteTransport(cassette))
 
     global ACTIVE
-    anthropic.Anthropic = factory  # type: ignore[misc,assignment]
+    openai_adapter.new_http_client = factory  # type: ignore[assignment]
     ACTIVE = cassette
 
     def undo() -> None:
         global ACTIVE
-        anthropic.Anthropic = real_cls  # type: ignore[misc]
+        openai_adapter.new_http_client = real_factory  # type: ignore[assignment]
         ACTIVE = None
 
     return undo
@@ -321,7 +294,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 @pytest.fixture(autouse=True, scope="module")
 def _llm_cassette_module(request: pytest.FixtureRequest) -> Any:
-    """Patches ``anthropic.Anthropic`` for the whole module (module-scoped fixtures of real-Haiku tests run
+    """Swaps the router0 adapter's HTTP client for the whole module (module-scoped fixtures of real-model tests run
     before any function fixture) when it holds at least one eligible ``llm`` test."""
     module = request.node
     if not any(_eligible(i) for i in request.session.items if getattr(i, "module", None) is getattr(module, "obj", None)):
@@ -337,9 +310,9 @@ def _llm_cassette_module(request: pytest.FixtureRequest) -> Any:
         reset_settings()
         if not get_settings().api_key_present:
             mp.undo()
-            pytest.fail(f"{REFRESH_ENV}=1 needs a real SALES0_ANTHROPIC_API_KEY")
-    elif not os.environ.get("SALES0_ANTHROPIC_API_KEY"):
-        mp.setenv("SALES0_ANTHROPIC_API_KEY", "sk-replay-dummy")  # replay needs no real key
+            pytest.fail(f"{REFRESH_ENV}=1 needs sales0's real router0 key in SALES0_LLM_API_KEY")
+    elif not os.environ.get("SALES0_LLM_API_KEY"):
+        mp.setenv("SALES0_LLM_API_KEY", "r0-replay-dummy")  # replay needs no real key
     mp.setenv(FILE_ENV, str(path))
     mp.setenv(REFRESH_ENV, "1" if record else "0")
     mp.setenv("PYTHONPATH", os.pathsep.join(p for p in (str(BOOT_DIR), str(REPO_ROOT), os.environ.get("PYTHONPATH", "")) if p))
@@ -354,7 +327,7 @@ def _llm_cassette_module(request: pytest.FixtureRequest) -> Any:
 @pytest.fixture(autouse=True)
 def _llm_cassette(request: pytest.FixtureRequest, _llm_cassette_module: Any) -> Any:
     """Per test: fresh replay counters, a clean settings/client, and the test FAILS on any cassette miss
-    (the adapter maps SDK errors, which would otherwise hide it)."""
+    (a caller that swallows errors would otherwise hide it)."""
     if _llm_cassette_module is None or not _eligible(request.node):
         yield None
         return

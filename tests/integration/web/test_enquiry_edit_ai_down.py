@@ -24,7 +24,7 @@ from tests.integration.web.conftest import HX
 from tests.support.fake_llm import FakeLLMClient, triage_answer
 
 POST = "Hiring a GenAI trainer: Pasted Logistics needs a two-day GenAI workshop for 30 managers in Pune next month."
-CREDITS = "Your credit balance is too low to access the Anthropic API."
+CREDITS = "Your credit balance is too low for this request."
 
 
 class Broken(FakeLLMClient):
@@ -37,7 +37,7 @@ class Broken(FakeLLMClient):
 
 @pytest.fixture
 def web(db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    monkeypatch.setenv("SALES0_ANTHROPIC_API_KEY", "sk-ant-test-not-real")
+    monkeypatch.setenv("SALES0_LLM_API_KEY", "r0-test-not-real")
     reset_settings()
     health.reset()
     set_llm_client(Broken())

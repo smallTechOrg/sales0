@@ -168,7 +168,7 @@ def _free_port() -> int:
 
 
 def _server_env(tmp_path: Path, **extra: str) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("SALES0_") or k == "SALES0_ANTHROPIC_API_KEY"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SALES0_") or k == "SALES0_LLM_API_KEY"}
     env.update(
         SALES0_DATABASE_URL=get_settings().resolved_database_url,
         SALES0_DATA_DIR=str(tmp_path / "data"),
@@ -218,7 +218,7 @@ def test_documented_run_command_boots_and_serves_health(db_url: str, tmp_path: P
             output, _ = proc.communicate()
     events = {line.get("event") for line in _log_lines(output)}
     assert {"server_starting", "app_started", "http_request"} <= events, output[-2000:]
-    key = get_settings().anthropic_api_key
+    key = get_settings().llm_api_key
     assert key is not None and key.get_secret_value() not in output
 
 

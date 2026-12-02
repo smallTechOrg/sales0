@@ -55,7 +55,7 @@ def health_page(request: Request, db: Session = Depends(get_db)) -> HTMLResponse
 
 @router.post("/health/ai-check")
 def health_ai_check(request: Request, db: Session = Depends(get_db), member=Depends(get_acting_member_optional)):  # noqa: ANN001, ANN201
-    """One tiny AI call to see whether Anthropic answers; the result shows on the Health page."""
+    """One tiny AI call to see whether the AI (router0) answers; the result shows on the Health page."""
     from fastapi.responses import RedirectResponse
 
     from sales0.services import ai_status

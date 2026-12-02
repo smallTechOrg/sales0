@@ -806,7 +806,7 @@ def finalise_run(
         run = state.run
         run.error_message = clip(state.fatal_llm, 500)
         state.set_status("failed", note="llm_fatal")
-        run.current_step = "AI triage stopped — fix the Anthropic settings in .env, then Retry triage"
+        run.current_step = "AI triage stopped — fix SALES0_LLM_API_KEY (sales0's router0 key), then Retry triage"
     else:
         if cap_hit:
             posts_today = posts_seen_today(db, account_id=account_id)

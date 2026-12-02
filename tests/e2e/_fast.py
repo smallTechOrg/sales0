@@ -52,7 +52,7 @@ def live_server(
     env.setdefault("SALES0_SCRAPE_PACE_SCALE", os.environ.get("SALES0_TEST_PACE_SCALE", "0.2"))  # fixture-mode-only speed knob
     if not (real_llm or real_llm_forced()):
         env["SALES0_E2E_FAKE_LLM"] = "1"
-        env.setdefault("SALES0_ANTHROPIC_API_KEY", "sk-fake-e2e-not-a-real-key")  # startup needs a key; the oracle never calls out
+        env.setdefault("SALES0_LLM_API_KEY", "r0-fake-e2e-not-a-real-key")  # startup needs a key; the oracle never calls out
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(_FAKE_DIR), env.get("PYTHONPATH", "")]))
     server = LiveServer(root, port=port or free_port(), extra_env=env)
     root.mkdir(parents=True, exist_ok=True)

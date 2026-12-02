@@ -12,10 +12,11 @@
     code under test swallowed the error.
 * Safety cool-downs default to 0 (the cool-down's own tests set them) and the browser
   channel defaults to ``chromium`` so the suite is deterministic on any machine.
-* The Anthropic key is read from the repo-root ``.env`` by ``get_settings()``. Only RECORDING the LLM cassettes
-  (``SALES0_TEST_LLM_REFRESH=1``) requires it (the session FAILS without one); ``llm`` integration tests replay
-  cassettes (no key, no network) and the e2e journeys use a fake-LLM oracle except the real-Haiku ones, which skip
-  themselves when no key is configured.
+* sales0's router0 key (``SALES0_LLM_API_KEY``) is read from the environment or the repo-root ``.env`` by
+  ``get_settings()``. Only RECORDING the LLM cassettes (``SALES0_TEST_LLM_REFRESH=1``) requires a real one (the session
+  FAILS without one); ``llm`` integration tests replay cassettes (no key, no network) and the e2e journeys use a
+  fake-LLM oracle except the real-model ones, which skip themselves when no key is configured.
+  ``SALES0_LLM_BASE_URL`` is cleared, so every test sees the default (router0).
 * ``db_url`` returns a fresh SQLite file migrated to head with Alembic.
 * ``SALES0_TEST_POSTGRES_URL`` (e.g. ``postgresql+psycopg://postgres@127.0.0.1:55432/postgres``) runs the same suites on
   PostgreSQL: one template database is migrated to head once per session and every test gets its own
@@ -40,7 +41,7 @@ from sales0.db.migrate_check import alembic_config
 
 pytest_plugins = ["tests.llm_cassette"]
 
-KEY_MISSING_MESSAGE = "SALES0_ANTHROPIC_API_KEY missing in .env"
+KEY_MISSING_MESSAGE = "SALES0_LLM_API_KEY (sales0's router0 key) missing in the environment or .env"
 
 # Singletons with reset seams. Later slices' seams are picked up automatically when their
 # module exists (a missing module or function is skipped).
@@ -95,7 +96,7 @@ TEST_ENV = {
 }
 _CLEARED_ENV = ("SALES0_LOG_FILE", "SALES0_HOST", "SALES0_MCP_TOKEN", "SALES0_ZER0_ISSUER",
                 "SALES0_ZER0_CLIENT_ID", "SALES0_ZER0_CLIENT_SECRET", "SALES0_ZER0_TENANT",
-                "SALES0_LLM_BASE_URL", "SALES0_LLM_API_KEY")
+                "SALES0_LLM_BASE_URL")
 
 # ----------------------------------------------------------------------- port isolation
 # The user's own sales0. Tests never connect to it (socket guard) and never default to it.

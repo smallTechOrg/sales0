@@ -10,12 +10,12 @@ scripts/test.sh -- tests/unit/crm -k keys      # any pytest args
 uv run pytest tests/integration/crm -n 3       # by hand
 ```
 
-Without a `.env` key set `SALES0_ANTHROPIC_API_KEY=sk-test-dummy` and add `-m "not llm"` (the script does both).
+Without a `.env` key set `SALES0_LLM_API_KEY=r0-test-dummy` and add `-m "not llm"` (the script does both).
 Cap workers on an 8 GB laptop: `-n 3` or `-n 4` for integration, `-n 3` for e2e (each e2e worker is a
 Chromium plus a server). `addopts` carries `--dist loadgroup`: tests marked
 `@pytest.mark.xdist_group("name")` run on the same worker, in order.
 
-Markers: `llm` (real Anthropic call), `browser`, `e2e`, `slow` (opt-in label for the >5 s tests; excluded by
+Markers: `llm` (real router0 call, replayed from a cassette), `browser`, `e2e`, `slow` (opt-in label for the >5 s tests; excluded by
 `fast`), `sqlite_only`, `unmigrated`, `eval`.
 
 ## Isolation rules (what makes `-n` safe)

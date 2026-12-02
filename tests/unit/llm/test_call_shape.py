@@ -1,9 +1,8 @@
-"""The wire shape of every Haiku 5.5 request.
+"""The wire shape of every request sales0 sends to router0 (Chat Completions).
 
-Since 2026-10-21 claude-haiku-5-5 rejects (HTTP 400) any sampling or extended-thinking
-parameter: temperature, top_p, top_k, thinking / budget_tokens. These tests drive the
-real ``anthropic`` SDK over an ``httpx.MockTransport`` and inspect the exact JSON body the
-adapter would put on the wire, so a stray kwarg anywhere in the stack is caught.
+claude-haiku-5-5 rejects (HTTP 400) any sampling or extended-thinking parameter: temperature, top_p, top_k,
+thinking / budget_tokens. These tests drive the router0 client over an ``httpx.MockTransport`` and inspect the exact
+JSON body it would put on the wire, so a stray kwarg anywhere in the stack is caught.
 """
 
 from __future__ import annotations
@@ -11,14 +10,14 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import anthropic
-import httpx2 as httpx
+import httpx
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from sales0.config import Settings
-from sales0.llm import StructuredRequest
-from sales0.llm.anthropic_adapter import AnthropicClient
+from sales0.config import ROUTER0_BASE_URL, Settings
+from sales0.llm import LLMAuthError, StructuredRequest
+from sales0.llm.openai_adapter import OpenAICompatibleClient
+from sales0.llm.provider import deployment_config, server_config
 
 FORBIDDEN_KEYS = frozenset({"temperature", "top_p", "top_k", "thinking", "budget_tokens"})
 
@@ -35,36 +34,36 @@ def _all_keys(value: Any) -> set[str]:
     return set()
 
 
-def _tool_message() -> dict[str, Any]:
+def _tool_reply(model: str = "claude-haiku-5-5") -> dict[str, Any]:
     return {
-        "id": "msg_test",
-        "type": "message",
-        "role": "assistant",
-        "model": "claude-haiku-5-5",
-        "content": [{"type": "tool_use", "id": "toolu_1", "name": "record_echo", "input": {"word": "hi"}}],
-        "stop_reason": "tool_use",
-        "stop_sequence": None,
-        "usage": {"input_tokens": 100, "output_tokens": 20},
-    }
+        "id": "chatcmpl-test", "object": "chat.completion", "model": model,
+        "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+            "role": "assistant", "content": None,
+            "tool_calls": [{"id": "call_1", "type": "function",
+                            "function": {"name": "record_echo", "arguments": json.dumps({"word": "hi"})}}]}}],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+    }  # fmt: skip
 
 
-def _text_message() -> dict[str, Any]:
-    return {**_tool_message(), "content": [{"type": "text", "text": "OK"}], "stop_reason": "end_turn"}
+def _text_reply() -> dict[str, Any]:
+    return {"id": "chatcmpl-ping", "model": "claude-haiku-5-5", "usage": {"prompt_tokens": 9, "completion_tokens": 2},
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "OK"}}]}  # fmt: skip
 
 
-def _client(reply: dict[str, Any]) -> tuple[AnthropicClient, list[dict[str, Any]]]:
-    bodies: list[dict[str, Any]] = []
+def _settings() -> Settings:
+    return Settings(_env_file=None, llm_api_key=SecretStr("r0-not-a-real-key"))
+
+
+def _client(reply: dict[str, Any]) -> tuple[OpenAICompatibleClient, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/v1/messages"
-        bodies.append(json.loads(request.content))
+        seen.append(request)
         return httpx.Response(200, json=reply)
 
-    sdk = anthropic.Anthropic(
-        api_key="not-a-real-key", max_retries=0, http_client=httpx.Client(transport=httpx.MockTransport(handler))
-    )
-    settings = Settings(_env_file=None, anthropic_api_key=SecretStr("not-a-real-key"))
-    return AnthropicClient(settings, sdk=sdk), bodies
+    settings = _settings()
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    return OpenAICompatibleClient(deployment_config(settings), settings, http=http, sleep=lambda _s: None), seen
 
 
 def _request(**overrides: Any) -> StructuredRequest:
@@ -81,38 +80,37 @@ def _request(**overrides: Any) -> StructuredRequest:
     return StructuredRequest(**{**values, **overrides})
 
 
+def test_every_call_goes_to_router0_with_sales0s_key() -> None:
+    client, seen = _client(_tool_reply())
+    client.structured(_request())
+    assert str(seen[0].url) == f"{ROUTER0_BASE_URL}/chat/completions"
+    assert seen[0].headers["authorization"] == "Bearer r0-not-a-real-key"
+
+
 def test_structured_body_has_no_sampling_or_thinking_params() -> None:
-    client, bodies = _client(_tool_message())
+    client, seen = _client(_tool_reply())
     resp = client.structured(_request())
     assert resp.tool_input == {"word": "hi"}
-    (body,) = bodies
-    assert set(body) == {"model", "system", "messages", "tools", "tool_choice", "max_tokens"}
+    body = json.loads(seen[0].content)
+    assert set(body) == {"model", "messages", "tools", "tool_choice", "max_tokens"}
     assert body["model"] == "claude-haiku-5-5"
-    assert body["tool_choice"] == {"type": "tool", "name": "record_echo"}
+    assert body["tool_choice"] == {"type": "function", "function": {"name": "record_echo"}}
     assert not (_all_keys(body) - {"word"}) & FORBIDDEN_KEYS
 
 
 def test_ping_body_has_no_sampling_or_thinking_params() -> None:
-    client, bodies = _client(_text_message())
+    client, seen = _client(_text_reply())
     assert client.ping().text == "OK"
-    (body,) = bodies
+    body = json.loads(seen[0].content)
     assert set(body) == {"model", "messages", "max_tokens"}
     assert not _all_keys(body) & FORBIDDEN_KEYS
 
 
-def test_effort_defaults_to_not_sent() -> None:
-    client, bodies = _client(_tool_message())
-    client.structured(_request())
-    assert "output_config" not in bodies[0]
-
-
-def test_effort_low_is_sent_as_output_config_alongside_forced_tool_choice() -> None:
-    client, bodies = _client(_tool_message())
+def test_effort_is_never_sent() -> None:
+    client, seen = _client(_tool_reply())
     client.structured(_request(effort="low"))
-    (body,) = bodies
-    assert body["output_config"] == {"effort": "low"}
-    assert body["tool_choice"] == {"type": "tool", "name": "record_echo"}
-    assert not _all_keys(body) & FORBIDDEN_KEYS
+    body = json.loads(seen[0].content)
+    assert "output_config" not in body and not _all_keys(body) & FORBIDDEN_KEYS
 
 
 @pytest.mark.parametrize("bad", ["minimal", "", "LOW", 3])
@@ -122,11 +120,17 @@ def test_effort_rejects_values_outside_the_allowed_set(bad: Any) -> None:
 
 
 def test_research_model_override_is_sent_and_priced_with_the_research_price() -> None:
-    client, bodies = _client({**_tool_message(), "model": "claude-sonnet-5-5"})
+    client, seen = _client(_tool_reply("claude-sonnet-5-5"))
     base = client.structured(_request())
     over = client.structured(_request(model="claude-sonnet-5-5"))
-    assert bodies[0]["model"] == "claude-haiku-5-5" and bodies[1]["model"] == "claude-sonnet-5-5"
+    assert json.loads(seen[0].content)["model"] == "claude-haiku-5-5"
+    assert json.loads(seen[1].content)["model"] == "claude-sonnet-5-5"
     s = Settings(_env_file=None)
     assert base.cost_usd_micros == round(100 * s.llm_price_input_usd_per_mtok + 20 * s.llm_price_output_usd_per_mtok)
     assert over.cost_usd_micros == round(100 * s.research_price_input_usd_per_mtok + 20 * s.research_price_output_usd_per_mtok)
     assert over.cost_usd_micros > base.cost_usd_micros
+
+
+def test_without_sales0s_router0_key_no_client_is_built() -> None:
+    with pytest.raises(LLMAuthError, match="SALES0_LLM_API_KEY"):
+        OpenAICompatibleClient(server_config(Settings(_env_file=None, llm_api_key=None)), Settings(_env_file=None))

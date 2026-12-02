@@ -12,7 +12,7 @@ from sales0.config import Settings, StartupError, check_startup
 KEY = SecretStr("not-a-real-key")
 GOOD: dict[str, Any] = {
     "mode": "hosted",
-    "anthropic_api_key": KEY,
+    "llm_api_key": KEY,
     "database_url": "postgresql://u:p@db.internal:5432/sales0",
     "secret_key": "k" * 32,
     "public_base_url": "https://sales0.example.com",
@@ -57,7 +57,7 @@ def test_hosted_mode_refuses_to_boot_half_configured(override: dict[str, Any], n
 def test_hosted_mode_has_no_background_threads_by_construction() -> None:
     s = make(scheduler_enabled=True, reply_poll_minutes=10, sheet_sync_minutes=30)
     assert (s.scheduler_enabled, s.reply_poll_minutes, s.sheet_sync_minutes) == (False, 0, 0)
-    local = Settings(_env_file=None, anthropic_api_key=KEY, scheduler_enabled=True, reply_poll_minutes=10)
+    local = Settings(_env_file=None, llm_api_key=KEY, scheduler_enabled=True, reply_poll_minutes=10)
     assert local.scheduler_enabled and local.reply_poll_minutes == 10 and not local.is_hosted
 
 
@@ -88,7 +88,7 @@ def test_db_parts_build_the_url_and_escape_the_password() -> None:
 
 def test_local_defaults_are_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SALES0_DATABASE_URL", raising=False)
-    s = Settings(_env_file=None, anthropic_api_key=KEY)
+    s = Settings(_env_file=None, llm_api_key=KEY)
     assert s.mode == "local" and s.worker_token is None and not s.auto_migrate
     assert s.resolved_database_url.startswith("sqlite:///") and s.is_sqlite
 
@@ -122,11 +122,11 @@ def test_removed_switches_are_ignored() -> None:
 
 
 def test_local_open_mode_only_on_loopback() -> None:
-    local = Settings(_env_file=None, anthropic_api_key=KEY, host="127.0.0.1")
+    local = Settings(_env_file=None, llm_api_key=KEY, host="127.0.0.1")
     check_startup(local)
     with pytest.raises(StartupError, match="public host"):
-        check_startup(Settings(_env_file=None, anthropic_api_key=KEY, host="0.0.0.0"))
-    check_startup(Settings(_env_file=None, anthropic_api_key=KEY, host="0.0.0.0", **ZER0))
+        check_startup(Settings(_env_file=None, llm_api_key=KEY, host="0.0.0.0"))
+    check_startup(Settings(_env_file=None, llm_api_key=KEY, host="0.0.0.0", **ZER0))
 
 
 def test_zer0_client_secret_is_a_secret() -> None:

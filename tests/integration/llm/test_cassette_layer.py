@@ -1,47 +1,47 @@
-"""The record/replay layer (tests/llm_cassette.py) driven by a fake "real" SDK: no network, no key."""
+"""The record/replay layer (tests/llm_cassette.py) driven by a fake "real" router0: no network, no key."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
-import anthropic
 import httpx
 import pytest
 from pydantic import SecretStr
 
 from sales0.config import Settings
-from sales0.llm import LLMAuthError, LLMBadResponse, StructuredRequest
-from sales0.llm.anthropic_adapter import AnthropicClient
+from sales0.llm import LLMAuthError, LLMTransientError, StructuredRequest
+from sales0.llm.openai_adapter import OpenAICompatibleClient
+from sales0.llm.provider import deployment_config
 from tests import llm_cassette as lc
 
 
-def _message(tool_input: dict[str, Any], *, cache_write: int = 0, cache_read: int = 0, rid: str = "msg_1") -> Any:
-    return anthropic.types.Message.model_validate(
-        {
-            "id": rid, "type": "message", "role": "assistant", "model": "claude-haiku-5-5", "stop_reason": "tool_use",
-            "stop_sequence": None,
-            "content": [{"type": "tool_use", "id": "tu_1", "name": "record_word", "input": tool_input}],
-            "usage": {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": cache_write,
-                      "cache_read_input_tokens": cache_read},
-        }
-    )
+def _reply(tool_input: dict[str, Any], *, rid: str = "chatcmpl-1", prompt_tokens: int = 10) -> dict[str, Any]:
+    return {
+        "id": rid, "object": "chat.completion", "model": "claude-haiku-5-5",
+        "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+            "role": "assistant", "content": None,
+            "tool_calls": [{"id": "call_1", "type": "function",
+                            "function": {"name": "record_word", "arguments": json.dumps(tool_input)}}]}}],
+        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 5},
+    }  # fmt: skip
 
 
-class FakeRealSDK:
-    """Stands in for anthropic.Anthropic when recording."""
+class FakeRouter0(httpx.BaseTransport):
+    """Stands in for the real router0 when recording."""
 
     def __init__(self, script: list[Any]) -> None:
-        self.script, self.calls = script, []
-        self.messages = SimpleNamespace(create=self._create)
+        self.script, self.calls = list(script), []
 
-    def _create(self, **params: Any) -> Any:
-        self.calls.append(params)
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(json.loads(request.read()))
         item = self.script.pop(0)
         if isinstance(item, Exception):
             raise item
-        return item
+        if isinstance(item, tuple):
+            return httpx.Response(item[0], json=item[1])
+        return httpx.Response(200, json=item)
 
 
 def _req(word: str = "hello", system: str = "sys 2026-10-29T10:00:00Z") -> StructuredRequest:
@@ -52,36 +52,32 @@ def _req(word: str = "hello", system: str = "sys 2026-10-29T10:00:00Z") -> Struc
     )
 
 
-def _settings(key: str = "sk-test") -> Settings:
-    return Settings(_env_file=None, anthropic_api_key=SecretStr(key), llm_max_retries=0)
-
-
-def _sdk(path: Path, *, record: bool, script: list[Any] | None = None, key: str = "sk-real") -> lc.CassetteSDK:
+def _client(path: Path, *, record: bool, script: list[Any] | None = None, key: str = "r0-real") -> OpenAICompatibleClient:
+    settings = Settings(_env_file=None, llm_api_key=SecretStr(key), llm_max_retries=0)
     cassette = lc.Cassette(path, record=record, fresh=record)
-    fake = FakeRealSDK(script or [])
-    return lc.CassetteSDK(cassette, api_key=key, real_factory=lambda **kw: fake, kwargs={})
+    transport = lc.CassetteTransport(cassette, real=FakeRouter0(script or []))
+    http = httpx.Client(transport=transport)
+    return OpenAICompatibleClient(deployment_config(settings), settings, http=http, sleep=lambda _s: None)
 
 
 def test_record_then_replay_round_trips_through_the_real_adapter(tmp_path: Path) -> None:
     path = tmp_path / "c.json"
-    rec = AnthropicClient(_settings(), sdk=_sdk(path, record=True, script=[_message({"word": "hello"})]))
-    first = rec.structured(_req())
+    first = _client(path, record=True, script=[_reply({"word": "hello"})]).structured(_req())
     assert first.tool_input == {"word": "hello"} and path.exists()
 
-    replay = AnthropicClient(_settings(), sdk=_sdk(path, record=False))  # nothing scripted: must not call out
-    second = replay.structured(_req())
+    second = _client(path, record=False).structured(_req())  # nothing scripted: must not call out
     assert second.tool_input == {"word": "hello"}
     assert (second.input_tokens, second.output_tokens, second.cost_usd_micros) == (
         first.input_tokens, first.output_tokens, first.cost_usd_micros)
-    assert second.request_id == "msg_1" and second.stop_reason == "tool_use" and second.latency_ms > 0
+    assert second.request_id == "chatcmpl-1" and second.stop_reason == "tool_calls" and second.latency_ms > 0
 
 
 def test_replay_ignores_dates_and_uuids_but_not_real_prompt_changes(tmp_path: Path) -> None:
     path = tmp_path / "c.json"
-    AnthropicClient(_settings(), sdk=_sdk(path, record=True, script=[_message({"word": "a"})])).structured(_req())
-    replay = AnthropicClient(_settings(), sdk=_sdk(path, record=False))
+    _client(path, record=True, script=[_reply({"word": "a"})]).structured(_req())
+    replay = _client(path, record=False)
     assert replay.structured(_req(system="sys 2031-01-02T03:04:05Z")).tool_input == {"word": "a"}
-    with pytest.raises(LLMBadResponse):  # the adapter maps SDK errors; the miss is also kept for the fixture to fail on
+    with pytest.raises(lc.CassetteMiss):
         replay.structured(_req(word="different"))
     assert len(lc.MISSES) == 1 and "record_llm_cassettes.sh" in lc.MISSES[0]
     lc.MISSES.clear()
@@ -89,42 +85,44 @@ def test_replay_ignores_dates_and_uuids_but_not_real_prompt_changes(tmp_path: Pa
 
 def test_repeated_identical_requests_replay_in_order_and_the_last_repeats(tmp_path: Path) -> None:
     path = tmp_path / "c.json"
-    script = [_message({"word": "x"}, cache_write=700, rid="m1"), _message({"word": "x"}, cache_read=700, rid="m2")]
-    rec = AnthropicClient(_settings(), sdk=_sdk(path, record=True, script=script))
+    rec = _client(path, record=True, script=[_reply({"word": "x"}, prompt_tokens=700), _reply({"word": "x"}, prompt_tokens=7)])
     rec.structured(_req())
     rec.structured(_req())
-    replay = AnthropicClient(_settings(), sdk=_sdk(path, record=False))
-    got = [replay.structured(_req()) for _ in range(3)]
-    assert [(r.cache_creation_input_tokens, r.cache_read_input_tokens) for r in got] == [(700, 0), (0, 700), (0, 700)]
+    replay = _client(path, record=False)
+    assert [replay.structured(_req()).input_tokens for _ in range(3)] == [700, 7, 7]
 
 
 def test_errors_are_recorded_and_replayed_as_the_same_mapped_error(tmp_path: Path) -> None:
     path = tmp_path / "c.json"
-    response = httpx.Response(401, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
-    err = anthropic.AuthenticationError("invalid x-api-key", response=response, body={"type": "error"})
-    rec = AnthropicClient(_settings("sk-ant-invalid-x"), sdk=_sdk(path, record=True, script=[err], key="sk-ant-invalid-x"))
+    denied = (401, {"error": {"message": "invalid service token", "type": "auth"}})
     with pytest.raises(LLMAuthError):
-        rec.structured(_req())
-    replay = AnthropicClient(_settings("sk-ant-invalid-x"), sdk=_sdk(path, record=False, key="sk-ant-invalid-x"))
-    with pytest.raises(LLMAuthError, match="SALES0_ANTHROPIC_API_KEY"):
-        replay.structured(_req())
+        _client(path, record=True, script=[denied], key="r0-invalid-x").structured(_req())
+    with pytest.raises(LLMAuthError, match="rejected the key"):
+        _client(path, record=False, key="r0-invalid-x").structured(_req())
+
+
+def test_transport_errors_are_recorded_and_replayed(tmp_path: Path) -> None:
+    path = tmp_path / "c.json"
+    with pytest.raises(LLMTransientError, match="could not be reached"):
+        _client(path, record=True, script=[httpx.ConnectError("unreachable")]).structured(_req())
+    assert json.loads(path.read_text())["entries"][0]["error"]["type"] == "ConnectError"
+    with pytest.raises(LLMTransientError, match="could not be reached"):
+        _client(path, record=False).structured(_req())
 
 
 def test_a_bad_key_does_not_collide_with_the_good_key(tmp_path: Path) -> None:
     path = tmp_path / "c.json"
-    AnthropicClient(_settings(), sdk=_sdk(path, record=True, script=[_message({"word": "ok"})])).structured(_req())
-    bad = AnthropicClient(_settings("sk-ant-invalid"), sdk=_sdk(path, record=False, key="sk-ant-invalid"))
-    with pytest.raises(LLMBadResponse):
-        bad.structured(_req())
+    _client(path, record=True, script=[_reply({"word": "ok"})]).structured(_req())
+    with pytest.raises(lc.CassetteMiss):
+        _client(path, record=False, key="r0-invalid").structured(_req())
     assert len(lc.MISSES) == 1
     lc.MISSES.clear()
 
 
 def test_digit_only_differences_fall_back_to_the_loose_key(tmp_path: Path) -> None:
     path = tmp_path / "c.json"
-    AnthropicClient(_settings(), sdk=_sdk(path, record=True, script=[_message({"word": "n"})])).structured(_req(word="run 41"))
-    replay = AnthropicClient(_settings(), sdk=_sdk(path, record=False))
-    assert replay.structured(_req(word="run 4242")).tool_input == {"word": "n"}
+    _client(path, record=True, script=[_reply({"word": "n"})]).structured(_req(word="run 41"))
+    assert _client(path, record=False).structured(_req(word="run 4242")).tool_input == {"word": "n"}
 
 
 def test_module_cassette_path_and_refresh_flag(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -136,15 +134,17 @@ def test_module_cassette_path_and_refresh_flag(monkeypatch: pytest.MonkeyPatch) 
     assert lc.refresh_mode() is True
 
 
-def test_install_patches_and_restores_anthropic_anthropic(tmp_path: Path) -> None:
-    real = anthropic.Anthropic
+def test_install_swaps_and_restores_the_adapters_http_client(tmp_path: Path) -> None:
+    from sales0.llm import openai_adapter
+
+    real = openai_adapter.new_http_client
     undo = lc.install(tmp_path / "c.json", record=False)
     try:
-        sdk = anthropic.Anthropic(api_key="sk-x", max_retries=0)
-        assert isinstance(sdk, lc.CassetteSDK)
+        http = openai_adapter.new_http_client(timeout=1.0, headers={})
+        assert isinstance(http._transport, lc.CassetteTransport)
     finally:
         undo()
-    assert anthropic.Anthropic is real
+    assert openai_adapter.new_http_client is real
 
 
 def test_a_subprocess_gets_the_cassette_through_sitecustomize(tmp_path: Path) -> None:
@@ -158,6 +158,7 @@ def test_a_subprocess_gets_the_cassette_through_sitecustomize(tmp_path: Path) ->
         lc.REFRESH_ENV: "0",
         "PYTHONPATH": os.pathsep.join([str(lc.BOOT_DIR), str(lc.REPO_ROOT)]),
     }
-    code = "import anthropic; print(type(anthropic.Anthropic(api_key='sk-x')).__name__)"
+    code = ("from sales0.llm import openai_adapter; "
+            "print(type(openai_adapter.new_http_client(timeout=1.0, headers={})._transport).__name__)")
     out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60, cwd=tmp_path)
-    assert out.stdout.strip() == "CassetteSDK", out.stderr[-500:]
+    assert out.stdout.strip() == "CassetteTransport", out.stderr[-500:]
