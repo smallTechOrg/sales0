@@ -140,6 +140,12 @@ The key lives in Secret Manager `sales0-router0-api-key` (accessor: `sales0-run@
 token). `deploy.sh` mounts it and sets the base URL only when that secret has an enabled version; disable its versions
 and deploy again to go back to the AI settings page / Anthropic. Unset, nothing changes.
 
+**Checking it end to end.** `python -m sales0.cli check-llm --record` makes one tiny call to the provider in use through
+the app's own AI check and records it in `llm_calls` (feature `ping`, on the Costs page); it prints
+`LLM OK recorded llm_calls.id=... model=... cost_usd_micros=...` or exits 1. Hosted it needs the service's database
+and secrets, so run it as a throwaway Cloud Run job from the service's image, with the service's env, secrets, service
+account and VPC settings, `--command python --args=-m,sales0.cli,check-llm,--record`, then delete the job.
+
 ### Zer0 sign-in (one Google login for every agent)
 
 Always on, the only login. Setup: register client `sales0` in Zer0 with redirect URI

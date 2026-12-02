@@ -38,7 +38,9 @@ def error_label(exc: Exception) -> str:
     return "bad-response"
 
 
-def _check_llm() -> int:
+def _check_llm(record: bool = False) -> int:
+    """One tiny real call to the provider in use. ``record``: through the app's own AI check (the Health page's
+    button), so it lands in ``llm_calls`` like any other call and shows on the Costs page."""
     from pydantic import ValidationError
 
     from sales0.config import get_settings
@@ -54,7 +56,9 @@ def _check_llm() -> int:
 
     # Logs go to stderr so stdout carries only the result line.
     configure_logging(settings, stream=sys.stderr)
-    cfg = provider.current()  # SMA-48: the provider an admin chose on the AI settings page, else Anthropic
+    cfg = provider.current()  # SALES0_LLM_* (deployment), else the AI settings page, else Anthropic
+    if record:
+        return _check_llm_recorded(cfg, settings)
     try:
         response = build_client(cfg).ping()
     except LLMError as exc:
@@ -64,6 +68,27 @@ def _check_llm() -> int:
         f"LLM OK {'provider=openai ' if cfg.provider == 'openai' else ''}model={cfg.model or settings.llm_model} "
         f"input_tokens={response.input_tokens} output_tokens={response.output_tokens}"
     )
+    return 0
+
+
+def _check_llm_recorded(cfg, settings) -> int:  # type: ignore[no-untyped-def]
+    from sqlalchemy import select
+
+    from sales0.db.engine import session_scope
+    from sales0.db.models import LlmCall
+    from sales0.services import ai_status
+
+    with session_scope() as db:
+        ai_status.check_now(db)
+        row = db.execute(select(LlmCall).where(LlmCall.feature == "ping").order_by(LlmCall.id.desc()).limit(1)).scalar_one_or_none()
+        if row is None or row.status != "ok":
+            print(f"LLM ERROR recorded status={getattr(row, 'status', None)} error_type={getattr(row, 'error_type', None)}", file=sys.stderr)
+            return 1
+        print(
+            f"LLM OK recorded llm_calls.id={row.id} {'provider=openai ' if cfg.provider == 'openai' else ''}"
+            f"host={cfg.label} model={row.model} input_tokens={row.input_tokens} output_tokens={row.output_tokens} "
+            f"cost_usd_micros={row.cost_usd_micros}"
+        )
     return 0
 
 
@@ -512,7 +537,9 @@ def _pull_data(out: str, server_url: str | None, token: str | None, tables: str 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m sales0.cli", description="sales0 operator commands")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("check-llm", help="One real Haiku call to prove the key and model slug are alive")
+    cl = sub.add_parser("check-llm", help="One real call to the AI provider in use to prove the key and model are alive")
+    cl.add_argument("--record", action="store_true",
+                    help="Record it in llm_calls like the Health page's AI check (needs the database)")
     sub.add_parser(
         "check-browser",
         help="Launch the configured browser headless on a throwaway profile (about:blank only) and report it",
@@ -578,7 +605,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "eval-triage":
         return _eval_triage()
     if args.command == "check-llm":
-        return _check_llm()
+        return _check_llm(record=args.record)
     if args.command == "check-browser":
         return _check_browser()
     if args.command in ("google-auth", "gmail-check", "gmail-send-test"):

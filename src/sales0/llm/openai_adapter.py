@@ -149,6 +149,10 @@ class OpenAICompatibleClient:
         self._sleep = sleep
         self._rng = rng or random.Random()
         self._record = record_health
+        # model -> the tool_choice that model accepted after refusing a forced function ("required", or None = not
+        # sent). Claude Sonnet / Opus 5.5 refuse a forced tool (also through router0); remembered so each later call
+        # goes straight to what works instead of two refused requests first.
+        self._tool_choice_for: dict[str, str | None] = {}
         if not config.base_url:
             raise LLMBadResponse(f"No endpoint URL is set for the OpenAI-compatible provider - {FIX}")
         if not config.model:
@@ -186,6 +190,10 @@ class OpenAICompatibleClient:
             "tool_choice": {"type": "function", "function": {"name": req.tool_name}},
             "max_tokens": req.max_tokens,
         }  # fmt: skip
+        model = body["model"]
+        if model in self._tool_choice_for:
+            choice = self._tool_choice_for[model]
+            body = {k: v for k, v in body.items() if k != "tool_choice"} if choice is None else {**body, "tool_choice": choice}
         return self._call(body, feature=req.feature, prompt_version=req.prompt_version, tool_name=req.tool_name,
                           log_context=req.log_context)  # fmt: skip
 
@@ -271,9 +279,11 @@ class OpenAICompatibleClient:
                     # Some servers (older vLLM / Ollama builds) only take tool_choice "auto"/"required".
                     log.warning("llm_tool_choice_rejected", feature=feature, model=model)
                     body = {**body, "tool_choice": "required"}
+                    self._tool_choice_for[model] = "required"
                     continue
                 if resp.status_code == 400 and body.get("tool_choice") == "required" and "tool_choice" in _error_detail(resp).lower():
                     body = {k: v for k, v in body.items() if k != "tool_choice"}
+                    self._tool_choice_for[model] = None
                     continue
                 raise self._fail(self._map_status(resp, model), started=started, attempts=attempt + 1, **ctx)
             break
