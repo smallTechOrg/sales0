@@ -48,8 +48,7 @@ REFRESH_ENV = "SALES0_TEST_LLM_REFRESH"
 STRICT_ENV = "SALES0_TEST_LLM_STRICT"  # 1: a module without a cassette FAILS (CI) instead of skipping
 FILE_ENV = "SALES0_LLM_CASSETTE_FILE"  # exported for subprocesses
 RECORD_HINT = (
-    "re-record with a real key: `gh workflow run record-cassettes.yml --ref <your-branch>` (GitHub secrets hold the key; "
-    "commits the updated cassettes to the branch), or locally scripts/record_llm_cassettes.sh (SALES0_TEST_LLM_REFRESH=1)"
+    "re-record locally with a real Anthropic key in .env: scripts/record_llm_cassettes.sh (SALES0_TEST_LLM_REFRESH=1)"
 )
 
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?")

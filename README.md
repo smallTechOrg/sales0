@@ -382,10 +382,9 @@ Edit manual weekly figures (for example blog posts) and per-source targets on th
 `.github/workflows/ci.yml` runs on every push and pull request: `ruff check`, unit tests,
 the SQLite integration suite (no real LLM calls; `llm`-marked tests are deselected and a
 placeholder API key satisfies the harness' key check), and an e2e collection smoke test.
-Unit, integration and e2e run as separate processes. The real-Anthropic jobs (e2e journeys
-and `llm`-marked integration tests) run only from a manual "Run workflow" dispatch with
-`run_llm_tests` ticked, using the repository secrets `ANTHROPIC_API_KEY` and
-`SALES0_ANTHROPIC_WORKSPACE_ID`. The PostgreSQL job (`postgres:17` service, harness variable
+Unit, integration and e2e run as separate processes. CI holds no real LLM key: `llm`-marked
+tests replay the recorded cassettes, and the real-model e2e journeys and cassette re-recording
+run only locally with a real key (`scripts/record_llm_cassettes.sh`). The PostgreSQL job (`postgres:17` service, harness variable
 `SALES0_TEST_POSTGRES_URL`) is opt-in via the repository variable `RUN_PG_TESTS=true` until the
 deploy branch's Postgres test harness is merged.
 

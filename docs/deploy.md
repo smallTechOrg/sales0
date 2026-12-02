@@ -332,14 +332,12 @@ Connect again.
   one-time steps (`deploy.sh --step secrets|db-user|bucket`) and are not re-run.
 - Migrations run on boot, so take a backup first for risky ones (section 8).
 
-### Re-recording LLM cassettes from GitHub (no local key needed)
+### Re-recording LLM cassettes
 
-Tests that call Haiku replay recorded responses. If a prompt change makes CI fail with "no recorded LLM response", run
-`gh workflow run record-cassettes.yml --ref <branch>` (optionally `-f paths="tests/integration/agent/research"`). It records
-against real Haiku with the repository secrets `ANTHROPIC_API_KEY` and `SALES0_ANTHROPIC_WORKSPACE_ID` (the cassettes are in
-Anthropic's format, so recording still talks to Anthropic directly; these repository secrets are now the only copy in use:
-the Secret Manager secrets `sales0-anthropic-*` have no enabled version since the service moved to router0), commits the updated cassettes to the branch and re-runs CI. It refuses to run on `main`.
-Anyone with write access to the repo can read these secrets through a workflow, so keep write access limited.
+Tests that call Haiku replay recorded responses. If a prompt change makes CI fail with "no recorded LLM response",
+re-record locally with a real Anthropic key in `.env`: `scripts/record_llm_cassettes.sh [paths]` (the cassettes are in
+Anthropic's format). The GitHub `record-cassettes.yml` workflow was removed in 2026-12 together with the repository
+secrets `ANTHROPIC_API_KEY` / `SALES0_ANTHROPIC_WORKSPACE_ID`: hosted sales0 uses router0 only.
 
 
 ## 7. Rollback
