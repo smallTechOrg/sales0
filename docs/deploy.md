@@ -106,8 +106,7 @@ Set by the image / `deploy.sh` (nothing to do by hand):
 | `SALES0_MCP_TOKEN` | secret `sales0-mcp-token` | bearer token of the read-only `POST /mcp` endpoint Zer0 calls (see [mcp.md](mcp.md)); empty = disabled |
 | `SALES0_ZER0_ISSUER`, `SALES0_ZER0_TENANT`, `SALES0_ZER0_CLIENT_ID` | env (`deploy.sh`: `ZER0_ISSUER`=https://zer0.smalltech.in, `ZER0_TENANT`=smalltech, `ZER0_CLIENT_ID`=sales0; always set) | Zer0 identity ([zer0-identity.md](zer0-identity.md)): the only login, and every MCP `tools/call` needs `X-Zer0-Identity` |
 | `SALES0_ZER0_CLIENT_SECRET` | secret `sales0-zer0-client-secret` (created by `--step secrets` when `SALES0_ZER0_CLIENT_SECRET` is in the environment; always mounted) | OIDC client secret for "Sign in with Google" via Zer0 |
-| `SALES0_ANTHROPIC_API_KEY`, `SALES0_ANTHROPIC_WORKSPACE_ID` | secrets | Anthropic directly; not needed once router0 is set (below) |
-| `SALES0_LLM_API_KEY`, `SALES0_LLM_BASE_URL` | secret `sales0-router0-api-key`, env `https://api.router0.smalltech.in/v1` (`deploy.sh`: `LLM_SECRET`, `LLM_BASE_URL`), **both set only when that secret has an enabled version** | the AI provider, set by the deployment: router0, smallTech's OpenAI-compatible gateway (see "AI provider: router0" below) |
+| `SALES0_LLM_API_KEY`, `SALES0_LLM_BASE_URL` | secret `sales0-router0-api-key`, env `https://api.router0.smalltech.in/v1` (`deploy.sh`: `LLM_SECRET`, `LLM_BASE_URL`; always set) | the AI provider: router0, smallTech's OpenAI-compatible gateway (see "AI provider: router0" below). The hosted service has no Anthropic key (`SALES0_ANTHROPIC_*` are for a local run only; the `sales0-anthropic-*` secrets are disabled) |
 | Google OAuth client JSON | secret `sales0-google-client-secret` (file mount) | per-member Gmail OAuth |
 
 Optional: `SALES0_ADMIN_EMAIL` / `SALES0_ADMIN_NAME` (first admin; default `admin@smalltech.in`),
@@ -137,8 +136,8 @@ all set, that endpoint is the provider for every request:
 - The Anthropic key is not needed to boot.
 
 The key lives in Secret Manager `sales0-router0-api-key` (accessor: `sales0-run@` only; created from a router0 service
-token). `deploy.sh` mounts it and sets the base URL only when that secret has an enabled version; disable its versions
-and deploy again to go back to the AI settings page / Anthropic. Unset, nothing changes.
+token). `deploy.sh` always mounts it and sets the base URL; the hosted service has no Anthropic key. Going back to
+Anthropic would mean mounting an Anthropic key again and removing `SALES0_LLM_*` from `deploy.sh`.
 
 **Checking it end to end.** `python -m sales0.cli check-llm --record` makes one tiny call to the provider in use through
 the app's own AI check and records it in `llm_calls` (feature `ping`, on the Costs page); it prints
@@ -337,8 +336,9 @@ Connect again.
 
 Tests that call Haiku replay recorded responses. If a prompt change makes CI fail with "no recorded LLM response", run
 `gh workflow run record-cassettes.yml --ref <branch>` (optionally `-f paths="tests/integration/agent/research"`). It records
-against real Haiku with the repository secrets `ANTHROPIC_API_KEY` and `SALES0_ANTHROPIC_WORKSPACE_ID` (copied from Secret Manager
-`sales0-anthropic-*`; rotate both places together), commits the updated cassettes to the branch and re-runs CI. It refuses to run on `main`.
+against real Haiku with the repository secrets `ANTHROPIC_API_KEY` and `SALES0_ANTHROPIC_WORKSPACE_ID` (the cassettes are in
+Anthropic's format, so recording still talks to Anthropic directly; these repository secrets are now the only copy in use:
+the Secret Manager secrets `sales0-anthropic-*` have no enabled version since the service moved to router0), commits the updated cassettes to the branch and re-runs CI. It refuses to run on `main`.
 Anyone with write access to the repo can read these secrets through a workflow, so keep write access limited.
 
 
