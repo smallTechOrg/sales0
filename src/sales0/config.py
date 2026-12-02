@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     # anthropic-workspace-id header). Not in the original spec table; see .env.example.
     anthropic_workspace_id: str | None = None
     llm_model: str = "claude-haiku-5-5"
+    # An OpenAI-compatible endpoint set by the deployment (for example router0). With the base URL, the key and
+    # ``llm_model`` all set it is the AI provider for every process, ahead of the admin's AI settings page (which
+    # then shows it read-only); the research / keyword-ideas models are sent through it as they are. Unset: no change.
+    llm_base_url: str = ""
+    llm_api_key: SecretStr | None = None
     llm_max_output_tokens: int = Field(900, ge=1, le=8192)
     llm_timeout_s: float = Field(30.0, gt=0)
     llm_max_retries: int = Field(3, ge=0, le=10)
@@ -160,13 +165,13 @@ class Settings(BaseSettings):
     # price (USD per 1M tokens) feeds the cost view; ``research_synthesis = false`` goes back to the single-model flow.
     research_synthesis: bool = True
     research_model: str = "claude-sonnet-5-5"
-    research_price_input_usd_per_mtok: float = Field(3.0, ge=0)
-    research_price_output_usd_per_mtok: float = Field(15.0, ge=0)
+    research_price_input_usd_per_mtok: float = Field(2.0, ge=0)  # claude-sonnet-5-5 list price
+    research_price_output_usd_per_mtok: float = Field(10.0, ge=0)
     # Keywords page > "Get AI suggestions": one call on a strong model over winning / noise posts and keyword
     # performance. Its own price (USD per 1M tokens) feeds the cost view.
     keyword_ideas_model: str = "claude-opus-5-5"
-    keyword_ideas_price_input_usd_per_mtok: float = Field(5.0, ge=0)
-    keyword_ideas_price_output_usd_per_mtok: float = Field(25.0, ge=0)
+    keyword_ideas_price_input_usd_per_mtok: float = Field(4.0, ge=0)  # claude-opus-5-5 list price
+    keyword_ideas_price_output_usd_per_mtok: float = Field(20.0, ge=0)
     keyword_ideas_max_tokens: int = Field(4000, ge=500, le=16000)
     research_synthesis_max_tokens: int = Field(4000, ge=500, le=16000)
     # Bulk research from the Companies page works in chunks of this many companies per click (hosted: also bounded
@@ -527,9 +532,26 @@ class Settings(BaseSettings):
 
     @property
     def api_key_present(self) -> bool:
+        """The Anthropic key (``SALES0_ANTHROPIC_API_KEY``) is set."""
         return bool(
             self.anthropic_api_key and self.anthropic_api_key.get_secret_value().strip()
         )
+
+    @property
+    def llm_from_deployment(self) -> bool:
+        """``SALES0_LLM_BASE_URL``, ``SALES0_LLM_API_KEY`` and ``SALES0_LLM_MODEL`` are all set: the deployment
+        decides the AI provider (an OpenAI-compatible endpoint such as router0)."""
+        return bool(
+            self.llm_base_url.strip()
+            and self.llm_model.strip()
+            and self.llm_api_key
+            and self.llm_api_key.get_secret_value().strip()
+        )
+
+    @property
+    def llm_configured(self) -> bool:
+        """Some AI provider can be reached without the admin page: the deployment's endpoint or the Anthropic key."""
+        return self.llm_from_deployment or self.api_key_present
 
     @property
     def tz(self) -> ZoneInfo:
@@ -723,9 +745,10 @@ def _check_hosted(settings: Settings) -> None:
 
 def check_startup(settings: Settings) -> None:
     """Fail loudly on configuration that must never reach a running server."""
-    if not settings.api_key_present:
+    if not settings.llm_configured:
         raise StartupError(
-            "SALES0_ANTHROPIC_API_KEY is missing — add it to .env in the repo root (see .env.example)."
+            "SALES0_ANTHROPIC_API_KEY is missing — add it to .env in the repo root (see .env.example), or set "
+            "SALES0_LLM_BASE_URL and SALES0_LLM_API_KEY for an OpenAI-compatible endpoint."
         )
     if settings.is_hosted:
         _check_hosted(settings)

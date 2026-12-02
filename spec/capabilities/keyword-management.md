@@ -44,5 +44,5 @@ One page for every LinkedIn search keyword: what it found, where those enquiries
 - Reading is open to every member; every change needs an admin (as on Setup).
 - Post text is third-party DATA inside `<post>` tags (inert-escaped); only the system prompt defines behaviour.
 - The call is checked against the spend cap first; one `llm_calls` row (feature `suggest`), priced with
-  `SALES0_KEYWORD_IDEAS_PRICE_*` (defaults 5 / 25 USD per 1M tokens - verify against current pricing).
+  `SALES0_KEYWORD_IDEAS_PRICE_*` (defaults 4 / 20 USD per 1M tokens, the claude-opus-5-5 list price).
 - AI unavailable -> a clear error, nothing changes; a bad key / model -> "check the API key and SALES0_KEYWORD_IDEAS_MODEL".

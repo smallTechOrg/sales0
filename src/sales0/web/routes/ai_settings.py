@@ -54,7 +54,7 @@ async def save_ai_settings(request: Request, db: Session = Depends(get_db), admi
     try:
         cfg = ai_settings.save(db, form, admin)
     except DomainError as exc:
-        return _render(request, db, form=form, error=exc.message, status_code=422)
+        return _render(request, db, form=form, error=exc.message, status_code=exc.http_status)
     db.commit()
     response = RedirectResponse("/settings/ai", status_code=303)
     set_flash(response, f"Saved: the app now uses {cfg.label} ({cfg.model}). Press Test to check it answers.", "ok")
@@ -64,6 +64,10 @@ async def save_ai_settings(request: Request, db: Session = Depends(get_db), admi
 @router.post("/settings/ai/test", response_class=HTMLResponse)
 async def test_ai_settings(request: Request, db: Session = Depends(get_db), admin: TeamMember = Depends(require_admin)) -> Response:
     form = await _form(request)
+    if ai_settings.view(db).managed_by_deployment:  # test what the deployment set; the form is not shown then
+        from sales0.llm.provider import current
+
+        return _render(request, db, result=ai_settings.run_test(current()))
     try:
         cfg = ai_settings.config_from_form(db, form)
     except DomainError as exc:

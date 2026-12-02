@@ -7,7 +7,9 @@ Same contract as the Anthropic adapter: the model must answer by calling the one
 
 What the Anthropic-only extras become here: server tools (web search) are not sent - callers check
 ``supports_web_search`` first; ``effort`` and prompt caching are not sent; a request for the app's stronger model
-(research / keyword ideas) uses the admin's "research model" (else the default model).
+(research / keyword ideas) uses the admin's "research model" (else the default model). With the endpoint set by the
+deployment (``SALES0_LLM_*``, e.g. router0, which serves the Claude models by their own names) the requested model is
+sent as it is and each call is priced like on Anthropic, from the app's per-model prices (``llm.pricing``).
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from sales0.llm.errors import (
     LLMModelNotFound,
     LLMTransientError,
 )
+from sales0.llm.pricing import cost_usd_micros
 from sales0.llm.provider import ProviderConfig
 from sales0.logging import get_logger
 
@@ -165,6 +168,8 @@ class OpenAICompatibleClient:
 
     def _model_for(self, requested: str | None) -> str:
         s = self._settings
+        if self._cfg.source == "deployment":
+            return requested or self._cfg.model
         if requested and requested in {s.research_model, s.keyword_ideas_model} and requested != s.llm_model:
             return self._cfg.research_model or self._cfg.model
         return self._cfg.model
@@ -301,7 +306,10 @@ class OpenAICompatibleClient:
         usage = data.get("usage") or {}
         input_tokens = int(usage.get("prompt_tokens") or 0)
         output_tokens = int(usage.get("completion_tokens") or 0)
-        cost = round(input_tokens * self._cfg.price_input_usd_per_mtok + output_tokens * self._cfg.price_output_usd_per_mtok)
+        if self._cfg.source == "deployment":
+            cost = cost_usd_micros(max(0, input_tokens), max(0, output_tokens), self._settings, model=model)
+        else:
+            cost = round(input_tokens * self._cfg.price_input_usd_per_mtok + output_tokens * self._cfg.price_output_usd_per_mtok)
         response = LLMResponse(
             tool_input=tool_input,
             text=text,

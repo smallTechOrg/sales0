@@ -1,8 +1,8 @@
-{# Research card. Needs: pid, research (DocView|None), research_history, li_status, web_search_on, has_website; oob optional. #}
+{# Research card. Needs: pid, research (DocView|None), research_history, li_status, web_search_on, has_website; web_search_unsupported and oob optional. #}
 <section class="card" id="research-card" aria-labelledby="research-title"{% if oob %} hx-swap-oob="outerHTML:#research-card"{% endif %}>
   <div class="card__header">
     <h2 id="research-title">Research</h2>
-    <details class="info-tip" id="research-info"><summary aria-label="About this card">i</summary><p class="info-tip__body">Covers the company, its enquiries and the people behind them, using {% if has_website %}the company website, {% endif %}our own records (enquiries, contacts, sheet, notes){% if web_search_on %}, a short web search{% endif %} and the LinkedIn company page once the laptop worker has fetched it. Runs automatically when an enquiry is accepted; this button re-runs it. The account summary is rewritten with each run.</p></details>
+    <details class="info-tip" id="research-info"><summary aria-label="About this card">i</summary><p class="info-tip__body">Covers the company, its enquiries and the people behind them, using {% if has_website %}the company website, {% endif %}our own records (enquiries, contacts, sheet, notes){% if web_search_on %}, a short web search{% endif %} and the LinkedIn company page once the laptop worker has fetched it. Runs automatically when an enquiry is accepted; this button re-runs it. The account summary is rewritten with each run.{% if web_search_unsupported %} <span id="research-no-web-search">No web search: the AI provider in use does not offer it, so research works from the sources above.</span>{% endif %}</p></details>
     {% if research %}<span class="badge {{ 'badge--info' if research.origin == 'ai' else 'badge--genuine' }}" id="research-origin">{{ "AI-generated" if research.origin == "ai" else "Human-edited" }} · v{{ research.version }}</span>{% endif %}
   </div>
   <div class="card__body stack">
