@@ -320,7 +320,7 @@ Connect again.
   The workflow file must exist on `main` for the manual trigger to be listed.
 - **Auth is keyless** (Workload Identity Federation): provider `sales0-github` in pool `github`
   (`projects/870371939888/locations/global/workloadIdentityPools/github/providers/sales0-github`), restricted to the repository
-  `smallTechOrg/sales0`, impersonating the existing `github-actions-deployer@ai-agent-boilerplate0.iam.gserviceaccount.com`.
+  `smallTechOrg/sales0`, impersonating the existing `zer0-deployer@ai-agent-boilerplate0.iam.gserviceaccount.com`.
   The deployed service runs as `sales0-run@ai-agent-boilerplate0.iam.gserviceaccount.com`, so the deployer needs
   `roles/iam.serviceAccountUser` on that account.
   No key is stored in GitHub. Nothing to configure in repository secrets.
