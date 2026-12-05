@@ -42,6 +42,10 @@ INVALID_TEXT = "Paste at least 40 characters of the post."
 INVALID_LINK = "That link does not look like a web address (start it with https://)."
 
 
+POST_LINK_REQUIRED = "Add the link to the LinkedIn post (linkedin.com/posts/... or linkedin.com/feed/update/...)."
+POST_LINK_NOT_POST = ("That link is not a LinkedIn post - it looks like a profile or another page. Open the post and copy its "
+                      "link (linkedin.com/posts/... or linkedin.com/feed/update/...).")
+
 def _clean_link(link: str | None) -> str | None:
     value = (link or "").strip()
     if not value:
@@ -97,6 +101,11 @@ def paste_post(
         raise DomainError("paste_invalid", INVALID_TEXT, 400)
     body = body[:MAX_TEXT_CHARS]
     url = _clean_link(link)
+    # SMA-133: every enquiry added by hand carries the link to its LinkedIn post (not the author's profile)
+    if not url:
+        raise DomainError("paste_invalid", POST_LINK_REQUIRED, 400)
+    if link_kind_of(url) != "post":
+        raise DomainError("paste_invalid", POST_LINK_NOT_POST, 400)
     profile_url = _clean_link(author_profile_url)
     name = clip(author, 200)
 

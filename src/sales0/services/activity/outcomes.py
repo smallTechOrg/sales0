@@ -26,7 +26,7 @@ from sales0.clock import ensure_utc, utcnow
 from sales0.config import get_settings
 from sales0.db.models import (
     ActivityEvent, AppMeta, Client, Company, CompanyOffering, Contact, Enquiry, EnquiryKeywordHit, FollowUpNote, Keyword, Lead,
-    Prospect, SeenPost, StageEvent, TimelineEvent,
+    Meeting, MeetingPerson, Prospect, SeenPost, StageEvent, TimelineEvent,
 )
 from sales0.db.models.analytics import ACTIVITY_TYPE_LABELS, CLOSE_CATEGORY_LABELS, MIN_CONFIDENCE
 from sales0.db.models.enums_crm import ENQUIRY_CATEGORY_LABELS
@@ -51,7 +51,7 @@ METRICS: dict[str, tuple[str, str, str]] = {
     "enquiries_qualified": ("Qualified enquiries", "Enquiries", "Enquiry review history: accepted"),
     "enquiries_contacted": ("Enquiries contacted", "Enquiries", "Stage history: first outreach in any channel"),
     "enquiries_closed": ("Enquiries closed", "Enquiries", "Discards, closes and lost / no response, with their reasons"),
-    "meetings": ("Meetings", "Enquiries", "Follow-ups and notes, read in the background"),
+    "meetings": ("Meetings held", "Enquiries", "Meetings logged on the company page (a proposed or mentioned meeting does not count)"),
     "custom_profiles": ("Custom profiles asked", "Enquiries", "Follow-ups and notes, read in the background"),
     "pricing": ("Pricing asked", "Enquiries", "Follow-ups and notes, read in the background"),
     "outreach_started": ("Prospect outreach started", "Prospect outreach", "Stage history: first outreach to a company we approached"),
@@ -64,7 +64,8 @@ METRICS: dict[str, tuple[str, str, str]] = {
     "lead_lost": ("Lost", "Leads by stage", "Stage history: leads closed as Lost or No response"),
 }
 GROUPS = ("Enquiries", "Prospect outreach", "Conversion", "Leads by stage")
-ACTIVITY_METRIC = {"meeting_held": "meetings", "custom_profile_asked": "custom_profiles", "pricing_asked": "pricing"}
+# SMA-100: meetings are counted from the logged meetings only, never read from a note or message
+ACTIVITY_METRIC = {"custom_profile_asked": "custom_profiles", "pricing_asked": "pricing"}
 
 
 @dataclass
@@ -335,6 +336,17 @@ def _activity_facts(db: Session, ctx: _Ctx, start: datetime, end: datetime) -> l
     return facts
 
 
+def _meeting_facts(db: Session, ctx: _Ctx, start: datetime, end: datetime) -> list[Fact]:
+    """SMA-100: a meeting held = one logged on the company page."""
+    out = []
+    for m in db.scalars(select(Meeting).where(Meeting.held_at >= start, Meeting.held_at < end)):
+        people = ", ".join(n or "" for n in db.scalars(
+            select(Contact.full_name).join(MeetingPerson, MeetingPerson.contact_id == Contact.id).where(MeetingPerson.meeting_id == m.id)))
+        out.append(Fact("meetings", ensure_utc(m.held_at), m.company_id, ctx.name(m.company_id, "—"), people, "", "Meeting held",
+                        m.actor, m.title, _href(m.company_id)))
+    return out
+
+
 def _dedupe_people(facts: list[Fact]) -> list[Fact]:
     """A person counts once per metric (the first time) for the outreach-contact metrics."""
     seen: set[tuple[str, int | None, str]] = set()
@@ -353,7 +365,8 @@ def facts_for(db: Session, start: datetime, end: datetime, *, offering_id: int |
               ) -> tuple[list[Fact], list[tuple[Any, ...]]]:
     ctx = ctx or _Ctx(db)
     enq, rows = _enquiry_facts(db, ctx, start, end)
-    facts = _dedupe_people(enq + _stage_facts(db, ctx, start, end) + _activity_facts(db, ctx, start, end))
+    facts = _dedupe_people(enq + _stage_facts(db, ctx, start, end) + _activity_facts(db, ctx, start, end)
+                           + _meeting_facts(db, ctx, start, end))
     allowed = _offering_companies(db, offering_id)
     if allowed is not None:
         offering_enquiries = set(db.scalars(select(Enquiry.id).where(Enquiry.offering_id == offering_id)))
@@ -433,8 +446,7 @@ def _breakdowns(db: Session, ctx: _Ctx, facts: list[Fact], enquiry_rows: list[tu
     replied |= {f"c{c}" for c in db.scalars(select(ActivityEvent.company_id).where(
         ActivityEvent.event_type.in_(("reply", "interest", "meeting_held")), ActivityEvent.confidence >= MIN_CONFIDENCE))}
     contacted = {f"c{c}" for c in db.scalars(select(Prospect.company_id).where(Prospect.contacted_at.is_not(None)))}
-    met = {f"c{c}" for c in db.scalars(select(ActivityEvent.company_id).where(
-        ActivityEvent.event_type == "meeting_held", ActivityEvent.confidence >= MIN_CONFIDENCE))}
+    met = {f"c{c}" for c in db.scalars(select(Meeting.company_id))}  # SMA-100: logged meetings only
 
     def row(label: str, ids: list[int]) -> BreakdownRow:
         keys = {keys_of[i] for i in ids}

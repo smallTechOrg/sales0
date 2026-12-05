@@ -891,6 +891,17 @@ def merge(db: Session, keep_id: int, drop_id: int, *, actor: Actor = TEAM, now: 
     db.flush()
     for model in (Prospect, Enquiry, TimelineEvent):
         db.execute(update(model).where(model.contact_id == drop.id).values(contact_id=keep.id))
+    # SMA-100: the meetings the dropped person was at (once per meeting)
+    from sales0.db.models import MeetingPerson
+
+    mine = set(db.scalars(select(MeetingPerson.meeting_id).where(MeetingPerson.contact_id == keep.id)))
+    for mp in list(db.scalars(select(MeetingPerson).where(MeetingPerson.contact_id == drop.id))):
+        if mp.meeting_id in mine:
+            db.delete(mp)
+        else:
+            db.add(MeetingPerson(meeting_id=mp.meeting_id, contact_id=keep.id))
+            db.delete(mp)
+    db.flush()
     # earlier merges into the dropped contact now point at the survivor; its own events move too
     db.execute(update(TimelineEvent).where(TimelineEvent.subject_type == "contact", TimelineEvent.subject_id == drop.id).values(subject_id=keep.id))
 

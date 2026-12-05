@@ -24,7 +24,7 @@
           <div class="pcard__meta"><a href="/enquiries/{{ e.id }}" class="enquiry-page-link" title="Open the enquiry">{{ e.summary or "(no summary)" }}</a></div>
           <div class="pcard__meta">
             {% if c and c.owner %}{{ c.owner }}{% endif %}
-            {% if e.source_url and e.source_url.startswith(("http://", "https://")) %}{% if c and c.owner %} · {% endif %}<a href="{{ e.source_url }}" rel="noopener noreferrer" target="_blank">{{ "LinkedIn post" if "linkedin.com" in e.source_url else "Source" }}</a>{% endif %}
+            {% if c and c.owner %} · {% endif %}{% if post_link(e.source_url) %}<a href="{{ e.source_url }}" rel="noopener noreferrer" target="_blank">LinkedIn post</a>{% else %}<span class="muted">Post link missing</span>{% endif %}
             {% if e.author_profile_url and e.author_profile_url.startswith(("http://", "https://")) and e.author_profile_url != e.source_url %} · <a href="{{ e.author_profile_url }}" rel="noopener noreferrer" target="_blank">Author</a>{% endif %}
             {% if c and c.next_follow_up_on %}<br>Next follow-up <span class="{% if c.next_follow_up_on < today %}is-overdue{% endif %}">{{ c.next_follow_up_on.strftime("%d %b") }}</span>{% endif %}
           </div>

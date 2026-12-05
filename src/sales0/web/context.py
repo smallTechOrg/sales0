@@ -332,6 +332,13 @@ def link_label(url: str | None) -> str:
     return LINK_LABELS.get(link_kind_of(url) or "", "Open link")
 
 
+def post_link(url: str | None) -> str | None:
+    """SMA-133: the enquiry's LinkedIn post link, or None when what is stored is a profile / search page / nothing."""
+    from sales0.scraper.urls import link_kind_of
+
+    return url if url and url.startswith(("http://", "https://")) and link_kind_of(url) == "post" else None
+
+
 def opportunity_label(opportunity_type: str | None) -> str | None:
     """Chip text for the inbox card; ``other`` / unknown values show no chip."""
     return OPPORTUNITY_LABELS.get(opportunity_type or "")
@@ -393,6 +400,7 @@ HELPERS: dict[str, Any] = {
     "opportunity_label": opportunity_label,
     "suggested_characteristics": suggested_characteristics,
     "link_label": link_label,
+    "post_link": post_link,
     "usd_precise": usd_precise,
     "ago_text": ago_text,
     "cooldown_clock": cooldown_clock,

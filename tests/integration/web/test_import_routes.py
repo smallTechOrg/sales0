@@ -20,6 +20,7 @@ from sales0.llm import LLMTransientError, set_llm_client
 from sales0.web.app import create_app
 from tests.integration.web.conftest import HX
 from tests.support.fake_llm import FakeLLMClient, triage_answer
+from tests.support.post_links import post_link_for
 
 JSON = {"Accept": "application/json"}
 POST_TEXT = (
@@ -69,7 +70,7 @@ def test_import_page_has_both_cards_the_sheet_note_and_empty_batches(web: TestCl
 @pytest.mark.llm
 def test_paste_a_post_lands_in_review_with_a_verdict_real_haiku(web: TestClient) -> None:
     before = _enquiry_count()
-    resp = web.post("/import/paste", data={"text": POST_TEXT, "author": "Pune HR", "link": ""}, follow_redirects=False)
+    resp = web.post("/import/paste", data={"text": POST_TEXT, "author": "Pune HR", "link": post_link_for(POST_TEXT)}, follow_redirects=False)
     assert resp.status_code == 303 and re.fullmatch(r"/import\?pasted=\d+&outcome=created", resp.headers["location"])
     assert _enquiry_count() == before + 1
     page = web.get(resp.headers["location"]).text
@@ -80,29 +81,29 @@ def test_paste_a_post_lands_in_review_with_a_verdict_real_haiku(web: TestClient)
         assert row is not None and row.ai_verdict in ("genuine", "discard") and row.triage_status == "done"
         assert row.review_status == "pending_review"
     # the same text again: duplicate, nothing new, and a clear message with a link
-    again = web.post("/import/paste", data={"text": POST_TEXT}, follow_redirects=False)
+    again = web.post("/import/paste", data={"link": post_link_for(POST_TEXT), "text": POST_TEXT}, follow_redirects=False)
     assert again.status_code == 303 and "outcome=duplicate" in again.headers["location"]
     assert _enquiry_count() == before + 1
     dup = web.get(again.headers["location"]).text
     assert "Already in your inbox" in dup and 'id="result-link"' in dup
     # htmx path redirects to the same result panel
-    hx = web.post("/import/paste", data={"text": POST_TEXT}, headers=HX)
+    hx = web.post("/import/paste", data={"link": post_link_for(POST_TEXT), "text": POST_TEXT}, headers=HX)
     assert hx.status_code == 204 and "outcome=duplicate" in hx.headers["hx-redirect"]
 
 
 def test_paste_validation_and_triage_failure_paths(web: TestClient) -> None:
     set_llm_client(FakeLLMClient([triage_answer(verdict="genuine")]))
-    short = web.post("/import/paste", data={"text": "too short"}, headers=HX)
+    short = web.post("/import/paste", data={"link": post_link_for("too short"), "text": "too short"}, headers=HX)
     assert "toast--error" in short.text
-    plain = web.post("/import/paste", data={"text": "too short"}, follow_redirects=False)
+    plain = web.post("/import/paste", data={"link": post_link_for("too short"), "text": "too short"}, follow_redirects=False)
     assert plain.status_code == 303 and plain.headers["location"] == "/import"
     assert "flash--error" in web.get("/import").text
-    api = web.post("/import/paste", data={"text": "x"}, headers=JSON)
+    api = web.post("/import/paste", data={"link": post_link_for("x"), "text": "x"}, headers=JSON)
     assert api.status_code == 400 and api.json()["error"]["code"] == "paste_invalid"
     assert _enquiry_count() == 0
 
     set_llm_client(FakeLLMClient([LLMTransientError("overloaded")] * 3))
-    failed = web.post("/import/paste", data={"text": POST_TEXT + " (second variant)"}, follow_redirects=False)
+    failed = web.post("/import/paste", data={"link": post_link_for(POST_TEXT + " (second variant)"), "text": POST_TEXT + " (second variant)"}, follow_redirects=False)
     # Either the enquiry is kept with triage_status=failed (service contract) or the route reports the AI outage.
     if failed.status_code == 303 and "pasted=" in failed.headers["location"]:
         assert "Added - AI triage failed" in web.get(failed.headers["location"]).text

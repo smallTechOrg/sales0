@@ -1,0 +1,54 @@
+{# SMA-100: meetings held with the company. Needs: meetings, meeting_kinds, co (its contacts), life. Logging one never
+   moves the company on a board. #}
+{% macro meeting_form(action, m=none, idp="mt-new") -%}
+<form class="stack" method="post" action="{{ action }}">
+  <div class="grid-2">
+    <div class="field"><label class="field__label" for="{{ idp }}-title">What it was about</label>
+      <input class="input" id="{{ idp }}-title" name="title" required maxlength="200" value="{{ m.title if m else '' }}" placeholder="Discovery call with the L&amp;D team"></div>
+    <div class="field"><label class="field__label" for="{{ idp }}-when">When it was held</label>
+      <input class="input" id="{{ idp }}-when" type="datetime-local" name="held_at" required
+             value="{{ m.held_at | localdt('%Y-%m-%dT%H:%M') if m else '' }}"></div>
+    <div class="field"><label class="field__label" for="{{ idp }}-kind">How</label>
+      <select class="select" id="{{ idp }}-kind" name="kind">
+        {% for k, label in meeting_kinds.items() %}<option value="{{ k }}"{% if m and m.kind == k %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></div>
+  </div>
+  {% if co.contacts %}
+  <fieldset class="field"><legend class="field__label">Who was there (optional)</legend>
+    <div class="row">{% for c in co.contacts %}<label class="enquiry__select"><input type="checkbox" name="contact_ids" value="{{ c.id }}"{% if m and c.id in m.people_ids %} checked{% endif %}> {{ c.full_name or c.email or "Person" }}</label>{% endfor %}</div>
+  </fieldset>
+  {% endif %}
+  <div class="field"><label class="field__label" for="{{ idp }}-notes">Notes (optional)</label>
+    <textarea class="input" id="{{ idp }}-notes" name="notes" rows="3" maxlength="20000">{{ m.notes or '' if m else '' }}</textarea></div>
+  <div class="field"><label class="field__label" for="{{ idp }}-transcript">Transcript (optional, paste it)</label>
+    <textarea class="input" id="{{ idp }}-transcript" name="transcript" rows="4" maxlength="400000" placeholder="Paste the transcript from Grain, Zoom, Meet or Teams">{{ m.transcript or '' if m else '' }}</textarea></div>
+  <div><button class="btn btn--primary" type="submit">{{ "Save meeting" if m else "Log meeting" }}</button></div>
+</form>
+{%- endmacro %}
+<section class="card" id="company-meetings" aria-labelledby="mt-title">
+  <div class="card__header"><h2 id="mt-title">Meetings</h2><span class="muted">{{ meetings|length }}</span></div>
+  <div class="card__body stack">
+    <details id="meeting-add"><summary class="btn btn--sm">+ Log a meeting</summary>
+      {{ meeting_form("/companies/%d/meetings" % life.company_id) }}
+      <p class="hint">Only meetings that were held count in Metrics. Logging one does not move the company on any board.</p>
+    </details>
+    <div>
+    {% for m in meetings %}
+      <article class="reply-item" id="meeting-{{ m.id }}">
+        <div><strong>{{ m.title }}</strong> <span class="badge">{{ m.kind_label }}</span>
+          <span class="muted">{{ m.held_at | localdt }}{% if m.actor %} · logged by {{ m.actor }}{% endif %}</span></div>
+        {% if m.people %}<div class="muted">With {% for cid, name in m.people %}<a href="/contacts/{{ cid }}">{{ name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endif %}
+        {% if m.notes %}<p class="pre-wrap">{{ m.notes }}</p>{% endif %}
+        {% if m.transcript %}<details id="meeting-{{ m.id }}-transcript"><summary>Transcript</summary><p class="pre-wrap">{{ m.transcript }}</p></details>{% endif %}
+        <details><summary class="muted">Edit</summary>
+          {{ meeting_form("/companies/%d/meetings/%d" % (life.company_id, m.id), m, "mt-%d" % m.id) }}
+          <form method="post" action="/companies/{{ life.company_id }}/meetings/{{ m.id }}/delete" hx-confirm="Remove this meeting?">
+            <button class="btn btn--danger btn--sm" type="submit">Remove meeting</button></form>
+        </details>
+      </article>
+    {% else %}
+      <p class="muted" id="meetings-empty">No meetings logged yet.</p>
+    {% endfor %}
+    </div>
+  </div>
+</section>

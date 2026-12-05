@@ -56,7 +56,8 @@ def test_the_numbers_agree(client: TestClient) -> None:
         o = outcomes.build(db)
         tiles = {t.key: t for t in o.tiles}
         assert tiles["converted_lead"].events == 1 and tiles["converted_lead"].companies == 1
-        assert tiles["outreach_started"].events >= 1 and tiles["pricing"].events == 1 and tiles["meetings"].events == 1
+        assert tiles["outreach_started"].events >= 1 and tiles["pricing"].events == 1
+        assert tiles["meetings"].events == 0  # SMA-100: a call in a note is not a logged meeting
         assert tiles["outreach_closed"].events == 1
         assert [t.events for t in o.tiles] == [len(o.drill(t.key)) for t in o.tiles]
         stage = {s.key: s.count for s in o.funnel}

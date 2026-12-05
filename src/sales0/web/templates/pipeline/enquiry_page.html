@@ -42,7 +42,8 @@
         <div class="card__header"><h2 id="enq-source-title">Post and author</h2></div>
         <div class="card__body">
           <dl class="detail-list">
-            <dt>Post</dt><dd>{% if e.source_url and e.source_url.startswith(("http://", "https://")) %}<a id="enquiry-post-link" href="{{ e.source_url }}" rel="noopener noreferrer" target="_blank">{{ link_label(e.source_url) }}</a>{% else %}-{% endif %}</dd>
+            {% set post = post_link(e.source_url) %}
+            <dt>Post</dt><dd>{% if post %}<a id="enquiry-post-link" href="{{ post }}" rel="noopener noreferrer" target="_blank">LinkedIn post</a>{% else %}<span class="badge badge--medium" id="enquiry-post-missing">Post link missing</span> <span class="muted">Add it with Edit.</span>{% if e.source_url and e.source_url.startswith(("http://", "https://")) %} <a id="enquiry-other-link" href="{{ e.source_url }}" rel="noopener noreferrer" target="_blank">{{ link_label(e.source_url) }}</a>{% endif %}{% endif %}</dd>
             <dt>Posted by</dt><dd>{{ e.author_name or "-" }}{% if e.author_headline %}<div class="muted">{{ e.author_headline }}</div>{% endif %}</dd>
             <dt>Author profile</dt><dd>{% if e.author_profile_url and e.author_profile_url.startswith(("http://", "https://")) %}<a id="enquiry-author-link" href="{{ e.author_profile_url }}" rel="noopener noreferrer" target="_blank">LinkedIn profile</a>{% else %}-{% endif %}</dd>
             {% if e.ai_reason %}<dt>AI's reading</dt><dd>{{ e.ai_reason }}</dd>{% endif %}
