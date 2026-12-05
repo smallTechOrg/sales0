@@ -1,11 +1,11 @@
 {
  "entries": [
   {
-   "key": "a239cfc3578ec0b772f52f82",
-   "loose": "74ce15ab31e1fe67bbbca515",
+   "key": "70e36305ffbc1f5d0bb915cb",
+   "loose": "c45d0ff597d631f14ecf9b2c",
    "lport": null,
    "model": "claude-haiku-5-5",
-   "preview": "## Enquiry to triage\n\n<enquiry>\nAuthor: Pune HR\nHeadline: unknown\nDate posted: unknown\nURL: unknown\nText:\nHi connections",
+   "preview": "## Enquiry to triage\n\n<enquiry>\nAuthor: Pune HR\nHeadline: unknown\nDate posted: unknown\nURL: https://www.linkedin.com/pos",
    "response": {
     "body": {
      "choices": [
@@ -18,24 +18,24 @@
         "tool_calls": [
          {
           "function": {
-           "arguments": "{\"verdict\": \"genuine\", \"reason\": \"Company HR seeking a trainer for a two-day GenAI workshop for about 40 managers in Pune, with contact email\", \"poster_type\": \"buyer_company\", \"opportunity_type\": \"direct_buyer\", \"category\": \"relevant_prospect\", \"requirement_summary\": \"Pune company (HR) - Two-day GenAI workshop for 40 managers - Pune/Offline\", \"priority\": \"high\", \"offering_id\": 1, \"company\": null, \"contact_person\": null, \"email\": \"hr@punelogistics.example\", \"phone\": null, \"city\": \"Pune\", \"mode\": \"offline\", \"dates_mentioned\": \"next month\", \"topic\": \"Hands-on Generative AI workshop for managers\", \"language\": \"en\"}",
+           "arguments": "{\"verdict\": \"genuine\", \"reason\": \"Company in Pune seeking a corporate trainer for a two-day GenAI workshop for about 40 managers, with contact email\", \"poster_type\": \"buyer_company\", \"opportunity_type\": \"direct_buyer\", \"category\": \"relevant_prospect\", \"requirement_summary\": \"Pune company (HR) - Two-day hands-on GenAI workshop for 40 managers - Pune/Offline\", \"priority\": \"high\", \"offering_id\": 1, \"company\": null, \"contact_person\": null, \"email\": \"hr@punelogistics.example\", \"phone\": null, \"city\": \"Pune\", \"mode\": \"offline\", \"dates_mentioned\": \"next month; two-day workshop\", \"topic\": \"Generative AI workshop for managers\", \"language\": \"en\"}",
            "name": "record_triage"
           },
-          "id": "tooluse_Be6nEyUfsIVE3wLp53nviy",
+          "id": "tooluse_138UEgywv31Me6DBhVcl96",
           "type": "function"
          }
         ]
        }
       }
      ],
-     "created": 1796214151,
-     "id": "chatcmpl-8bbcf00ab89831967eaa",
+     "created": 1796478901,
+     "id": "chatcmpl-e7a195cab2a072c795fb",
      "model": "claude-haiku-5-5",
      "object": "chat.completion",
      "usage": {
-      "completion_tokens": 516,
-      "prompt_tokens": 8170,
-      "total_tokens": 8686
+      "completion_tokens": 523,
+      "prompt_tokens": 8194,
+      "total_tokens": 8717
      }
     },
     "status": 200
