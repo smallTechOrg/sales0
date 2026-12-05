@@ -85,7 +85,7 @@
                   {% if e.date_added %}{{ e.date_added|ago }}{% endif %}
                 </div>
                 <div class="row">
-                  {% if e.source_url and e.source_url.startswith(("http://", "https://")) %}<a href="{{ e.source_url }}" rel="noopener noreferrer" target="_blank">{{ link_label(e.source_url) }}</a>{% endif %}
+                  {% if post_link(e.source_url) %}<a href="{{ e.source_url }}" rel="noopener noreferrer" target="_blank">LinkedIn post</a>{% else %}<span class="muted">Post link missing</span>{% endif %}
                   {% if e.author_profile_url and e.author_profile_url.startswith(("http://", "https://")) and e.author_profile_url != e.source_url %}<a href="{{ e.author_profile_url }}" rel="noopener noreferrer" target="_blank">Author profile</a>{% endif %}
                   <a href="/inbox?tab={{ 'accepted' if e.review_status == 'accepted' else ('discarded' if e.review_status == 'discarded' else 'review') }}&q={{ (e.requirement_summary or '')[:40]|urlencode }}">Open in Enquiries</a>
                   {% if p %}<a href="/outreach/compose?enquiry_id={{ e.id }}">Draft from this enquiry</a>{% endif %}
@@ -112,6 +112,8 @@
         {% elif p %}
           {% with follow_ups=p.follow_ups, base="/pipeline/prospects/%d" % p.id, can_act=(p.status == "open" and not life.off_ramp and life.stage == "prospect"), no_follow_up=(p.flags|selectattr("kind", "equalto", "no_follow_up")|list|length > 0) %}{% include "pipeline/_followups.html" %}{% endwith %}
         {% endif %}
+
+        {% include "pipeline/_meetings.html" %}
 
         <section class="card" id="company-outreach" aria-labelledby="out-title">
           <div class="card__header"><h2 id="out-title">Outreach &amp; replies</h2>

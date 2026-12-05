@@ -580,7 +580,13 @@ def ensure_for_enquiry(db: Session, enquiry_id: int, *, actor: Actor = TEAM, now
     e.prospect_id = p.id
     # --- contacts: the buyer named in the post and the LinkedIn author
     buyer = None
-    if e.email or e.contact_person:
+    # SMA-124: an email / phone in the post with no person named is the company's own, not a person's
+    from sales0.services.crm import company_contacts
+
+    if comp is not None and company_contacts.is_company_itself(e.contact_person, comp) and (
+            company_contacts.is_role_address(e.email) or (e.phone and not e.email)):
+        company_contacts.fill(db, comp, email=e.email, phone=e.phone)
+    elif e.email or e.contact_person:
         buyer = _contact_for(db, p, ("enquiry", e.id), "buyer", full_name=e.contact_person, email=e.email, phone=e.phone,
                              company_id=comp.id if comp else None, origin="enquiry", actor=actor, now=stamp)
     author = None
@@ -661,6 +667,12 @@ def create_manual(
     if profile_id:
         existing = db.scalar(select(Prospect).where(Prospect.linkedin_profile_id == profile_id))
     contact_row = None
+    # SMA-124: no person given (the form's name is the company's own) -> the email / phone are the COMPANY's
+    from sales0.services.crm import company_contacts
+
+    if named_company and comp is not None and company_contacts.is_company_itself(clean, comp) and not linkedin_url:
+        company_contacts.fill(db, comp, email=email, phone=phone)
+        email = phone = None
     if email or linkedin_url or phone:
         try:
             contact_row, _ = contacts.upsert_row(
@@ -854,6 +866,15 @@ def resolve_for_message(db: Session, message_id: int) -> int | None:
                 .order_by((Prospect.status == "open").desc(), Prospect.updated_at.desc(), Prospect.id.desc())
                 .limit(1)
             )
+            if found is not None:
+                return found
+        # SMA-124: sent to a company's own address (info@...): that company's prospect
+        from sales0.db.models import Company
+
+        co_id = db.scalar(select(Company.id).where(func.lower(Company.email).in_(addrs)).limit(1))
+        if co_id is not None:
+            found = db.scalar(select(Prospect.id).where(Prospect.company_id == co_id)
+                              .order_by((Prospect.status == "open").desc(), Prospect.updated_at.desc(), Prospect.id.desc()).limit(1))
             if found is not None:
                 return found
     if m.company_id:

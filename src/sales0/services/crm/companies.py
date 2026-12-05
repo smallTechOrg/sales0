@@ -47,6 +47,7 @@ _OPEN_FU = (FollowUp.done_at.is_(None), FollowUp.cancelled_at.is_(None))
 
 def _view(c: Company) -> CompanyView:
     return CompanyView(id=c.id, name=c.name, website=c.website, city=c.city, linkedin_url=c.linkedin_url, notes=c.notes,
+                       email=c.email, phone=c.phone,
                        stage=c.stage, sub_status=c.sub_status, off_ramp=c.off_ramp)
 
 
@@ -338,6 +339,7 @@ def list_companies(
 # ---------------------------------------------------------------------------- edit / merge
 def update_company(
     db: Session, company_id: int, *, name=UNSET, website=UNSET, linkedin_url=UNSET, city=UNSET, notes=UNSET,  # type: ignore[no-untyped-def]
+    email=UNSET, phone=UNSET,
     actor: Actor = TEAM, now: datetime | None = None,
 ) -> CompanyView:
     row = _get(db, company_id)
@@ -371,6 +373,18 @@ def update_company(
         if town != row.city:
             row.city = town
             changed.append("city")
+    if email is not UNSET:  # SMA-124: the company's own email, never a person's
+        addr = _keys.collapse(email)[:254] or None
+        if addr and not _keys.first_email(addr):
+            raise invalid("company_invalid", "That is not a valid e-mail address.")
+        if addr != row.email:
+            row.email = addr
+            changed.append("email")
+    if phone is not UNSET:
+        tel = _keys.collapse(phone)[:50] or None
+        if tel != row.phone:
+            row.phone = tel
+            changed.append("phone")
     if notes is not UNSET and ((notes or "").strip() or None) != row.notes:
         row.notes = (notes or "").strip() or None
         changed.append("notes")
@@ -394,7 +408,9 @@ def merge(db: Session, keep_id: int, drop_id: int, *, actor: Actor = TEAM, now: 
         raise invalid("merge_self", "Choose two different companies to merge.")
     keep, drop = _get(db, keep_id), _get(db, drop_id)
     stamp = now_or(now)
-    for model in (Prospect, Lead, Client, Contact, Enquiry, OutreachMessage, Competitor, TimelineEvent, WorkerTask):
+    from sales0.db.models import Meeting
+
+    for model in (Prospect, Lead, Client, Contact, Enquiry, OutreachMessage, Competitor, TimelineEvent, WorkerTask, Meeting):
         db.execute(update(model).where(model.company_id == drop.id).values(company_id=keep.id))
     have = {(ln.contact_id) for ln in db.scalars(select(ContactLink).where(ContactLink.entity_type == "company", ContactLink.entity_id == keep.id))}
     for ln in list(db.scalars(select(ContactLink).where(ContactLink.entity_type == "company", ContactLink.entity_id == drop.id))):
@@ -415,6 +431,10 @@ def merge(db: Session, keep_id: int, drop_id: int, *, actor: Actor = TEAM, now: 
         _set_linkedin(keep, drop.linkedin_url)
     if not keep.city and drop.city:
         keep.city = drop.city
+    if not keep.email and drop.email:  # SMA-124
+        keep.email = drop.email
+    if not keep.phone and drop.phone:
+        keep.phone = drop.phone
     if drop.notes:
         keep.notes = (keep.notes + "\n\n" + drop.notes) if keep.notes else drop.notes
     dropped_name = drop.name

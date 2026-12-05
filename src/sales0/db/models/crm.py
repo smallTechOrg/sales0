@@ -57,6 +57,9 @@ class Company(Base):
     linkedin_key: Mapped[str | None] = mapped_column(String(200), index=True)
     linkedin_url: Mapped[str | None] = mapped_column(String(500))
     city: Mapped[str | None] = mapped_column(String(100))
+    # q35 (SMA-124): the company's own email / phone (info@, the office line), kept apart from its people's
+    email: Mapped[str | None] = mapped_column(String(254))
+    phone: Mapped[str | None] = mapped_column(String(50))
     notes: Mapped[str | None] = mapped_column(Text)
     # q17 company model: the lifecycle of the ONE company record. ``stage`` NULL = a known company that is not in the
     # pipeline yet (e.g. only the employer of a contact). ``off_ramp`` set = the company is closed (stage/sub_status

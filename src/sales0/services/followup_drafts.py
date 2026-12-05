@@ -142,6 +142,8 @@ def _primary_email(db: Session, p: Prospect) -> str:
         c = db.get(Contact, p.contact_id)
         if c is not None and c.email:
             return c.email
+    if p.company_id is not None:  # SMA-124: no person's email -> the company's own (info@...)
+        return db.scalar(select(Company.email).where(Company.id == p.company_id)) or ""
     return ""
 
 

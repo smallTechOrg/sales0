@@ -1,6 +1,6 @@
 {# q25: Add an enquiry by hand - paste the post (or any requirement text); the AI reads it like a discovered enquiry. #}
 <details class="card add-enquiry" id="add-enquiry">
-  <summary class="card__header"><h2 class="add-enquiry__title">+ Add an enquiry</h2> <span class="muted">paste a post, an email or a message</span></summary>
+  <summary class="card__header"><h2 class="add-enquiry__title">+ Add an enquiry</h2> <span class="muted">paste the LinkedIn post and its link</span></summary>
   <form class="card__body stack" method="post" action="/enquiries/add" data-busy-submit data-busy-text="Reading it…">
     <div class="field">
       <label class="field__label" for="ae-text">The post or message</label>
@@ -8,8 +8,8 @@
                 placeholder="Paste the whole post as it is: who posted it, what they need, where, when, contact details…"></textarea>
     </div>
     <div class="grid-2">
-      <div class="field"><label class="field__label" for="ae-link">Link to the post (optional)</label>
-        <input class="input" id="ae-link" name="link" maxlength="2000" placeholder="https://www.linkedin.com/posts/…"></div>
+      <div class="field"><label class="field__label" for="ae-link">Link to the LinkedIn post (required)</label>
+        <input class="input" id="ae-link" name="link" maxlength="2000" required placeholder="https://www.linkedin.com/posts/…"></div>
       <div class="field"><label class="field__label" for="ae-author">Who posted it (optional)</label>
         <input class="input" id="ae-author" name="author" maxlength="300" placeholder="Name"></div>
       <div class="field"><label class="field__label" for="ae-author-url">Their profile link (optional)</label>

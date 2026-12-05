@@ -34,6 +34,8 @@
       {% if co.city %}{{ co.city }}{% endif %}
       {% if co.website and co.website.startswith(("http://", "https://")) %} · <a href="{{ co.website }}" rel="noopener noreferrer" target="_blank">{{ co.website }}</a>{% elif co.website %} · {{ co.website }}{% endif %}
       {% if co.linkedin_url and co.linkedin_url.startswith(("http://", "https://")) %} · <a href="{{ co.linkedin_url }}" rel="noopener noreferrer" target="_blank">LinkedIn page</a>{% endif %}
+      {% if co.email %} · <a id="company-email" href="mailto:{{ co.email }}">{{ co.email }}</a>{% endif %}
+      {% if co.phone %} · <span id="company-phone">{{ co.phone }}</span>{% endif %}
       · owner: {{ life.owner_name or "none" }}
       {% if p and p.linkedin_url and p.linkedin_url.startswith(("http://", "https://")) %} · <a href="{{ p.linkedin_url }}" rel="noopener noreferrer" target="_blank">LinkedIn profile</a>{% endif %}
       {% if p %}
@@ -131,6 +133,8 @@
           <div class="field"><label class="field__label" for="co-website">Website</label><input class="input" id="co-website" name="website" value="{{ co.website or '' }}" maxlength="300" placeholder="acme.com"></div>
           <div class="field"><label class="field__label" for="co-linkedin">LinkedIn company page</label><input class="input" id="co-linkedin" name="linkedin_url" value="{{ co.linkedin_url or '' }}" maxlength="500" placeholder="https://www.linkedin.com/company/..."></div>
           <div class="field"><label class="field__label" for="co-city">City</label><input class="input" id="co-city" name="city" value="{{ co.city or '' }}" maxlength="100"></div>
+          <div class="field"><label class="field__label" for="co-email">Company email</label><input class="input" id="co-email" type="email" name="email" value="{{ co.email or '' }}" maxlength="254" placeholder="info@acme.com"></div>
+          <div class="field"><label class="field__label" for="co-phone">Company phone</label><input class="input" id="co-phone" name="phone" value="{{ co.phone or '' }}" maxlength="50"></div>
         </div>
         <div class="field"><label class="field__label" for="co-notes">Company notes</label><textarea class="input" id="co-notes" name="notes" rows="3" maxlength="4000">{{ co.notes or "" }}</textarea></div>
         <div><button class="btn btn--primary" type="submit">Save company</button></div>

@@ -121,6 +121,8 @@ def company_context(request: Request, db: Session, company_id: int, member: Team
         "lead_follow_ups": followups_service.for_lead(db, life.open_lead_id) if life.open_lead_id else [],
         "offering_options": pl._offering_options(db),  # noqa: SLF001
         "company_offering_ids": company_offerings.ids_for(db, company_id),
+        "meetings": _meetings(db, company_id),  # SMA-100
+        "meeting_kinds": _meeting_kinds(),
     }
     if p is not None:
         no_fu = any(f.kind == "no_follow_up" for f in p.flags)
@@ -128,6 +130,18 @@ def company_context(request: Request, db: Session, company_id: int, member: Team
         ctx.update({k: fu[k] for k in ("channels", "fu_plan", "needs_contact", "draft_info", "prospect_id", "draft_due_ready", "fu_notes", "team", "me_id", "next_default", "fu_people", "fu_hows", "ai_down")})
         ctx.update(research_ctx(db, p.id, member))
     return ctx
+
+
+def _meetings(db: Session, company_id: int) -> list[Any]:
+    from sales0.services.crm import meetings
+
+    return meetings.list_for(db, company_id)
+
+
+def _meeting_kinds() -> dict[str, str]:
+    from sales0.db.models.meetings import MEETING_KIND_LABELS
+
+    return MEETING_KIND_LABELS
 
 
 def _members(db: Session) -> list[TeamMember]:
@@ -437,3 +451,54 @@ def enquiry_edit_form(request: Request, enquiry_id: PathId, next: str = "", db: 
     if is_htmx(request):
         return render_fragment(request, "pipeline/_enquiry_edit_fragment.html", {"e": e, "next": safe})
     return render_page(request, db, "pipeline/enquiry_edit_page.html", {"e": e, "next": safe})
+
+
+# ---------------------------------------------------------------------- SMA-100 meetings
+def _meeting_args(held_at: str, title: str, kind: str, notes: str, transcript: str, contact_ids: list[int]) -> dict:  # type: ignore[type-arg]
+    when = parse_local_datetime(held_at)
+    if when is None:
+        raise DomainError("meeting_invalid", "Give the date and time the meeting was held.", 400)
+    return {"held_at": when, "title": title, "kind": kind, "notes": notes, "transcript": transcript, "contact_ids": contact_ids}
+
+
+@router.post("/companies/{company_id}/meetings", response_model=None)
+def add_meeting(
+    request: Request, company_id: PathId, held_at: str = Form(""), title: str = Form(""), kind: str = Form("video"),
+    notes: str = Form(""), transcript: str = Form(""), contact_ids: list[int] = Form(default_factory=list),
+    db: Session = Depends(get_db), member: TeamMember | None = Depends(get_acting_member_optional),
+) -> Response:
+    """Log a meeting that was held. It never moves the company on a board."""
+    from sales0.services.crm import meetings
+
+    def go() -> str:
+        m = meetings.add(db, company_id, actor=actor_of(member), **_meeting_args(held_at, title, kind, notes, transcript, contact_ids))
+        return f"Meeting logged: {m.title}."
+
+    return _act(request, db, company_id, None, go)
+
+
+@router.post("/companies/{company_id}/meetings/{meeting_id}", response_model=None)
+def edit_meeting(
+    request: Request, company_id: PathId, meeting_id: PathId, held_at: str = Form(""), title: str = Form(""), kind: str = Form("video"),
+    notes: str = Form(""), transcript: str = Form(""), contact_ids: list[int] = Form(default_factory=list),
+    db: Session = Depends(get_db), member: TeamMember | None = Depends(get_acting_member_optional),
+) -> Response:
+    from sales0.services.crm import meetings
+
+    def go() -> str:
+        m = meetings.update(db, company_id, meeting_id, actor=actor_of(member),
+                            **_meeting_args(held_at, title, kind, notes, transcript, contact_ids))
+        return f"Meeting saved: {m.title}."
+
+    return _act(request, db, company_id, None, go)
+
+
+@router.post("/companies/{company_id}/meetings/{meeting_id}/delete", response_model=None)
+def delete_meeting(
+    request: Request, company_id: PathId, meeting_id: PathId, db: Session = Depends(get_db),
+    member: TeamMember | None = Depends(get_acting_member_optional),
+) -> Response:
+    from sales0.services.crm import meetings
+
+    return _act(request, db, company_id, "Meeting removed.",
+                lambda: meetings.remove(db, company_id, meeting_id, actor=actor_of(member)))

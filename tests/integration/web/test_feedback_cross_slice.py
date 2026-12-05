@@ -110,7 +110,7 @@ def test_prospect_page_renders_every_slice_and_compose_follows_email_edits(web: 
     assert 'id="company-people"' in page and "contact-edit-" in page  # CRM contacts editor
     assert 'id="follow-ups"' in page and 'id="log-contact-form"' in page and 'name="channel"' in page  # outreach
     linked = page.split('id="company-enquiries"', 1)[1].split("</section>", 1)[0]
-    assert "View post" in linked  # inbox link label (post permalink)
+    assert "LinkedIn post" in linked  # SMA-133: the post link, labelled as the post
     assert 'id="characteristics"' in page
     with session_scope() as db:
         cid = db.get(Prospect, pid).contact_id  # type: ignore[union-attr]

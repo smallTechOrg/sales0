@@ -28,7 +28,7 @@
           <div class="field"><label class="field__label" for="paste-text">Post text (at least 40 characters)</label>
             <textarea class="input" id="paste-text" name="text" rows="8" required minlength="40" maxlength="20000" placeholder="Paste the full text of the LinkedIn post or message here">{{ form.text or "" }}</textarea></div>
           <div class="grid-2">
-            <div class="field"><label class="field__label" for="paste-link">Link to the post (optional)</label><input class="input" id="paste-link" name="link" maxlength="1000" placeholder="https://www.linkedin.com/posts/…" value="{{ form.link or '' }}"></div>
+            <div class="field"><label class="field__label" for="paste-link">Link to the LinkedIn post (required)</label><input class="input" id="paste-link" name="link" maxlength="1000" required placeholder="https://www.linkedin.com/posts/…" value="{{ form.link or '' }}"></div>
             <div class="field"><label class="field__label" for="paste-author">Author (optional)</label><input class="input" id="paste-author" name="author" maxlength="200" value="{{ form.author or '' }}"></div>
           </div>
           <div class="field"><label class="field__label" for="paste-profile">Author profile URL (optional)</label><input class="input" id="paste-profile" name="author_profile_url" maxlength="1000" placeholder="https://www.linkedin.com/in/…" value="{{ form.author_profile_url or '' }}"></div>

@@ -246,6 +246,8 @@ def update_company(
     linkedin_url: str | None = Form(None),
     city: str | None = Form(None),
     notes: str | None = Form(None),
+    email: str | None = Form(None),
+    phone: str | None = Form(None),
     db: Session = Depends(get_db),
     member: TeamMember | None = Depends(get_acting_member_optional),
 ) -> Response:
@@ -253,7 +255,8 @@ def update_company(
 
     def run() -> Response:
         fields = {k: (v.strip() if k == "name" else opt_str(v)) for k, v in
-                  (("name", name), ("website", website), ("linkedin_url", linkedin_url), ("city", city), ("notes", notes)) if v is not None}
+                  (("name", name), ("website", website), ("linkedin_url", linkedin_url), ("city", city), ("notes", notes),
+                   ("email", email), ("phone", phone)) if v is not None}
         view = companies_service.update_company(db, company_id, actor=actor_of(member), **fields)
         if wants_json(request):
             return envelope_ok(_dump(view))

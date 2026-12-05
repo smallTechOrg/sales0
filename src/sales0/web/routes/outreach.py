@@ -289,11 +289,18 @@ def _prospect_prefill(db: Session, prospect_id: int) -> dict[str, Any]:
         "company_id": prospect.company_id,
         "enquiry_id": newest.id if newest else None,
         "contact_name": (contact.full_name if contact else None) or prospect.name or "",
-        "email": (contact.email if contact else None) or "",
+        "email": (contact.email if contact else None) or _company_email(db, prospect.company_id),  # SMA-124: else the company's
         "company": prospect.company_name or "",
         "website": _company_website(db, prospect.company_id),
         "requirement": ((newest.requirement_summary if newest else None) or "").strip(),
     }
+
+
+def _company_email(db: Session, company_id: int | None) -> str:
+    from sales0.db.models import Company
+
+    company = db.get(Company, company_id) if company_id else None
+    return (company.email or "") if company is not None else ""
 
 
 def _company_website(db: Session, company_id: int | None) -> str:

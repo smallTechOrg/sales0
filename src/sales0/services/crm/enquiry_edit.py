@@ -64,6 +64,14 @@ def edit(
     if unknown:
         raise DomainError("enquiry_invalid", f"Unknown field: {sorted(unknown)[0]}.", 400)
     clean = {k: _clean(k, v) for k, v in fields.items()}
+    if "source_url" in fields and clean["source_url"] != e.source_url:
+        from sales0.scraper.urls import link_kind_of
+        from sales0.services.importer.paste import POST_LINK_NOT_POST, POST_LINK_REQUIRED
+
+        if not clean["source_url"]:  # SMA-133: the post link is mandatory
+            raise DomainError("enquiry_invalid", POST_LINK_REQUIRED, 400)
+        if link_kind_of(clean["source_url"]) != "post":
+            raise DomainError("enquiry_invalid", POST_LINK_NOT_POST, 400)
     if date_posted is not None and date_posted > local_today(get_settings().tz, stamp):
         raise DomainError("enquiry_invalid", "The date posted cannot be in the future.", 400)
     changed: list[str] = []
@@ -102,6 +110,14 @@ def _keep_contact(db: Session, e: Enquiry, *, actor: Actor, now: datetime) -> No
         return
     p = db.get(Prospect, e.prospect_id) if e.prospect_id else None
     if p is None:
+        return
+    from sales0.db.models import Company
+    from sales0.services.crm import company_contacts
+
+    co = db.get(Company, e.company_id) if e.company_id else None
+    if co is not None and company_contacts.is_company_itself(e.contact_person, co) and (
+            company_contacts.is_role_address(e.email) or (e.phone and not e.email)):  # SMA-124: the company's own details
+        company_contacts.fill(db, co, email=e.email, phone=e.phone)
         return
     from sales0.services.crm import prospects
 

@@ -22,6 +22,7 @@ from sales0.services.crm import enquiry_edit
 from sales0.web.app import create_app
 from tests.integration.web.conftest import HX
 from tests.support.fake_llm import FakeLLMClient, triage_answer
+from tests.support.post_links import post_link_for
 
 POST = "Hiring a GenAI trainer: Pasted Logistics needs a two-day GenAI workshop for 30 managers in Pune next month."
 CREDITS = "Your credit balance is too low for this request."
@@ -49,7 +50,7 @@ def web(db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
 
 
 def _add(web: TestClient) -> tuple[int, int]:
-    r = web.post("/enquiries/add", data={"text": POST, "accept": "1"}, follow_redirects=False)
+    r = web.post("/enquiries/add", data={"link": post_link_for(POST), "text": POST, "accept": "1"}, follow_redirects=False)
     assert r.status_code == 303
     with session_scope() as db:
         e = db.scalar(select(Enquiry))
@@ -136,7 +137,7 @@ def test_add_enquiry_with_a_working_ai_still_goes_to_the_company(db_url: str) ->
     set_llm_client(FakeLLMClient(responder=lambda req: triage_answer(company="Good Co", requirement_summary="Good Co - training")))
     try:
         with TestClient(create_app()) as c:
-            r = c.post("/enquiries/add", data={"text": POST, "accept": "1"}, follow_redirects=False)
+            r = c.post("/enquiries/add", data={"link": post_link_for(POST), "text": POST, "accept": "1"}, follow_redirects=False)
             with session_scope() as db:
                 e = db.scalar(select(Enquiry))
                 assert e.triage_status == "done" and r.headers["location"] == f"/companies/{e.company_id}"

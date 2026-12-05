@@ -36,7 +36,7 @@
         <input class="input" id="ee-phone-{{ e.id }}" name="phone" maxlength="50" value="{{ e.phone or '' }}"></div>
       <div class="field"><label class="field__label" for="ee-date-{{ e.id }}">Date posted</label>
         <input class="input input--date" id="ee-date-{{ e.id }}" type="date" name="date_posted" value="{{ e.date_posted.isoformat() if e.date_posted else '' }}"></div>
-      <div class="field"><label class="field__label" for="ee-link-{{ e.id }}">Link to the post</label>
+      <div class="field"><label class="field__label" for="ee-link-{{ e.id }}">Link to the LinkedIn post (required)</label>
         <input class="input" id="ee-link-{{ e.id }}" type="url" name="source_url" maxlength="1000" placeholder="https://www.linkedin.com/posts/…" value="{{ e.source_url or '' }}"></div>
       <div class="field"><label class="field__label" for="ee-author-{{ e.id }}">Posted by</label>
         <input class="input" id="ee-author-{{ e.id }}" name="author_name" maxlength="200" value="{{ e.author_name or '' }}"></div>

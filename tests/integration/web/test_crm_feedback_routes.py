@@ -135,7 +135,7 @@ def test_companies_list_search_and_rollup_page(web: TestClient) -> None:
     assert "No companies match these filters." in web.get("/companies?q=zzz").text
     page = web.get(f"/companies/{company_id}").text
     assert 'id="company-enquiries"' in page and 'id="enquiry-' in page
-    assert "View post" in page and 'id="company-outreach"' in page and "priya@acme.example" in page
+    assert ">LinkedIn post<" in page and 'id="company-outreach"' in page and "priya@acme.example" in page
     # the old prospect URL lands on the company page
     assert web.get(f"/pipeline/prospects/{pid}", follow_redirects=False).headers["location"] == f"/companies/{company_id}"
     # edit + merge

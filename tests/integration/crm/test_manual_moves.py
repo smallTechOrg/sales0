@@ -13,7 +13,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from sales0.db.engine import session_scope
-from sales0.db.models import Client, Company, Enquiry, FollowUp, Lead, Prospect, TimelineEvent
+from sales0.db.models import (
+    Client,
+    Company,
+    Enquiry,
+    FollowUp,
+    Lead,
+    Prospect,
+    TimelineEvent,
+)
 from sales0.llm import set_llm_client
 from sales0.llm.client import StructuredRequest
 from sales0.services.crm import deals, followups, lifecycle, prospects, timeline
@@ -22,6 +30,7 @@ from sales0.web.app import create_app
 from tests.integration.crm import helpers as h
 from tests.integration.web.conftest import HX
 from tests.support.fake_llm import FakeLLMClient, triage_answer
+from tests.support.post_links import post_link_for
 
 ANA = Actor("Ana", None)
 
@@ -114,7 +123,7 @@ def test_add_enquiry_by_pasting_a_post(web: TestClient) -> None:
     assert 'id="add-enquiry"' in page and 'action="/enquiries/add"' in page
     assert 'id="add-enquiry"' in web.get("/inbox").text
     text = "Hiring a GenAI trainer: Pasted Logistics needs a two-day GenAI workshop for 30 managers in Pune next month. Write to ravi@pasted.example."
-    r = web.post("/enquiries/add", data={"text": text, "author": "Ravi Kumar", "accept": "1"}, follow_redirects=False)
+    r = web.post("/enquiries/add", data={"link": post_link_for(text), "text": text, "author": "Ravi Kumar", "accept": "1"}, follow_redirects=False)
     assert r.status_code == 303
     with session_scope() as db:
         e = db.scalar(select(Enquiry))
@@ -124,15 +133,15 @@ def test_add_enquiry_by_pasting_a_post(web: TestClient) -> None:
     assert r.headers["location"] == f"/companies/{cid}"
     assert _co(cid) == ("prospect", "new", None)
     assert 'id="enquiry-' in web.get("/pipeline?tab=enquiries").text
-    again = web.post("/enquiries/add", data={"text": text, "accept": "1"}, follow_redirects=False)
+    again = web.post("/enquiries/add", data={"link": post_link_for(text), "text": text, "accept": "1"}, follow_redirects=False)
     with session_scope() as db:
         assert db.scalar(select(func.count()).select_from(Enquiry)) == 1  # deduped
     assert again.headers["location"] == f"/companies/{cid}"
     # unticked: waits in the Inbox
-    web.post("/enquiries/add", data={"text": "Another company, Beta Foods, wants an AI literacy session for 100 staff in Mumbai."})
+    web.post("/enquiries/add", data={"link": post_link_for("Another company, Beta Foods, wants an AI literacy session for 100 staff in Mumbai."), "text": "Another company, Beta Foods, wants an AI literacy session for 100 staff in Mumbai."})
     with session_scope() as db:
         assert db.scalar(select(Enquiry.review_status).where(Enquiry.id != e.id)) == "pending_review"
-    assert web.post("/enquiries/add", data={"text": "too short"}, headers=HX).status_code in (200, 400)
+    assert web.post("/enquiries/add", data={"link": post_link_for("too short"), "text": "too short"}, headers=HX).status_code in (200, 400)
 
 
 def test_a_pasted_enquiry_has_a_date_posted_never_unknown(web: TestClient) -> None:
@@ -145,16 +154,16 @@ def test_a_pasted_enquiry_has_a_date_posted_never_unknown(web: TestClient) -> No
     today = local_today(get_settings().tz)
     page = web.get("/pipeline?tab=enquiries").text
     assert 'name="date_posted"' in page and 'id="ae-date"' in page
-    web.post("/enquiries/add", data={"text": "Gamma Foods needs an AI literacy workshop for 50 managers in Chennai, ASAP please."})
+    web.post("/enquiries/add", data={"link": post_link_for("Gamma Foods needs an AI literacy workshop for 50 managers in Chennai, ASAP please."), "text": "Gamma Foods needs an AI literacy workshop for 50 managers in Chennai, ASAP please."})
     old = today - timedelta(days=9)
-    web.post("/enquiries/add", data={"text": "Delta Labs wants a two-day prompt engineering bootcamp for 25 engineers in Hyderabad.",
+    web.post("/enquiries/add", data={"link": post_link_for("Delta Labs wants a two-day prompt engineering bootcamp for 25 engineers in Hyderabad."), "text": "Delta Labs wants a two-day prompt engineering bootcamp for 25 engineers in Hyderabad.",
                                      "date_posted": old.isoformat()})
     with session_scope() as db:
         rows = {e.raw_text.split()[0]: e for e in db.scalars(select(Enquiry))}
         assert rows["Gamma"].date_posted == today and rows["Delta"].date_posted == old
     inbox = web.get("/inbox").text
     assert "date unknown" not in inbox and "9d ago" in inbox
-    bad = web.post("/enquiries/add", headers=HX, data={"text": "Echo Ltd needs trainers for a GenAI course in Pune next month.",
+    bad = web.post("/enquiries/add", headers=HX, data={"link": post_link_for("Echo Ltd needs trainers for a GenAI course in Pune next month."), "text": "Echo Ltd needs trainers for a GenAI course in Pune next month.",
                                                       "date_posted": (today + timedelta(days=3)).isoformat()})
     assert "today or earlier" in unescape(bad.text)
     assert date(2000, 1, 1) <= today

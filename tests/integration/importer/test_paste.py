@@ -6,13 +6,22 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from sales0.db.models import Enquiry, EnquirySource, ImportBatch, LlmCall, Prospect, SeenPost, TimelineEvent
+from sales0.db.models import (
+    Enquiry,
+    EnquirySource,
+    ImportBatch,
+    LlmCall,
+    Prospect,
+    SeenPost,
+    TimelineEvent,
+)
 from sales0.errors import DomainError
 from sales0.llm import LLMAuthError, LLMTransientError, reset_llm_client, set_llm_client
 from sales0.scraper.types import ScrapedPost
 from sales0.services import dedupe, importer, inbox
 from sales0.services.crm.actor import Actor
 from tests.support.fake_llm import FakeLLMClient, triage_answer
+from tests.support.post_links import post_link_for
 
 ANN = Actor("Ann Rao")
 P1 = (
@@ -31,7 +40,7 @@ def _reset_llm() -> object:
 
 
 def paste(db: Session, llm: object, text: str = P1, **kw: object) -> importer.PasteResult:
-    kw.setdefault("link", None)
+    kw.setdefault("link", post_link_for(text))  # SMA-133: the post link is mandatory
     kw.setdefault("author", None)
     kw.setdefault("author_profile_url", None)
     res = importer.paste_post(db, llm, text=text, actor=ANN, **kw)  # type: ignore[arg-type]

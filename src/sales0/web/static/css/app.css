@@ -794,14 +794,14 @@ details.inline-edit[open] { padding: var(--space-2) 0; }
 /* Summaries, research, notes, enquiries, follow-ups, people, emails and timelines keep a fixed height with their own
    scroll bar instead of stretching the whole page. */
 #summary-card > .card__body, #research-card > .card__body, #notes-card > .card__body, #follow-ups > .card__body,
-#company-enquiries > .card__body, #company-people > .card__body, #company-outreach > .card__body,
+#company-enquiries > .card__body, #company-people > .card__body, #company-outreach > .card__body, #company-meetings > .card__body,
 #timeline-card > .card__body, #contact-timeline > .card__body, #contact-links > .card__body,
 #enquiry-source > .card__body {
   max-height: min(34rem, 70vh); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
 }
 @media print {
   #summary-card > .card__body, #research-card > .card__body, #notes-card > .card__body, #follow-ups > .card__body,
-  #company-enquiries > .card__body, #company-people > .card__body, #company-outreach > .card__body,
+  #company-enquiries > .card__body, #company-people > .card__body, #company-outreach > .card__body, #company-meetings > .card__body,
   #timeline-card > .card__body, #contact-timeline > .card__body, #contact-links > .card__body,
   #enquiry-source > .card__body { max-height: none; overflow: visible; }
 }

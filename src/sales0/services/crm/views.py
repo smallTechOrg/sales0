@@ -150,6 +150,8 @@ class CompanyView(_View):
     website: str | None = None
     city: str | None = None
     linkedin_url: str | None = None
+    email: str | None = None  # q35 (SMA-124): the company's own email / phone
+    phone: str | None = None
     notes: str | None = None
     # q17: the lifecycle (None stage = known company, not in the pipeline)
     stage: str | None = None
