@@ -34,9 +34,12 @@ from sales0.services.activity.reasons import categorize
 from sales0.services.metrics.compute import relevant_clause
 
 PERIODS: dict[str, tuple[str, int | None]] = {
+    "1w": ("Last 7 days", 7),  # SMA-144
     "4w": ("Last 4 weeks", 28), "month": ("This month", None), "8w": ("Last 8 weeks", 56), "13w": ("Last quarter", 91),
 }
 DEFAULT_PERIOD = "4w"
+CUSTOM = "custom"  # SMA-144: a start and an end date picked from the calendar
+MAX_CUSTOM_DAYS = 731
 LOW_N = 20  # rows with fewer enquiries than this are flagged: a small sample is not a trend
 TARGET_KEYS = ("enquiries", "prospects", "won")
 TARGET_LABELS = {"enquiries": "Enquiries", "prospects": "Prospects", "won": "Won"}
@@ -175,6 +178,18 @@ class Outcomes:
     enquiry_to_customer: tuple[int, int]
     facts: list[Fact] = field(default_factory=list)
 
+    @property
+    def compare_label(self) -> str:
+        return labels(self.period, self.start, self.end)[1]
+
+    @property
+    def start_date(self) -> date:
+        return self.start.astimezone(get_settings().tz).date()
+
+    @property
+    def end_date(self) -> date:
+        return (self.end - timedelta(seconds=1)).astimezone(get_settings().tz).date()
+
     def tiles_in(self, group: str) -> list[Tile]:
         return [t for t in self.tiles if t.group == group]
 
@@ -188,16 +203,55 @@ class Outcomes:
 
 
 # ------------------------------------------------------------------------------------------------ the window
-def window(period: str, now: datetime | None = None) -> tuple[str, datetime, datetime]:
+def _day_start(d: date) -> datetime:
+    return datetime.combine(d, datetime.min.time(), tzinfo=get_settings().tz).astimezone(UTC)
+
+
+def custom_range(start_date: date | None, end_date: date | None, now: datetime | None = None) -> tuple[date, date]:
+    """SMA-144: a picked date range, checked: both dates, start on or before end, not in the future, at most 2 years."""
+    from sales0.errors import DomainError
+
+    today = ensure_utc(now or utcnow()).astimezone(get_settings().tz).date()
+    if start_date is None or end_date is None:
+        raise DomainError("range_invalid", "Pick both a start date and an end date.", 400)
+    if start_date > end_date:
+        raise DomainError("range_invalid", "The start date must be on or before the end date.", 400)
+    if end_date > today:
+        raise DomainError("range_invalid", "The end date cannot be in the future.", 400)
+    if (end_date - start_date).days + 1 > MAX_CUSTOM_DAYS:
+        raise DomainError("range_invalid", "Pick a range of at most two years.", 400)
+    return start_date, end_date
+
+
+def window(period: str, now: datetime | None = None, *, start_date: date | None = None, end_date: date | None = None
+           ) -> tuple[str, datetime, datetime]:
+    if period == CUSTOM:
+        first, last = custom_range(start_date, end_date, now)
+        return CUSTOM, _day_start(first), _day_start(last + timedelta(days=1))
     period = period if period in PERIODS else DEFAULT_PERIOD
     now = ensure_utc(now or utcnow())
-    tz = get_settings().tz
-    today = now.astimezone(tz).date()
+    today = now.astimezone(get_settings().tz).date()
     days = PERIODS[period][1]
     first = today.replace(day=1) if days is None else today - timedelta(days=days - 1)
-    start = datetime.combine(first, datetime.min.time(), tzinfo=tz).astimezone(UTC)
-    end = datetime.combine(today + timedelta(days=1), datetime.min.time(), tzinfo=tz).astimezone(UTC)
-    return period, start, end
+    return period, _day_start(first), _day_start(today + timedelta(days=1))
+
+
+def _fmt(d: date) -> str:
+    return f"{d.day} {d.strftime('%b %Y')}"
+
+
+def labels(period: str, start: datetime, end: datetime) -> tuple[str, str]:
+    """(what the period is, what it is compared with)."""
+    tz = get_settings().tz
+    first, last = start.astimezone(tz).date(), (end - timedelta(seconds=1)).astimezone(tz).date()
+    days = (last - first).days + 1
+    if period == CUSTOM:
+        before_first, before_last = first - timedelta(days=days), first - timedelta(days=1)
+        return (f"{_fmt(first)} to {_fmt(last)} ({days} day{'s' if days != 1 else ''})",
+                f"the {days} day{'s' if days != 1 else ''} before ({_fmt(before_first)} to {_fmt(before_last)})")
+    compare = {"1w": "the 7 days before", "4w": "the 4 weeks before", "8w": "the 8 weeks before", "13w": "the quarter before",
+               "month": "the same number of days before"}[period]
+    return PERIODS[period][0], compare
 
 
 def _local(at: datetime) -> date:
@@ -498,14 +552,14 @@ def _breakdowns(db: Session, ctx: _Ctx, facts: list[Fact], enquiry_rows: list[tu
 
 
 def _targets(db: Session, facts: list[Fact], start: datetime, end: datetime) -> list[Target]:
-    weeks = max(1.0, (end - start).days / 7)
+    weeks = max(1, round((end - start).total_seconds() / 86400)) / 7  # weekly targets scaled to the days shown (SMA-144)
     per = stored_targets(db)
     actual = {
         "enquiries": sum(1 for f in facts if f.metric == "enquiries_added"),
         "prospects": len({f.key for f in facts if f.metric in ("enquiries_qualified", "outreach_started")}),
         "won": len({f.key for f in facts if f.metric == "converted_customer"}),
     }
-    return [Target(k, TARGET_LABELS[k], per[k], round(per[k] * weeks) if per[k] else None, actual[k]) for k in TARGET_KEYS]
+    return [Target(k, TARGET_LABELS[k], per[k], max(1, round(per[k] * weeks)) if per[k] else None, actual[k]) for k in TARGET_KEYS]
 
 
 def stored_targets(db: Session) -> dict[str, float | None]:
@@ -560,11 +614,12 @@ def _coverage(db: Session, start: datetime, end: datetime) -> list[Coverage]:
     ]
 
 
-def build(db: Session, *, period: str = DEFAULT_PERIOD, offering_id: int | None = None, now: datetime | None = None) -> Outcomes:
+def build(db: Session, *, period: str = DEFAULT_PERIOD, offering_id: int | None = None, now: datetime | None = None,
+          start_date: date | None = None, end_date: date | None = None) -> Outcomes:
     from sales0.services import activity
 
     activity.sync(db)  # the stage history follows the timeline before anything is counted
-    period, start, end = window(period, now)
+    period, start, end = window(period, now, start_date=start_date, end_date=end_date)
     span = end - start
     ctx = _Ctx(db)
     facts, rows = facts_for(db, start, end, offering_id=offering_id, ctx=ctx)
@@ -587,11 +642,11 @@ def build(db: Session, *, period: str = DEFAULT_PERIOD, offering_id: int | None 
     cust = {c for c in db.scalars(select(Client.company_id).where(Client.company_id.is_not(None)))}
     e2c = (len({r.company_id for r in added_rows if r.company_id in cust}), len(added_rows))
     return Outcomes(
-        period, PERIODS[period][0], start, end, tiles, _funnel(db, facts, rows), _breakdowns(db, ctx, facts, rows),
+        period, labels(period, start, end)[0], start, end, tiles, _funnel(db, facts, rows), _breakdowns(db, ctx, facts, rows),
         by_cat.most_common(), from_stage.most_common(), sorted(leads_now), _targets(db, facts, start, end), _coverage(db, start, end),
         e2c, facts,
     )
 
 
-__all__ = ["DEFAULT_PERIOD", "GROUPS", "LOW_N", "METRICS", "PERIODS", "TARGET_KEYS", "Fact", "Outcomes", "build", "facts_for",
+__all__ = ["CUSTOM", "DEFAULT_PERIOD", "custom_range", "labels", "GROUPS", "LOW_N", "METRICS", "PERIODS", "TARGET_KEYS", "Fact", "Outcomes", "build", "facts_for",
            "set_target", "stored_targets", "window"]

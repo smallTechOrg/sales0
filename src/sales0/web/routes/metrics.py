@@ -11,7 +11,12 @@ from sqlalchemy.orm import Session
 from sales0.db.engine import get_db
 from sales0.errors import DomainError
 from sales0.services.metrics import charts, exports, report, store
-from sales0.web.acting import clear_flash, get_acting_member_optional, pop_flash, set_flash
+from sales0.web.acting import (
+    clear_flash,
+    get_acting_member_optional,
+    pop_flash,
+    set_flash,
+)
 from sales0.web.context import render_page
 from sales0.web.envelope import wants_json
 
@@ -145,7 +150,6 @@ def metrics_target(
 def analytics_page(request: Request, db: Session = Depends(get_db), period: str = "90", offering: str = "") -> HTMLResponse:
     from sales0.services import analytics
     from sales0.services import offerings as offerings_service
-
     from sales0.web import offering_filter
     from sales0.web.context import current_offering_id
 
@@ -178,14 +182,25 @@ def analytics_insights(request: Request, db: Session = Depends(get_db), member=D
 
 
 # ---------------------------------------------------------------------- SMA-69 outcomes (the rebuilt Metrics page)
-def _outcomes_ctx(request: Request, db: Session, period: str) -> tuple[object, str, str | None]:
+def _outcomes_ctx(request: Request, db: Session, period: str, start: str = "", end: str = ""
+                  ) -> tuple[object, str, str | None, str | None]:
+    """(outcomes, the query string that keeps the period, the offering filter's name, a date-range error)."""
     from urllib.parse import urlencode
 
     from sales0.services.activity import notes, outcomes
-    from sales0.web.context import current_offering_id
+    from sales0.web.context import current_offering_id, parse_date
 
     oid = current_offering_id(request, db)
-    o = outcomes.build(db, period=period, offering_id=oid)
+    error = None
+    if period == outcomes.CUSTOM:  # SMA-144: dates picked from the calendar
+        try:
+            o = outcomes.build(db, period=period, offering_id=oid, start_date=parse_date(start, label="start date"),
+                               end_date=parse_date(end, label="end date"))
+        except DomainError as exc:
+            error = exc.message
+            o = outcomes.build(db, period=outcomes.DEFAULT_PERIOD, offering_id=oid)
+    else:
+        o = outcomes.build(db, period=period, offering_id=oid)
     notes.read_in_background()  # anything typed since the last pass is read for the next load
     name = None
     if oid:
@@ -193,18 +208,25 @@ def _outcomes_ctx(request: Request, db: Session, period: str) -> tuple[object, s
 
         off = db.get(Offering, oid)
         name = off.name if off else None
-    return o, urlencode({"period": o.period}), name
+    params = {"period": o.period}  # type: ignore[attr-defined]
+    if o.period == outcomes.CUSTOM:  # type: ignore[attr-defined]
+        params.update(start=o.start_date.isoformat(), end=o.end_date.isoformat())  # type: ignore[attr-defined]
+    return o, urlencode(params), name, error
 
 
 @router.get("/metrics/outcomes", response_class=HTMLResponse)
-def outcomes_page(request: Request, db: Session = Depends(get_db), period: str = "4w") -> HTMLResponse:
+def outcomes_page(request: Request, db: Session = Depends(get_db), period: str = "4w", start: str = "", end: str = "") -> HTMLResponse:
+    from sales0.clock import local_today
+    from sales0.config import get_settings
     from sales0.services.activity import outcomes
 
-    o, q, offering_name = _outcomes_ctx(request, db, period)
+    o, q, offering_name, range_error = _outcomes_ctx(request, db, period, start, end)
     flash = pop_flash(request)
     response = render_page(request, db, "metrics/outcomes.html", {
         "o": o, "q": q, "periods": outcomes.PERIODS, "groups": outcomes.GROUPS, "low_n": outcomes.LOW_N, "flash": flash,
-        "offering_name": offering_name,
+        "offering_name": offering_name, "range_error": range_error, "custom": outcomes.CUSTOM,
+        "range_start": start if period == outcomes.CUSTOM else "", "range_end": end if period == outcomes.CUSTOM else "",
+        "today": local_today(get_settings().tz),
     })
     if flash:
         clear_flash(response)
@@ -212,7 +234,8 @@ def outcomes_page(request: Request, db: Session = Depends(get_db), period: str =
 
 
 @router.get("/metrics/outcomes/drill/{metric}", response_class=HTMLResponse)
-def outcomes_drill(request: Request, metric: str, db: Session = Depends(get_db), period: str = "4w") -> Response:
+def outcomes_drill(request: Request, metric: str, db: Session = Depends(get_db), period: str = "4w", start: str = "",
+                   end: str = "") -> Response:
     """The companies and people behind one number (a panel under the tiles; a page of its own without JavaScript)."""
     from sales0.services.activity import outcomes
     from sales0.web.envelope import is_htmx
@@ -222,7 +245,7 @@ def outcomes_drill(request: Request, metric: str, db: Session = Depends(get_db),
         return HTMLResponse("")
     if metric not in outcomes.METRICS:
         raise DomainError("not_found", "That number no longer exists — refresh the page.", 404)
-    o, q, _name = _outcomes_ctx(request, db, period)
+    o, q, _name, _error = _outcomes_ctx(request, db, period, start, end)
     rows = o.drill(metric)  # type: ignore[attr-defined]
     label, _group, source = outcomes.METRICS[metric]
     ctx = {"label": label, "source": source, "rows": rows, "companies": len({f.key for f in rows}), "q": q,
