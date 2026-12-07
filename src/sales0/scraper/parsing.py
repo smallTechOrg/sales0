@@ -891,14 +891,16 @@ def drift_detected(posts_parsed: int, cards_found: int, no_results: bool) -> boo
 
 
 def _never_has(post: ScrapedPost, field: str) -> bool:
-    return field == "author_headline" and "/company/" in (post.author_profile_url or "")
+    # Only a person (/in/) has a headline. A company page or a group post (no person link: already counted under
+    # author_profile_url) shows none, so it is never a headline miss (SMA-164).
+    return field == "author_headline" and "/in/" not in (post.author_profile_url or "")
 
 
 def field_misses_of(posts: list[ScrapedPost]) -> dict[str, int]:
     """Optional field → number of posts missing it; only non-zero entries.
 
-    A company page has no headline (LinkedIn shows only its name and the time), so a company-authored post never
-    counts as missing one: otherwise a results page full of company posts reads as a layout change (SMA-164)."""
+    Only a person has a headline: a company-authored post or a group post (whose author links to the group) never
+    counts as missing one, otherwise a page full of them reads as a layout change (SMA-164)."""
     misses = {name: sum(1 for p in posts if getattr(p, name) is None and not _never_has(p, name)) for name in OPTIONAL_POST_FIELDS}
     return {name: n for name, n in misses.items() if n}
 

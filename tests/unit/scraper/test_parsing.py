@@ -237,3 +237,5 @@ def test_company_posts_never_count_as_missing_a_headline() -> None:
     person = post_from_raw(_raw(urn="urn:li:activity:9", author_headline=None), BASE, TODAY)
     assert field_misses_of(company) == {}
     assert field_misses_of([*company, person]) == {"author_headline": 1}
+    group = post_from_raw(_raw(urn="urn:li:activity:8", author_profile_url=None, author_headline=None), BASE, TODAY)
+    assert field_misses_of([group]) == {"author_profile_url": 1}  # run 15: group posts link to the group

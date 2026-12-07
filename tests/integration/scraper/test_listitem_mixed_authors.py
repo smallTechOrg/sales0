@@ -62,8 +62,10 @@ def test_every_card_is_a_post_with_the_right_author_headline_and_time(parsed: Pa
 
 
 def test_only_person_posts_without_a_headline_count_as_misses(parsed: ParsedCards) -> None:
-    # Person B (group post) and Person F (headline "--") have none; the four company posts are not misses.
-    assert parsed.field_misses.get("author_headline") == 2
+    # Only Person F (a person, headline "--") counts. Person B's group post links to the group (a profile link miss)
+    # and the four company posts have no headline by design.
+    assert parsed.field_misses.get("author_headline") == 1
+    assert parsed.field_misses.get("author_profile_url") == 1
     assert "posted_relative" not in parsed.field_misses
 
 
