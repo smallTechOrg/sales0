@@ -109,8 +109,8 @@ def test_review_tab_sorts_priority_first_and_renders_card_details(client: TestCl
     assert 'href="mailto:training@acmelogistics.example"' in p1 and "+91 98200 11111" in p1 and "Offline" in p1
     assert "Contact person" not in p1  # null details are not shown
     assert _link(p1) == ("post", "https://www.linkedin.com/feed/update/urn:li:activity:7300000000000000001/",
-                         "View post ↗")
-    assert 'target="_blank" rel="noopener"' in p1 and "Open post ↗" not in p1
+                         "View post")
+    assert 'target="_blank" rel="noopener"' in p1 and "Open post" not in p1
     assert "<summary>Full post text</summary>" in p1 and "Please send your proposals" in p1
     assert '<span class="chip">corporate ai training</span>' in p1 and "Buyer company" in p1 and "1d ago" in p1
     assert re.search(r"AI \$0\.\d{4} · 1\.3k tok", p1)
@@ -287,13 +287,13 @@ def test_card_urn_falls_back_to_permalink_for_every_post_urn_kind(client: TestCl
 
 # ---------------------------------------------------------------------- Phase 1.2: link labels
 LINK_CASES = [
-    ("post", "https://www.linkedin.com/feed/update/urn:li:activity:7300000000000000005/", "View post ↗"),
-    ("post", "https://www.linkedin.com/posts/arjun-rao-fx_ai-agents-workshop-AbCd/", "View post ↗"),
-    ("profile", "https://www.linkedin.com/in/priya-menon-acme/", "Author profile (post link unavailable) ↗"),
-    ("profile", "https://www.linkedin.com/company/briltus-academy/", "Author profile (post link unavailable) ↗"),
+    ("post", "https://www.linkedin.com/feed/update/urn:li:activity:7300000000000000005/", "View post"),
+    ("post", "https://www.linkedin.com/posts/arjun-rao-fx_ai-agents-workshop-AbCd/", "View post"),
+    ("profile", "https://www.linkedin.com/in/priya-menon-acme/", "Author profile (post link unavailable)"),
+    ("profile", "https://www.linkedin.com/company/briltus-academy/", "Author profile (post link unavailable)"),
     ("search", "https://www.linkedin.com/search/results/content/?keywords=ai%20workshop",
-     "Search results (post and profile links unavailable) ↗"),
-    ("other", "https://example.invalid/elsewhere", "Open link ↗"),
+     "Search results (post and profile links unavailable)"),
+    ("other", "https://example.invalid/elsewhere", "Open link"),
 ]
 
 
@@ -324,8 +324,8 @@ def test_fixture_mode_links_are_classified_after_the_fixture_prefix(client: Test
     post_id = _enquiry_with_link(f"{base}/feed/update/urn:li:activity:7300000000000000005/")
     profile_id = _enquiry_with_link(f"{base}/in/meera-iyer-orbit/")
     html = unescape(client.get("/inbox").text)
-    assert _link(_card(html, post_id))[::2] == ("post", "View post ↗")  # type: ignore[index]
-    assert _link(_card(html, profile_id))[::2] == ("profile", "Author profile (post link unavailable) ↗")  # type: ignore[index]
+    assert _link(_card(html, post_id))[::2] == ("post", "View post")  # type: ignore[index]
+    assert _link(_card(html, profile_id))[::2] == ("profile", "Author profile (post link unavailable)")  # type: ignore[index]
 
 
 def test_card_without_source_url_shows_no_link(client: TestClient) -> None:
@@ -346,7 +346,7 @@ def test_link_label_upgrades_after_a_later_run_finds_the_permalink(client: TestC
         _, eid = dedupe.upsert_post(db, sdui_post("KeyP6a", text, slug="in/meera-iyer-orbit"), run1, None, "ai workshop")
     html = unescape(client.get("/inbox").text)
     assert _link(_card(html, eid)) == ("profile", "https://www.linkedin.com/in/meera-iyer-orbit/",
-                                       "Author profile (post link unavailable) ↗")
+                                       "Author profile (post link unavailable)")
     assert 'data-urn="ck:KeyP6a"' in _card(html, eid)
     urn = "urn:li:activity:7300000000000000006"
     with session_scope() as db:
@@ -354,7 +354,7 @@ def test_link_label_upgrades_after_a_later_run_finds_the_permalink(client: TestC
                                          run2, None, "ai workshop")
     assert (kind, again) == ("dupe_content", eid)
     card = _card(unescape(client.get("/inbox").text), eid)
-    assert _link(card) == ("post", f"https://www.linkedin.com/feed/update/{urn}/", "View post ↗")
+    assert _link(card) == ("post", f"https://www.linkedin.com/feed/update/{urn}/", "View post")
     assert 'data-urn="ck:KeyP6a"' in card  # the first source ref is unchanged
 
 
@@ -373,7 +373,7 @@ def test_card_with_profile_link_shows_posted_ago_hint(client: TestClient) -> Non
         db.get(Enquiry, eid).posted_relative = "3h"
     card = _card(unescape(client.get("/inbox").text), eid)
     assert _link(card) == ("profile", "https://www.linkedin.com/in/priya-menon-acme/",
-                           "Author profile (post link unavailable) ↗")
+                           "Author profile (post link unavailable)")
     assert "· posted ~3h before sales0 found it" in card
 
 
@@ -382,7 +382,7 @@ def test_card_with_captured_post_link_shows_view_post_and_no_hint(client: TestCl
     with session_scope() as db:
         db.get(Enquiry, eid).posted_relative = "3h"
     card = _card(unescape(client.get("/inbox").text), eid)
-    assert _link(card)[::2] == ("post", "View post ↗")  # type: ignore[index]
+    assert _link(card)[::2] == ("post", "View post")  # type: ignore[index]
     assert "posted ~" not in card
 
 
@@ -392,7 +392,7 @@ def test_card_without_source_url_falls_back_to_the_author_profile(client: TestCl
         row = db.get(Enquiry, eid)
         row.author_profile_url, row.posted_relative = "https://www.linkedin.com/in/asha-rao/", "2d"
     card = _card(unescape(client.get("/inbox").text), eid)
-    assert _link(card) == ("profile", "https://www.linkedin.com/in/asha-rao/", "Author profile (post link unavailable) ↗")
+    assert _link(card) == ("profile", "https://www.linkedin.com/in/asha-rao/", "Author profile (post link unavailable)")
     assert "posted ~2d before sales0 found it" in card
 
 

@@ -112,7 +112,7 @@
                   <details><summary>{{ g.examples | length }} example{{ "" if g.examples | length == 1 else "s" }}</summary>
                     <ul class="stack">
                       {% for ex in g.examples %}
-                        <li>{{ ex.snippet }}{% if ex.url and ex.url.startswith(("http://", "https://")) %} <a href="{{ ex.url }}" target="_blank" rel="noopener noreferrer">{{ link_label(ex.url) }} ↗</a>{% endif %}</li>
+                        <li>{{ ex.snippet }}{% if ex.url and ex.url.startswith(("http://", "https://")) %} <a href="{{ ex.url }}" target="_blank" rel="noopener noreferrer">{{ link_label(ex.url) }}</a>{% endif %}</li>
                       {% endfor %}
                     </ul>
                   </details>

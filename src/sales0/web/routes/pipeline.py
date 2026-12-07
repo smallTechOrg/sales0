@@ -32,26 +32,33 @@ from sales0.db.models import Prospect as Prospect_
 from sales0.db.models import TeamMember
 from sales0.db.models.enums_crm import COMPANY_SUB_STATUSES, LEAD_OPEN_STAGES
 from sales0.errors import DomainError
+from sales0.llm import LLMAuthError, LLMClient, LLMModelNotFound
+from sales0.services import followup_drafts as followup_drafts_service
 from sales0.services.crm import characteristics as characteristics_service
 from sales0.services.crm import clients as clients_service
 from sales0.services.crm import companies as companies_service
-from sales0.services.crm import flags as flags_service
-from sales0.services.crm import followups as followups_service
 from sales0.services.crm import company_pipeline as company_pipeline_service
 from sales0.services.crm import deals as deals_service
+from sales0.services.crm import flags as flags_service
+from sales0.services.crm import followups as followups_service
 from sales0.services.crm import leads as leads_service
 from sales0.services.crm import lifecycle as lifecycle_service
 from sales0.services.crm import pipeline as pipeline_service
 from sales0.services.crm import priority as priority_service
 from sales0.services.crm import prospects as prospects_service
 from sales0.services.crm import timeline as timeline_service
+from sales0.services.crm.company_pipeline import NOT_ON_ENQUIRY_BOARD
 from sales0.services.crm.stages import LEAD_STAGES, PROSPECT_STAGES, STAGE_LABELS
-from sales0.llm import LLMAuthError, LLMClient, LLMModelNotFound
-from sales0.services import followup_drafts as followup_drafts_service
 from sales0.services.research import auto as research_auto
-from sales0.web.acting import clear_flash, get_acting_member, get_acting_member_optional, pop_flash
-from sales0.web.context import PathId
+from sales0.web import offering_filter
+from sales0.web.acting import (
+    clear_flash,
+    get_acting_member,
+    get_acting_member_optional,
+    pop_flash,
+)
 from sales0.web.context import (
+    PathId,
     actor_of,
     crm_done,
     crm_guard,
@@ -70,7 +77,6 @@ from sales0.web.context import (
 )
 from sales0.web.envelope import ok as envelope_ok
 from sales0.web.envelope import wants_json
-from sales0.web import offering_filter
 
 router = APIRouter()
 
@@ -251,7 +257,8 @@ def _pipeline_ctx(db: Session, raw: dict[str, Any], default_offering: int | None
         ctx.update(layout="board", enquiry_board=company_pipeline_service.enquiry_board(
             db, q=params["q"] or None, characteristic_id=trait, priority_filter=params["priority"] or None,
             category=params["category"] or None, offering_id=offering_id),
-            deal_options=[(k, deals_service.deal_label(k)) for k in deals_service.SETTABLE],
+            deal_options=[(k, deals_service.deal_label(k)) for k in deals_service.SETTABLE
+                          if k not in NOT_ON_ENQUIRY_BOARD],  # SMA-138
             research_overview=research_auto.overview(db))
     else:
         # clients are a list by default (a board of one column adds nothing); prospects and leads default to the board

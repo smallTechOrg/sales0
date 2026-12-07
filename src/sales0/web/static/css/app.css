@@ -848,3 +848,22 @@ details.inline-edit[open] { padding: var(--space-2) 0; }
 .digest-section ul:has(> .dg-insight) { padding-left: 0; }
 .oc-date { width: auto; max-width: 11rem; }
 #outcomes-controls { align-items: center; }
+
+/* ------------------------------------------------------------------ SMA-125: links that leave sales0 */
+/* Every link to another site carries a small "opens elsewhere" arrow; LinkedIn links also get the LinkedIn mark.
+   Links inside sales0 are relative ("/companies/..."), so an absolute http(s) link is always external. */
+a[href^="http://"]:not(.btn)::after, a[href^="https://"]:not(.btn)::after {
+  content: "\2197"; display: inline-block; margin-left: 0.2em; font-size: 0.8em; line-height: 1; opacity: 0.75;
+  text-decoration: none;
+}
+a[href*="linkedin.com/"]:not(.btn)::before {
+  content: "in"; display: inline-block; margin-right: 0.3em; padding: 0.1em 0.3em 0.05em; border-radius: 3px;
+  background: #0a66c2; color: #ffffff; font: 700 0.7em/1.1 Arial, Helvetica, sans-serif; vertical-align: 0.1em;
+  text-decoration: none;
+}
+.site-nav a::after, .site-nav a::before { content: none; }
+
+/* ------------------------------------------------------------------ SMA-145 secondary metrics */
+.oc-sec-group th { background: var(--color-bg); text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.75rem; }
+.oc-sec-src { font-size: 0.75rem; }
+.oc-sec-target { justify-content: flex-end; flex-wrap: nowrap; gap: var(--space-1); }

@@ -31,7 +31,7 @@ def test_skipped_tab_lists_rows_with_reason_meta_and_buttons(client: TestClient)
     assert f'id="skipped-{sid}"' in row and 'data-verdict="discard"' in row and 'data-can-rescue="true"' in row
     assert "Agency recruiting freelance trainers" in row and "Training agency" in row
     assert "Agency Person · Talent partner" in row and "ai workshop" in row and "seen 3× · last 2h ago" in row
-    assert "View post ↗" in row
+    assert "View post" in row
     assert "skipped__rescue" in row and "Rescue → enquiry" in row and "skipped__override" in row and "Override: accept" in row
     assert "bulk-bar" not in html  # the Skipped list never has bulk controls
     assert "Select all" not in html
