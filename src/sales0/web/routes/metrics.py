@@ -215,7 +215,8 @@ def _outcomes_ctx(request: Request, db: Session, period: str, start: str = "", e
 
 
 @router.get("/metrics/outcomes", response_class=HTMLResponse)
-def outcomes_page(request: Request, db: Session = Depends(get_db), period: str = "4w", start: str = "", end: str = "") -> HTMLResponse:
+def outcomes_page(request: Request, db: Session = Depends(get_db), period: str = "4w", start: str = "", end: str = "",
+                  sw: str = "4") -> HTMLResponse:
     from sales0.clock import local_today
     from sales0.config import get_settings
     from sales0.services.activity import outcomes
@@ -227,6 +228,7 @@ def outcomes_page(request: Request, db: Session = Depends(get_db), period: str =
         "offering_name": offering_name, "range_error": range_error, "custom": outcomes.CUSTOM,
         "range_start": start if period == outcomes.CUSTOM else "", "range_end": end if period == outcomes.CUSTOM else "",
         "today": local_today(get_settings().tz),
+        "sec": _secondary(db, sw), "sec_groups": _secondary_groups(), "sec_week_choices": _secondary_choices(),
     })
     if flash:
         clear_flash(response)
@@ -273,3 +275,46 @@ def outcomes_target(
             raise
         return _back(request, back, exc.message, "error")
     return _back(request, back, "Target saved." if value.strip() else "Target removed.")
+
+
+# ---------------------------------------------------------------------- SMA-145 secondary (activity) metrics
+def _secondary(db: Session, sw: str):  # type: ignore[no-untyped-def]
+    from sales0.services.activity import secondary
+
+    try:
+        n = int(sw)
+    except ValueError:
+        n = secondary.DEFAULT_WEEKS
+    return secondary.build(db, n_weeks=n)
+
+
+def _secondary_groups() -> tuple[str, ...]:
+    from sales0.services.activity import secondary
+
+    return secondary.GROUPS
+
+
+def _secondary_choices() -> tuple[int, ...]:
+    from sales0.services.activity import secondary
+
+    return secondary.WEEK_CHOICES
+
+
+@router.post("/metrics/outcomes/secondary-targets")
+def secondary_target(
+    request: Request, db: Session = Depends(get_db), key: str = Form(...), value: str = Form(""), back: str = Form("/metrics/outcomes"),
+) -> Response:
+    from sales0.services.activity import secondary
+
+    back = back if back.startswith("/metrics/outcomes") else "/metrics/outcomes"
+    try:
+        try:
+            number = float(value) if value.strip() else None
+        except ValueError:
+            raise DomainError("value_invalid", "Enter a number.", 400) from None
+        secondary.set_target(db, key, number)
+    except DomainError as exc:
+        if wants_json(request):
+            raise
+        return _back(request, back, exc.message, "error")
+    return _back(request, back + "#oc-secondary", "Target saved." if value.strip() else "Target removed.")

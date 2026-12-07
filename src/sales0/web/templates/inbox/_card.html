@@ -99,14 +99,14 @@
     <div class="row">
       {# Link order (inbox feedback A2): post permalink -> author profile -> only if neither, the search page.
          A search page is never labelled or shown as "the post". #}
-      {% set link_labels = {"post": "View post ↗", "profile": "Author profile (post link unavailable) ↗",
-                            "search": "Search results (post and profile links unavailable) ↗"} %}
+      {% set link_labels = {"post": "View post", "profile": "Author profile (post link unavailable)",
+                            "search": "Search results (post and profile links unavailable)"} %}
       {% set http = ("http://", "https://") %}
       {% set has_source = card.source_url and card.source_url.startswith(http) %}
       {% set has_profile = card.author_profile_url and card.author_profile_url.startswith(http) %}
       {% if has_source and (card.link_kind != "search" or not has_profile) %}
         <a class="enquiry__link" href="{{ card.source_url }}" target="_blank" rel="noopener"
-           data-link-kind="{{ card.link_kind or 'other' }}">{{ link_labels.get(card.link_kind, "Open link ↗") }}</a>
+           data-link-kind="{{ card.link_kind or 'other' }}">{{ link_labels.get(card.link_kind, "Open link") }}</a>
         {% if card.link_kind == "profile" and posted_hint(card.posted_relative) %}<span class="muted">· {{ posted_hint(card.posted_relative) }}</span>{% endif %}
       {% elif has_profile %}
         <a class="enquiry__link" href="{{ card.author_profile_url }}" target="_blank" rel="noopener"
@@ -115,7 +115,7 @@
       {% endif %}
       {# SMA-59: the author's profile next to the post link, and the enquiry's own page #}
       {% if has_source and has_profile and card.link_kind == "post" and card.author_profile_url != card.source_url %}
-        <a class="enquiry__author-link" href="{{ card.author_profile_url }}" target="_blank" rel="noopener">Author profile ↗</a>{% endif %}
+        <a class="enquiry__author-link" href="{{ card.author_profile_url }}" target="_blank" rel="noopener">Author profile</a>{% endif %}
       <a class="enquiry__page-link" href="/enquiries/{{ card.id }}">Full page</a>
     </div>
     <details class="enquiry__raw">

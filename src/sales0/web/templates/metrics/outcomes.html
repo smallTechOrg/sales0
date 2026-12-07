@@ -164,6 +164,44 @@
     </div>
   </section>
 
+  <section class="card" id="oc-secondary" aria-labelledby="oc-sec-title">
+    <div class="card__header"><h2 id="oc-sec-title">Weekly activity (secondary metrics)</h2>
+      <form method="get" action="/metrics/outcomes#oc-secondary" class="inline-form">
+        <input type="hidden" name="period" value="{{ o.period }}">
+        {% if o.period == custom %}<input type="hidden" name="start" value="{{ o.start_date.isoformat() }}"><input type="hidden" name="end" value="{{ o.end_date.isoformat() }}">{% endif %}
+        <label class="field__label" for="oc-sw">Weeks</label>
+        <select class="select" id="oc-sw" name="sw" data-autosubmit>
+          {% for n in sec_week_choices %}<option value="{{ n }}"{% if n == sec.weeks|length %} selected{% endif %}>Last {{ n }}</option>{% endfor %}
+        </select>
+        <noscript><button class="btn btn--sm" type="submit">Show</button></noscript>
+      </form></div>
+    <div class="card__body">
+      <p class="hint">The work that drives the results, week by week (Monday to Sunday), each against its weekly target. Counted from records sales0 already keeps; nothing to type twice.</p>
+      <div class="table-wrap"><table class="table oc-sec-table" id="oc-secondary-table">
+        <thead><tr><th scope="col">Metric</th>
+          {% for w in sec.weeks %}<th scope="col" class="num" title="{{ w.range_label }}">{{ "This week" if loop.last else w.label }}</th>{% endfor %}
+          <th scope="col" class="num">Weekly target</th><th scope="col" class="num">Progress this week</th></tr></thead>
+        <tbody>
+        {% for g in sec_groups %}
+          <tr class="oc-sec-group"><th scope="rowgroup" colspan="{{ sec.weeks|length + 3 }}">{{ g }}</th></tr>
+          {% for r in sec.in_group(g) %}
+          <tr id="oc-sec-{{ r.key }}"><td>{{ r.label }}<div class="muted oc-sec-src">{{ r.source }}</div></td>
+            {% for n in r.counts %}<td class="num">{{ n }}</td>{% endfor %}
+            <td class="num">
+              <form method="post" action="/metrics/outcomes/secondary-targets" class="inline-form oc-sec-target">
+                <input type="hidden" name="key" value="{{ r.key }}"><input type="hidden" name="back" value="/metrics/outcomes?{{ q }}">
+                <label class="sr-only" for="oc-sec-t-{{ r.key }}">Weekly target for {{ r.label }}</label>
+                <input class="input oc-target__input" id="oc-sec-t-{{ r.key }}" name="value" inputmode="decimal" value="{{ '%g' % r.target if r.target is not none else '' }}" placeholder="none">
+                <button class="btn btn--sm" type="submit">Save</button>
+              </form></td>
+            <td class="num">{% if r.pct is not none %}<span class="badge {{ 'badge--genuine' if r.pct >= 100 else ('badge--medium' if r.pct >= 50 else 'badge--discard') }}">{{ r.pct }}%</span>{% else %}<span class="muted">no target</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        {% endfor %}
+        </tbody></table></div>
+    </div>
+  </section>
+
   <section class="card" id="oc-data" aria-labelledby="oc-data-title">
     <div class="card__header"><h2 id="oc-data-title">Data behind the numbers</h2></div>
     <div class="card__body">

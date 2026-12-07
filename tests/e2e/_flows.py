@@ -18,8 +18,8 @@ RUN_TIMEOUT_MS = 300_000
 TERMINAL_RUN_STATUSES = ("succeeded", "aborted", "failed")
 # ui.md → card link label by ``link_kind`` (Phase 1.2).
 LINK_LABELS = {
-    "post": "View post ↗",
-    "profile": "Author profile (post link unavailable) ↗",
+    "post": "View post",
+    "profile": "Author profile (post link unavailable)",
 }
 
 

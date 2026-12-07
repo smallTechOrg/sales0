@@ -24,7 +24,10 @@ from sales0.services.crm.views import CharacteristicView
 COLUMN_LABELS = {"prospect": "Prospect", "lead": "Lead", "client": "Customer", "closed": "Closed"}
 # deal statuses that live in the collapsed lane of the Enquiries tab
 ENQUIRY_CLOSED_STATUSES = ("lost", "no_response", "on_hold")
-ENQUIRY_ACTIVE_STATUSES = tuple(x for x in ENQUIRY_DEAL_STATUSES if x not in ENQUIRY_CLOSED_STATUSES)
+# SMA-138: Qualified, Engaged and Won are not columns of the enquiry pipeline (those companies are on the Leads /
+# Customers boards); the statuses themselves stay, on the enquiry and company pages.
+NOT_ON_ENQUIRY_BOARD = ("qualified", "engaged", "won")
+ENQUIRY_ACTIVE_STATUSES = tuple(x for x in ENQUIRY_DEAL_STATUSES if x not in ENQUIRY_CLOSED_STATUSES and x not in NOT_ON_ENQUIRY_BOARD)
 
 
 class CompanyCard(BaseModel):
@@ -298,7 +301,7 @@ def _enquiry_on_board():  # type: ignore[no-untyped-def]
 def enquiry_board(db: Session, *, q: str | None = None, characteristic_id: int | None = None, priority_filter: str | None = None,
                   category: str | None = None, per_column: int = 50, offering_id: int | None = None) -> EnquiryBoard:
     cols: list[EnquiryColumn] = []
-    for status in (*ENQUIRY_ACTIVE_STATUSES, *ENQUIRY_CLOSED_STATUSES):
+    for status in (*ENQUIRY_ACTIVE_STATUSES, *ENQUIRY_CLOSED_STATUSES, *NOT_ON_ENQUIRY_BOARD):
         shown = priority.of_enquiry()  # SMA-60: the company's priority (as on its page), else the enquiry's own
         stmt = select(Enquiry, Company.name, Contact.full_name, Contact.title, shown).outerjoin(Company, Company.id == Enquiry.company_id).outerjoin(
             Contact, Contact.id == Enquiry.contact_id).where(Enquiry.review_status == "accepted", Enquiry.deal_status == status, _enquiry_on_board())
@@ -318,6 +321,8 @@ def enquiry_board(db: Session, *, q: str | None = None, characteristic_id: int |
 
             stmt = stmt.where((Enquiry.offering_id == offering_id) | Enquiry.company_id.in_(company_offerings.companies_with(offering_id)))
         total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+        if status in NOT_ON_ENQUIRY_BOARD and not total:
+            continue  # SMA-138: no column; listed in the collapsed lane only when an enquiry still has that status
         rows = db.execute(stmt.order_by(priority.rank_order(shown), Enquiry.date_added.desc(), Enquiry.id.desc()).limit(per_column)).all()
         company_ids = {r[0].company_id for r in rows if r[0].company_id}
         by_company = {c.id: c for c in cards_for(db, list(db.scalars(select(Company).where(Company.id.in_(company_ids))))) } if company_ids else {}

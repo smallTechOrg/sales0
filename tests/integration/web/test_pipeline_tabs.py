@@ -169,12 +169,14 @@ def test_enquiries_board_holds_uncontacted_inbound_with_one_status_control(web: 
     html = web.get("/pipeline").text
     keys = re.findall(r'<section class="board__col"[^>]*data-status="(\w+)"', html)
     # SMA-31: every status is a column (the parked ones in the collapsed lane), even when empty
-    assert keys == [k for k in deals_service.BOARD_ORDER if k not in ("lost", "no_response", "on_hold")] + ["lost", "no_response", "on_hold"]
+    # SMA-138: no Qualified / Engaged / Won columns on the enquiry pipeline
+    assert keys == [k for k in deals_service.BOARD_ORDER if k not in ("lost", "no_response", "on_hold", "qualified", "engaged", "won")] + [
+        "lost", "no_response", "on_hold"]
     assert 'id="enquiry-' + str(eid) + '"' in _col(html, "open") and 'id="move-strip"' in html
     card = re.search(rf'<article class="pcard" id="enquiry-{eid}".*?</article>', html, re.S).group(0)  # type: ignore[union-attr]
     other_card = re.search(rf'<article class="pcard" id="enquiry-{other}".*?</article>', html, re.S).group(0)  # type: ignore[union-attr]
     opts = [re.findall(r'<option value="(\w*)"', c) for c in (card, other_card)]
-    assert opts[0] == opts[1] == list(deals_service.SETTABLE)
+    assert opts[0] == opts[1] == [k for k in deals_service.SETTABLE if k not in ("qualified", "engaged", "won")]  # SMA-138
     assert "(auto)" not in card and "disabled" not in card and ">Open<" in card and 'draggable="true"' in card
     # q25: an enquiry status never moves the company; a person moves it (here: the board move), then it leaves this board
     r = web.post(f"/pipeline/enquiries/{eid}/status", data={"status": "follow_up", "next": "/pipeline?tab=enquiries"}, follow_redirects=False)

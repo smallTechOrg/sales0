@@ -241,7 +241,7 @@ def test_connect_then_run_now_shows_live_progress_and_triaged_cards(fixture_serv
         p8 = cards[p8_ref]
         assert 'data-verdict="genuine"' in p8 and 'href="mailto:it-projects@meridian.example"' in p8
         assert re.search(r"AI \$0\.\d{4} · [\d.]+k? tok", p8)
-        assert "View post ↗" in p8 and 'data-link-kind="post"' in p8
+        assert "View post" in p8 and 'data-link-kind="post"' in p8
 
         skipped = unescape(http.get("/inbox", params={"tab": "skipped"}).text)
         assert 'id="skipped-list"' in skipped and skipped.count('class="skipped"') == 1

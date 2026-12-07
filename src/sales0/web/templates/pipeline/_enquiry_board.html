@@ -43,9 +43,10 @@
    enquiry-path company stays on this board through Contacted / Follow-up / Final follow-up; its enquiries follow). #}
 {% set drop_of = {"contacted": "prospect:contacted", "follow_up": "prospect:follow_up", "final_follow_up": "prospect:final_follow_up",
                   "qualified": "lead:qualified", "engaged": "lead:engaged", "on_hold": "lead:on_hold", "won": "client"} %}
-{% set active = enquiry_board.columns|rejectattr("key", "in", ("lost", "no_response", "on_hold"))|list %}
+{% set lane_keys = ("lost", "no_response", "on_hold", "qualified", "engaged", "won") %}{# SMA-138: the last three only when used #}
+{% set active = enquiry_board.columns|rejectattr("key", "in", lane_keys)|list %}
 {% include "pipeline/_move_strip.html" %}
-{% set parked = enquiry_board.columns|selectattr("key", "in", ("lost", "no_response", "on_hold"))|list %}
+{% set parked = enquiry_board.columns|selectattr("key", "in", lane_keys)|list %}
 <div class="board board--enquiries" id="enquiry-board" role="list" aria-label="Enquiries by status" data-drag-board>
   {% for col in active %}
     <section class="board__col" role="listitem" data-status="{{ col.key }}" aria-labelledby="ecol-{{ col.key }}"{% if drop_of.get(col.key) %} data-drop-target="{{ drop_of[col.key] }}"{% endif %}>
@@ -57,7 +58,7 @@
 </div>
 {% set parked_total = parked|sum(attribute="total") %}
 <details class="card board__closed" id="enquiry-closed-lane">
-  <summary><strong>Lost, no response, on hold</strong> <span class="count-pill">{{ parked_total }}</span></summary>
+  <summary><strong>{{ parked|map(attribute="label")|join(", ") if parked|length > 3 else "Lost, no response, on hold" }}</strong> <span class="count-pill">{{ parked_total }}</span></summary>
   <div class="board board--enquiries">
     {% for col in parked %}
       <section class="board__col" role="listitem" data-status="{{ col.key }}" aria-labelledby="ecol-{{ col.key }}">
