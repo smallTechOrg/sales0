@@ -27,10 +27,10 @@ _LONG_DAYS = {"second": 0, "minute": 0, "hour": 0, "day": 1, "week": 7, "month":
 
 
 def normalize_relative(raw: str | None) -> str | None:
-    """'2d • Edited •' → '2d'; 'Edited • 3h' → '3h'. Returns None when nothing usable is left."""
+    """'2d • Edited •' → '2d'; 'Edited • 3h' → '3h'; '• 5d •' → '5d'. Returns None when nothing usable is left."""
     if raw is None:
         return None
-    text = " ".join(raw.split())
+    text = " ".join(raw.split()).lstrip("•· ")  # "• 5d • Edited •" after a co-author (SMA-164)
     text = _EDITED_PREFIX.sub("", text)
     head = re.split(r"[•·]", text, maxsplit=1)[0].strip()
     return head or None

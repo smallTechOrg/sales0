@@ -146,7 +146,8 @@ const relShort = new RegExp(sel.rel_short, 'i');
 const relLong = new RegExp(sel.rel_long, 'i');
 const isRel = (t) => {
   if (!t) return false;
-  const head = t.replace(/^\s*edited\s*[•·]\s*/i, '').split(/[•·]/)[0].trim();
+  // A leading bullet is cut first: a co-authored post shows "with <name> • 5d • Edited •" (SMA-164).
+  const head = t.replace(/^[\s•·]+/, '').replace(/^\s*edited\s*[•·]\s*/i, '').split(/[•·]/)[0].trim();
   return /^(just )?now$/i.test(head) || relShort.test(head) || relLong.test(head);
 };
 const skipRe = new RegExp(sel.headline_skip_re, 'i');
@@ -544,7 +545,14 @@ const listRaw = (card, idx) => {
   }
   const posted = head.find((l) => isRel(l)) || null;
   if (posted) via.posted_relative = 'head_lines';
-  const headline = head.find((l) => !skipLine(l) && !(name && l.includes(name))) || null;
+  // The headline sits AFTER the author's name and before the time: a line above the name is a group/"reposted by"
+  // label, and a "with" line starts co-authors (SMA-164). No line there (company and group posts) = no headline.
+  const nameAt = name ? head.findIndex((l) => l === name || clean(l.replace(degreeTail, '')) === name) : -1;
+  let headline = null;
+  for (const l of head.slice(nameAt + 1)) {
+    if (isRel(l) || /^with$/i.test(l)) break;
+    if (!skipLine(l) && !(name && l.includes(name))) { headline = l; break; }
+  }
   if (headline) via.author_headline = 'head_lines';
 
   const rawKey = (card.getAttribute(sel.key_attr) || '').trim().replace(new RegExp(sel.listitem_key_prefix_re), '');
@@ -882,9 +890,16 @@ def drift_detected(posts_parsed: int, cards_found: int, no_results: bool) -> boo
     return posts_parsed == 0 and (cards_found > 0 or not no_results)
 
 
+def _never_has(post: ScrapedPost, field: str) -> bool:
+    return field == "author_headline" and "/company/" in (post.author_profile_url or "")
+
+
 def field_misses_of(posts: list[ScrapedPost]) -> dict[str, int]:
-    """Optional field → number of posts missing it; only non-zero entries."""
-    misses = {name: sum(1 for p in posts if getattr(p, name) is None) for name in OPTIONAL_POST_FIELDS}
+    """Optional field → number of posts missing it; only non-zero entries.
+
+    A company page has no headline (LinkedIn shows only its name and the time), so a company-authored post never
+    counts as missing one: otherwise a results page full of company posts reads as a layout change (SMA-164)."""
+    misses = {name: sum(1 for p in posts if getattr(p, name) is None and not _never_has(p, name)) for name in OPTIONAL_POST_FIELDS}
     return {name: n for name, n in misses.items() if n}
 
 

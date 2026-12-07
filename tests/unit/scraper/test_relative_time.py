@@ -98,3 +98,10 @@ def test_sdui_time_lines_with_edited_suffixes_normalise_and_parse(raw: str, head
 def test_sdui_non_time_actor_lines_are_not_times(raw: str) -> None:
     assert is_relative_time(raw) is False
     assert parse_relative(raw, TODAY) is None
+
+
+def test_a_leading_bullet_before_the_time_is_cut() -> None:
+    """SMA-164: a co-authored post shows "with <name> • 5d • Edited •", so the time line starts with a bullet."""
+    assert normalize_relative("• 5d • Edited •") == "5d"
+    assert parse_relative("• 5d • Edited •", date(2026, 12, 3)) == date(2026, 11, 28)
+    assert not is_relative_time("• 3rd+")

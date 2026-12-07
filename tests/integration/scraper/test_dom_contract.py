@@ -439,7 +439,7 @@ def test_sdui_capture_shape_reads_name_headline_time_text_key_and_menu(page: Pag
     assert company.author_profile_url == f"{LIVE}/company/halvex-analytics/"
     assert [r["has_control_menu"] for r in raws] == [True, False]
     assert raws[0]["via"]["component_key"] == "inner" and raws[0]["via"]["actor_lines"] == "actor_block"
-    assert parsed.field_misses == {"author_headline": 1, "truncated": 2} and parsed.parse_errors == 0  # audit #7
+    assert parsed.field_misses == {"truncated": 2} and parsed.parse_errors == 0  # audit #7; company: no headline miss (SMA-164)
 
 
 def test_sdui_fixture_shape_reads_the_meta_actor_and_the_listitem_key(page: Page) -> None:

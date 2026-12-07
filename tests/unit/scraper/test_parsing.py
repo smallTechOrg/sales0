@@ -228,3 +228,12 @@ def test_signal_script_receives_every_selector_it_uses() -> None:
     for script in (SIGNALS_JS, CONTENT_READY_JS):
         for key in set(re.findall(r"sel\.(\w+)", script)):
             assert key in SIGNAL_ARGS, key
+
+
+def test_company_posts_never_count_as_missing_a_headline() -> None:
+    """SMA-164: a company page has no headline, so a page of company posts is not a layout change."""
+    company = [post_from_raw(_raw(urn=f"urn:li:activity:{i}", author_profile_url="/company/acme/", author_headline=None),
+                             BASE, TODAY) for i in range(3)]  # fmt: skip
+    person = post_from_raw(_raw(urn="urn:li:activity:9", author_headline=None), BASE, TODAY)
+    assert field_misses_of(company) == {}
+    assert field_misses_of([*company, person]) == {"author_headline": 1}
