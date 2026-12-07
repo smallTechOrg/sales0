@@ -9,22 +9,29 @@
   <div class="page__header">
     <div>
       <h1 id="metrics-title">Metrics</h1>
-      <p>{{ o.period_label }}, compared with the {{ o.period_label | lower | replace("this month", "month") | replace("last ", "") }} before.
+      <p id="oc-period-label">{{ o.period_label }}, compared with {{ o.compare_label }}.
         Click any number to see the companies and people behind it.
         <a href="/metrics" id="link-weekly">Weekly figures (team sheet)</a> · <a href="/metrics/analytics" id="link-analytics">Analytics and AI read</a></p>
     </div>
     <form method="get" action="/metrics/outcomes" class="inline-form" id="outcomes-controls">
       <label class="field__label" for="oc-period">Period</label>
-      <select class="select" id="oc-period" name="period" data-autosubmit>
+      <select class="select" id="oc-period" name="period">
         {% for key, (label, _days) in periods.items() %}<option value="{{ key }}"{% if key == o.period %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        <option value="{{ custom }}"{% if o.period == custom or range_error %} selected{% endif %}>Custom dates</option>
       </select>
-      <noscript><button class="btn" type="submit">Show</button></noscript>
+      <label class="field__label" for="oc-start">From</label>
+      <input class="input oc-date" type="date" id="oc-start" name="start" max="{{ today.isoformat() }}" value="{{ range_start or (o.start_date.isoformat() if o.period == custom else '') }}">
+      <label class="field__label" for="oc-end">To</label>
+      <input class="input oc-date" type="date" id="oc-end" name="end" max="{{ today.isoformat() }}" value="{{ range_end or (o.end_date.isoformat() if o.period == custom else '') }}">
+      <button class="btn" type="submit" id="oc-show">Show</button>
+      <span class="hint">From / To apply with Custom dates.</span>
     </form>
   </div>
 {% endblock %}
 {% block content %}
 <div class="stack" id="outcomes">
   {{ flash_banner(flash) }}
+  {% if range_error %}<div class="flash flash--error" role="alert" id="oc-range-error">{{ range_error }} Showing the last 4 weeks instead.</div>{% endif %}
   {% if offering_name %}<p class="hint" id="oc-offering">Showing <strong>{{ offering_name }}</strong> only (the offering filter in the header).</p>{% endif %}
 
   <section class="card" id="oc-outcomes" aria-labelledby="oc-outcomes-title">

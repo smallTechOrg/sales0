@@ -82,3 +82,37 @@ def test_targets_and_the_offering_filter(client: TestClient) -> None:
     assert 'id="oc-offering"' in page and oname in page
     drill = unescape(client.get("/metrics/outcomes/drill/converted_lead", headers=HX).text)
     assert "Northwind Learning" not in drill  # not a fit for that offering
+
+
+def test_one_week_and_custom_date_ranges(client: TestClient) -> None:
+    """SMA-144: a 1-week view against the 7 days before (weekly targets), and a custom range picked from the calendar."""
+    from datetime import timedelta
+
+    from sales0.clock import local_today
+    from sales0.config import get_settings
+
+    _seed()
+    client.post("/metrics/outcomes/targets", data={"key": "enquiries", "value": "10"})
+    page = unescape(client.get("/metrics/outcomes?period=1w").text)
+    assert "Last 7 days, compared with the 7 days before" in page
+    assert 'id="oc-target-enquiries"' in page and "of 10 (" in page  # one week's target
+    assert '<option value="custom"' in page and 'id="oc-start"' in page and 'id="oc-end"' in page
+
+    today = local_today(get_settings().tz)
+    start, end = today - timedelta(days=2), today
+    q = f"period=custom&start={start.isoformat()}&end={end.isoformat()}"
+    page = unescape(client.get(f"/metrics/outcomes?{q}").text)
+    assert "(3 days), compared with the 3 days before" in page and 'id="oc-range-error"' not in page
+    assert f'href="/metrics/outcomes/drill/converted_lead?{q}"' in page  # every number keeps the range
+    assert "of 4 (" in page  # 10 a week, scaled to 3 days
+    drill = unescape(client.get(f"/metrics/outcomes/drill/converted_lead?{q}", headers=HX).text)
+    assert "Northwind Learning" in drill
+    # a range before anything happened shows nothing
+    old = today - timedelta(days=400)
+    empty = unescape(client.get(f"/metrics/outcomes/drill/converted_lead?period=custom&start={old}&end={old + timedelta(days=5)}",
+                                headers=HX).text)
+    assert "Northwind Learning" not in empty
+    # bad ranges explain themselves and fall back to 4 weeks
+    for bad in (f"start={end}&end={start}", f"start={start}&end={today + timedelta(days=1)}", "start=&end="):
+        page = unescape(client.get(f"/metrics/outcomes?period=custom&{bad}").text)
+        assert 'id="oc-range-error"' in page and "Last 4 weeks" in page
