@@ -71,7 +71,7 @@ def test_fixture_with_feed_actor_image_renamed_still_gets_time_and_headline_on_a
     assert [p.author_headline for p in parsed.posts] == [p.author_headline for p in original.posts]
     assert sum(1 for p in parsed.posts if p.author_headline) == 5
     assert "posted_relative" not in parsed.field_misses
-    assert parsed.field_misses.get("author_headline") == 1
+    assert "author_headline" not in parsed.field_misses  # the one without is a company page: never a miss (SMA-164)
 
 
 # --------------------------------------------------------------------------- #7

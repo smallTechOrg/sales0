@@ -90,3 +90,44 @@ def test_listitem_tier_used_when_sdui_markers_yield_no_text(browser: Browser) ->
     raws = extract_raw_cards(page)
     assert raws and all(r["strategy"] == "listitem" for r in raws)
     assert sum(1 for r in raws if r["text"]) == 3
+
+
+def _bare_card(key: str, href: str, name: str, before: str, after: str, rel: str, text: str) -> str:
+    """The SMA-164 shapes (from run 14's page samples, sanitised): company and group posts show no headline; a
+    co-authored post shows "with <co-author>" after the author; a group post shows the group's name above the author."""
+    return f"""
+<div role="listitem" componentkey="update-card-focus{key}">
+ <h2><span>Feed post</span></h2>
+ <div>{before}<p><a href="{href}"><span>{name}</span></a></p>{after}<p><span>{rel}</span></p></div>
+ <button type="button" aria-label="Open control menu for post by {name}"><span></span></button>
+ <p><span tabindex="-1" data-testid="expandable-text-box">{text}</span></p>
+</div>"""
+
+
+SMA164_PAGE = (
+    "<html><body><main>"
+    + _bare_card("kD4", "https://www.linkedin.com/company/acme-eng/", "Acme Engineering", "", "", "22m •", "We are hiring.")
+    + _bare_card("kE5", "https://www.linkedin.com/in/ann-lee/", "Ann Lee", "<p><span>Jobs in Pune (group)</span></p>",
+                 "<p><span>• 3rd+</span></p>", "22m •", "Looking for a dev partner.")
+    + _bare_card("kF6", "https://www.linkedin.com/in/raj-k/", "Raj K", "",
+                 "<p><span>• 3rd+</span></p><p><span>--</span></p><p><span>with</span></p><p><span>Ravi V</span></p>",
+                 "• 5d • Edited •", "Need an AI agent developer.")
+    + _bare_card("kG7", "https://www.linkedin.com/in/mo-s/", "Mo S", "",
+                 "<p><span>• 3rd+</span></p><p><span>CTO | Builder</span></p>", "54m • Edited •", "Extend our team.")
+    + "</main></body></html>"
+)
+
+
+def test_listitem_headline_only_from_the_line_after_the_author(browser: Browser) -> None:
+    page = browser.new_page()
+    page.set_content(SMA164_PAGE)
+    raws = extract_raw_cards(page)
+    assert [r["strategy"] for r in raws] == ["listitem"] * 4
+    parsed = parse_cards(raws, BASE, date(2026, 12, 3))
+    company, group, coauthored, person = parsed.posts
+    assert company.author_headline is None
+    assert group.author_name == "Ann Lee" and group.author_headline is None  # not the group's name
+    assert coauthored.author_headline is None  # not "with" or the co-author
+    assert person.author_headline == "CTO | Builder"
+    # Only the two person posts without a headline count; the company post is not a miss.
+    assert parsed.field_misses.get("author_headline") == 2
