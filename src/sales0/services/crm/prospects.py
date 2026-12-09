@@ -351,7 +351,7 @@ def reopen(db: Session, prospect_id: int, *, actor: Actor = TEAM, now: datetime 
     if p.status != "closed":
         return _view(db, p)
     stamp = now_or(now)
-    was = p.closed_reason
+    was, closed_at = p.closed_reason, p.closed_at  # SMA-166: the close stamp, read before it is cleared
     p.status, p.closed_reason, p.closed_at, p.updated_at = "open", None, None, stamp
     _stamp_actor(p, actor)
     db.flush()
@@ -360,6 +360,7 @@ def reopen(db: Session, prospect_id: int, *, actor: Actor = TEAM, now: datetime 
         db, subject_type="prospect", subject_id=p.id, kind="stage_change", body="Reopened",
         data={"status": "open", "was": was, **({"tracked": True} if retracked else {})}, actor=actor, occurred_at=stamp,
     )
+    followups.restore_cancelled(db, prospect_id=p.id, reasons=("prospect_closed",), since=closed_at, actor=actor, now=stamp)
     return _view(db, p)
 
 
