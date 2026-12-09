@@ -29,6 +29,8 @@ Single origin: `http://127.0.0.1:8765`. Pages are server-rendered HTML. Partials
 | GET | `/setup/offerings/{id}/edit` | — | — | offering row in edit mode |
 | POST | `/setup/offerings/{id}` | `name`, `group_name`, `description` | `update_offering` | `#offering-list` |
 | POST | `/setup/offerings/{id}/delete` | — | `delete_offering` (`hx-confirm`; toast says "deleted" or "deactivated — still used by N enquiries") | `#offering-list` |
+| POST | `/setup/offerings/merge/preview` (admin; SMA-139) | `offering_ids` (repeated, ≥ 2), `target` (`<id>` of a ticked offering or `new`), `new_name`, `new_group`, `new_description` | `merge_preview` (read-only) | `#offering-merge-confirm` |
+| POST | `/setup/offerings/merge` (admin; SMA-139) | the same fields + `confirm=1` (else 400 `confirm_required`) | `merge_offerings` (one transaction) | `#offering-list` + toast; plain form 303 `/setup/offerings` + flash; JSON envelope with `MergeResult` |
 | POST | `/setup/linkedin/connect` | — | `start_connect` | `#linkedin-card` (busy state, polling) |
 | POST | `/setup/linkedin/connect/cancel` | — | `runner.cancel_connect()` | `#linkedin-card` |
 | POST | `/setup/linkedin/check` | — | `start_check` | `#linkedin-card` |
@@ -62,7 +64,7 @@ Conventions are the Phase 1 ones: forms are `application/x-www-form-urlencoded` 
 **Pipeline** (`web/routes/pipeline.py`)
 | Method | Path | Params / form fields | Effect | Returns |
 |---|---|---|---|---|
-| GET | `/pipeline` | `tab=enquiries\|prospects\|leads\|clients` (default enquiries; `view=companies` = prospects, `stage=prospect\|lead\|client\|closed` map to a tab), `layout=board\|list`, `sub` (sub-status), `closed=1`, `q`, `flag=repeat_poster\|competitor_mention\|no_follow_up`, `priority`, `category`, `characteristic`, `sort=priority`, `page` | `pipeline.summary/board/list_*` | page with the Due-today panel (`#due-today`) |
+| GET | `/pipeline` | `tab=enquiries\|prospects\|leads\|clients` (default enquiries; `view=companies` = prospects, `stage=prospect\|lead\|client\|closed` map to a tab), `layout=board\|list`, `sub` (sub-status), `closed=1`, `q`, `flag=repeat_poster\|competitor_mention\|no_follow_up`, `priority`, `category`, `characteristic`, `sort=priority`, `page`, `owner=<member id>|none` (Enquiries tab only; SMA-172) | `pipeline.summary/board/list_*` | page with the Due-today panel (`#due-today`) |
 | GET | `/pipeline/prospects/{id}` · `/pipeline/leads/{id}` · `/pipeline/clients/{id}` | — | `get_prospect/get_lead/get_client` | detail page (timeline, notes, linked enquiries, contacts, outreach messages, replies, flags, follow-ups, sheet panel) |
 | POST | `/pipeline/prospects` | `name`, `company`, `email`, `phone`, `linkedin_url`, `website`, `notes` | `create_manual` | 303 to the new prospect |
 | POST | `/pipeline/prospects/{id}/stage` | `stage`, `note` | `move_stage` | prospect header + timeline fragments |
@@ -87,6 +89,7 @@ Conventions are the Phase 1 ones: forms are `application/x-www-form-urlencoded` 
 | POST | `/contacts` | `full_name`, `email`, `phone`, `linkedin_url`, `title`, `company` | `upsert` |
 | POST | `/contacts/{id}` | `full_name`, `title`, `notes`, `company` | `update_contact` |
 | POST | `/contacts/{id}/tags` · `/contacts/{id}/tags/{tag_id}/delete` | `name`, `category` | `add_tag` / `remove_tag` |
+| POST | `/contacts/{id}/companies/{company_id}/role` (SMA-134) | `role` (`decision_maker`\|`hr_ld`\|`influencer`\|`other`\|blank), `role_other` (≤ 40) | `lifecycle.set_person_role` (303 `/contacts/{id}#contact-roles` + flash "Role saved."; JSON `{contact_id, company_id, role}`). It replaces the removed `POST /companies/{company_id}/people/{contact_id}/role` |
 | POST | `/contacts/merge` | `keep_id`, `drop_id` | `merge` (`hx-confirm`) |
 | GET | `/companies` | `q`, `characteristic`, `page` | `list_companies` (`#company-results`, htmx-searchable; JSON) |
 | POST | `/companies/{id}` · `/companies/{id}/merge` (admin) | `name`, `website`, `linkedin_url`, `city`, `notes` · `drop_id` | `update_company` / `merge` |

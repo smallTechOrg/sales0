@@ -70,3 +70,84 @@ Evidence: the single topic keyword "agentic ai training" found 9 posts, 5 new, a
 - [ ] Deleting an unused offering removes its row.
 - [ ] (Phase 1.1) After a fixture run whose first keyword is `checkpoint-test`, `/setup` shows that keyword's "Last run" as the stop time. The next run's plan lists it last.
 - [ ] (Phase 1.1) With the default cool-down settings (the test sets 60/15 explicitly), `/setup` Safety limits contain "Cool-down after rate limit / captcha" with "60 min", "Cool-down after checkpoint / logout" with "15 min", and a "Browser" row. They no longer contain "Browser window during runs".
+
+## Merge offerings (SMA-139)
+
+An admin merges two or more offerings into **one of them** or into **a new offering**. Every reference to the merged-away offerings (the *sources*) moves to the survivor (the *target*), and the sources are deleted. It runs in one database transaction: either everything moves or nothing does.
+
+### Where and who
+- On **Setup > Offerings** (`/setup/offerings`), a card **Merge offerings** (`#offering-merge`), below the list. It is a `<details>` that is closed by default.
+  - It has one checkbox per offering (`name="offering_ids"`, value = id), grouped like the list, with inactive offerings marked "(off)" and each offering's enquiry count.
+  - It has a **Merge into** choice: one radio per offering (`name="target"`, value = id; only a ticked one is valid), or **A new offering** (`value="new"`). The new offering has the fields `new_name` (1–80), `new_group` (1–60, datalist of groups; blank = the group of the first ticked offering in catalogue order) and `new_description` (≤ 500, blank allowed).
+  - It has the button **Review merge**.
+- **Confirm step.** **Review merge** posts to `POST /setup/offerings/merge/preview`. That route changes nothing and renders `#offering-merge-confirm`. The confirm card shows "Merge A, B into C" and what will move, using the counts from `merge_preview`: enquiries (offering or AI pick), keywords, triage rules (and how many duplicate rules will be dropped), company tags (and how many duplicates will be dropped), email templates and decks. It ends with "A and B will be deleted. This cannot be undone." It has a **Merge** button that posts the same fields plus `confirm=1` to `POST /setup/offerings/merge`, and a **Cancel** button that clears the card. The merge route refuses a post without `confirm=1` with 400 `confirm_required` and changes nothing.
+- Both routes are **admin-only** (`Depends(require_admin)`, the same as every other offering write on Setup). A member gets the existing 403 answer, and nothing changes.
+
+### Validation (service `offerings.merge_offerings` / `offerings.merge_preview`; each failure is a `DomainError` shown as a toast or flash, and nothing changes)
+- Fewer than two distinct existing offerings ticked: 400 `offering_merge_invalid`, "Pick two or more offerings to merge." Unknown ids: 404 `not_found`.
+- `target` must be one of the ticked ids, or `new`. Anything else: 400 `offering_merge_invalid`, "Choose which offering to merge into."
+- `target=new`: name and group follow `_validate` (400 `offering_invalid`). If the name's `name_key` equals any existing offering, 409 `offering_duplicate`:
+  - an offering that is not ticked (active or not): "An offering named 'X' already exists. Tick it to merge it too, or pick another name.";
+  - a ticked one: "'X' is one of the offerings you are merging. Choose 'Merge into X' instead."
+  > **Assumed:** a clash with a switched-off offering is refused rather than reviving it (unlike `create_offering`), because a silent revive inside a merge would surprise the admin.
+- The target **into an existing offering** keeps its own name, group, description and sort order. A **new** target is created in the chosen group at the end of that group (`_next_sort_order`).
+- The target is **active** if any merged offering (target included) was active. Otherwise it stays inactive.
+  > **Assumed:** merging must never switch off keywords and rules that were live before the merge.
+
+### What moves (every reference to an offering in the schema; grounded in the models)
+| Reference | How it is merged |
+|---|---|
+| `enquiries.offering_id` (FK RESTRICT) | `UPDATE ... SET offering_id = target WHERE offering_id IN sources` |
+| `enquiries.ai_offering_id` (FK RESTRICT) | same, on `ai_offering_id` (the AI's original pick follows the merge, so analytics and "AI vs edited" diffs compare like with like) |
+| `keywords.offering_id` (FK SET NULL) + `keywords.group_name` (the offering **name** as text, ≤ 40) | set `offering_id = target` and `group_name = target.name[:40]` on those rows. `text_key` is globally unique, so no keyword can collide. |
+| `triage_criteria.offering_id` (FK SET NULL) | repoint to target, then **dedupe**: among the target's rules with the same `kind` and case-folded `text`, keep one (an active row first, then the lowest id) and delete the others. Afterwards, if any rule moved or was dropped, write **one** new criteria snapshot (`triage_criteria_sets`, note "Merged offerings A, B into C", actor = the admin), so the next triage call's `criteria_version` is new. |
+| `company_offerings` (FK CASCADE; UNIQUE `company_id, offering_id`) | per company: if it already has a target row, delete its source rows; otherwise repoint its lowest-id source row to target and delete the rest. The surviving row's `source` is `manual` if any of the merged rows for that company was `manual`, else `ai`. No row is ever left on a source, so the CASCADE delete removes nothing. |
+| `message_templates.offering_id` (plain int, no FK) | repoint to target (all rows, active or not) |
+| `decks.offering_id` (plain int, no FK) | repoint to target (all rows) |
+| `offerings` (the sources) | **deleted** after the moves above (every FK reference is gone, so RESTRICT / SET NULL / CASCADE are never triggered) |
+| Global offering filter cookie `sales0_offering` | if the admin's own cookie names a source, the merge response sets it to the target. Other members' cookies that name a deleted id are already ignored by `offering_filter.current_offering` (it shows every offering). |
+
+**Sources are deleted, not retired.**
+> **Assumed:** offerings do have an `active` flag, but retiring would leave empty "(off)" entries in every offering select, the header filter, Analytics and the Keywords tab, with nothing behind them. The existing `delete_offering` rule already hard-deletes an offering with no references, and after the moves a source has none. A new offering with a deleted source's name can be created later as usual.
+
+**Not rewritten (history stays as it was recorded).**
+> **Assumed:**
+> - `triage_decisions.field_overrides` JSON (old ids in `{"offering_id": [a, b]}` diffs)
+> - earlier `triage_criteria_sets.rules` snapshots
+> - timeline and outreach-event text
+> - `llm_calls`, digests and suggestions
+> - research briefs' free-text `matched_offering_name` / `suggested_offering`
+>
+> They are records of what happened then. The keyword library constants (`services/keyword_library.py`, `group` = an offering name) are seed data: a later re-seed links a phrase to an offering by name and finds none for a deleted source name. This is the same as after a rename today.
+
+**Audit.** Offerings are not timeline subjects and `status_history.entity_type` has a CHECK that would need a migration, so the audit trail is:
+- (a) the structured log event `offerings_merged` with fields `actor_member_id`, `source_ids`, `target_id`, `target_new` (bool), `enquiries`, `ai_picks`, `keywords`, `rules_moved`, `rules_dropped`, `company_tags_moved`, `company_tags_dropped`, `templates`, `decks`;
+- (b) the criteria snapshot note above, when rules moved.
+
+**No migration**: every table and constraint already exists.
+
+**Result.** `MergeResult` (a dataclass in `services/offerings.py`) holds `target: OfferingView`, `merged_names: list[str]` and the counts above. The htmx answer re-renders `#offering-list` (the sources are gone, and the target shows the summed enquiry count) and adds a toast: "Merged A, B into C: 12 enquiries, 9 keywords, 3 rules (1 duplicate dropped), 7 company tags (2 duplicates dropped), 1 template, 2 decks moved." A plain form gets a 303 to `/setup/offerings` with that flash. JSON gets the envelope with the `MergeResult` fields.
+
+### Success criteria (SMA-139)
+- [ ] Seed offerings A, B, C, and records that reference A and B:
+  - 2 enquiries with `offering_id = A`, 1 with `ai_offering_id = B`;
+  - 2 keywords on A, 1 on B;
+  - rule "Exclude: recruiters" on both A and B, plus "Include: L&D heads" on B;
+  - company X tagged A (`ai`) **and** B (`manual`), company Y tagged B only;
+  - 1 template on A, 1 deck on B.
+
+  Merging into existing A (`offering_ids=A,B`, `target=A`, `confirm=1`) leaves:
+  - `offerings` without B;
+  - 3 enquiries with `offering_id = A` or `ai_offering_id = A`, and 0 rows anywhere with B's id;
+  - 3 keywords with `offering_id = A` and `group_name = A.name`;
+  - A with exactly 2 rules (the duplicate dropped);
+  - X with exactly one `company_offerings` row (A, `source = manual`), Y with (A);
+  - the template and deck on A;
+  - a new `triage_criteria_sets` version.
+- [ ] Merging A and B into **new** "AI enablement" (group "Training") creates that offering, moves everything from both, and deletes A and B. Its enquiry count on Setup equals the sum of the old counts.
+- [ ] Ticking one offering, choosing a target that is not ticked, or a new name equal to an existing offering's name returns the stated error, and a row count of every table above is unchanged.
+- [ ] `POST /setup/offerings/merge/preview` returns the confirm card with the counts and changes no row. `POST /setup/offerings/merge` without `confirm=1` returns 400 `confirm_required` and changes nothing.
+- [ ] A member (non-admin) gets 403 on both routes, and nothing changes.
+- [ ] Atomicity: with a fault injected after the enquiry update (the test patches the deck repoint to raise), every enquiry, keyword, rule, tag and offering row is as it was before.
+- [ ] With the admin's `sales0_offering` cookie = B, the merge response sets `sales0_offering` to A's id.
+- [ ] The next triage prompt (`triage.active_offering_refs`) lists the target and none of the deleted sources.
