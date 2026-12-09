@@ -11,15 +11,19 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sales0.config import get_settings
 from sales0.db.engine import get_db
-from sales0.db.models import Prospect, TeamMember
+from sales0.db.models import Company, Contact, ContactLink, Prospect, TeamMember
+from sales0.db.models.enums_crm import PERSON_ROLE_LABELS
 from sales0.errors import DomainError
 from sales0.services.crm import characteristics as characteristics_service
 from sales0.services.crm import companies as companies_service
 from sales0.services.crm import contacts as contacts_service
+from sales0.services.crm import lifecycle
+from sales0.services._common import not_found
 from sales0.services.crm._common import UNSET
 from sales0.llm import LLMAuthError, LLMClient, LLMModelNotFound
 from sales0.services.research import auto as research_auto
@@ -113,8 +117,53 @@ def contact_page(request: Request, contact_id: PathId, db: Session = Depends(get
         request, db, "contacts/detail.html",
         {"c": contact, "all_tags": contacts_service.list_tags(db), "tag_categories": TAG_CATEGORIES, "merge_q": merge_q,
          "merge_people": contacts_service.merge_candidates(db, contact.id, merge_q),
-         "possible_duplicates": contacts_service.possible_duplicates(db, contact.id)},
+         "possible_duplicates": contacts_service.possible_duplicates(db, contact.id),
+         "roles_by_company": _roles_by_company(db, contact.id, contact.company_id), "person_role_labels": PERSON_ROLE_LABELS},
     )  # fmt: skip
+
+
+def _roles_by_company(db: Session, contact_id: int, employer_id: int | None) -> list[dict[str, Any]]:
+    """SMA-134: one row per company the person belongs to (company links + employer, no duplicates), by company name,
+    with their role there (the same rule as the company page: ``lifecycle.person_roles``)."""
+    ids = set(db.scalars(select(ContactLink.entity_id).where(ContactLink.contact_id == contact_id,
+                                                              ContactLink.entity_type == "company")))
+    if employer_id:
+        ids.add(employer_id)
+    if not ids:
+        return []
+    rows = db.execute(select(Company.id, Company.name).where(Company.id.in_(ids)).order_by(Company.name, Company.id)).all()
+    return [{"company_id": cid, "name": name, "role": lifecycle.person_roles(db, cid).get(contact_id)} for cid, name in rows]
+
+
+def _chosen_role(role: str, role_other: str) -> str | None:
+    """The form's role: ``other`` + text saves the text, a known key saves its label, blank clears it."""
+    return (role_other.strip() if role == "other" and role_other.strip() else PERSON_ROLE_LABELS.get(role, role)) or None
+
+
+@router.post("/contacts/{contact_id}/companies/{company_id}/role", response_model=None)
+def contact_company_role(
+    request: Request,
+    contact_id: PathId,
+    company_id: PathId,
+    role: str = Form(""),
+    role_other: str = Form(""),
+    db: Session = Depends(get_db),
+    member: TeamMember | None = Depends(get_acting_member_optional),
+) -> Response:
+    """SMA-134: the person's role at one company, edited on the person's page (``#contact-roles``)."""
+    back = f"/contacts/{contact_id}#contact-roles"
+
+    def run() -> Response:
+        if db.get(Contact, contact_id) is None or db.get(Company, company_id) is None:
+            raise not_found()
+        lifecycle.set_person_role(db, company_id, contact_id, _chosen_role(role, role_other))
+        if wants_json(request):
+            saved = db.scalar(select(ContactLink.role).where(ContactLink.contact_id == contact_id, ContactLink.entity_type == "company",
+                                                             ContactLink.entity_id == company_id))
+            return envelope_ok({"contact_id": contact_id, "company_id": company_id, "role": saved})
+        return crm_done(request, back, "Role saved.")
+
+    return crm_guard(request, back, run, db)
 
 
 @router.post("/contacts/{contact_id}/not-duplicate", response_model=None)

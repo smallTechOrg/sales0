@@ -373,7 +373,7 @@ def test_people_roles_and_add_person(web: TestClient) -> None:
         from sales0.db.models import Contact
 
         hid = db.scalar(select(Contact.id).where(Contact.full_name == "Hari HR"))
-    _post(web, f"/companies/{cid}/people/{hid}/role", {"role": "other", "role_other": "Procurement lead"})
+    assert _post(web, f"/contacts/{hid}/companies/{cid}/role", {"role": "other", "role_other": "Procurement lead"}).status_code == 303
     assert "Procurement lead" in web.get(f"/companies/{cid}").text
 
 

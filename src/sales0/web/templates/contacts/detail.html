@@ -71,6 +71,27 @@
         {% if c.notes %}<p class="timeline__text" id="contact-notes">{{ c.notes }}</p>{% endif %}
       </div>
     </section>
+    <section class="card" id="contact-roles" aria-labelledby="roles-title">
+      <div class="card__header"><h2 id="roles-title">Roles</h2><span class="muted">Their role at each company they belong to</span></div>
+      <div class="card__body">
+        {% for r in roles_by_company %}
+          {% set role = r.role %}
+          <div class="reply-item" id="contact-role-{{ r.company_id }}">
+            <a class="contact-link" href="/companies/{{ r.company_id }}">{{ r.name }}</a>
+            {% if role %}<span class="badge" data-role="{{ role }}">{{ role }}</span>{% else %}<span class="muted" data-role="">Role not set</span>{% endif %}
+            <form class="inline-form" method="post" action="/contacts/{{ c.id }}/companies/{{ r.company_id }}/role">
+              <label class="field__label" for="crole-{{ r.company_id }}">Role at {{ r.name }}</label>
+              <select class="select" id="crole-{{ r.company_id }}" name="role">
+                <option value="">Not set</option>
+                {% for key, label in person_role_labels.items() %}<option value="{{ key }}"{% if role == label %} selected{% endif %}>{{ label }}</option>{% endfor %}
+              </select>
+              <input class="input" name="role_other" maxlength="40" placeholder="or type a role" aria-label="Other role at {{ r.name }}"{% if role and role not in person_role_labels.values() %} value="{{ role }}"{% endif %}>
+              <button class="btn btn--sm" type="submit">Save role</button>
+            </form>
+          </div>
+        {% else %}<p class="muted">Not at any company yet. Add them from a company page's People section.</p>{% endfor %}
+      </div>
+    </section>
     <div class="grid-2">
       <section class="card" id="contact-links" aria-labelledby="links-title">
         <div class="card__header"><h2 id="links-title">Linked to</h2></div>
