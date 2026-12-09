@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "pipeline/_macros.html" import flash_banner %}
 {% block title %}Offerings{% endblock %}
 {% block page_header %}
   <div class="page__header"><div><h1>Setup</h1>
@@ -7,6 +8,7 @@
 {% block content %}
   <div class="stack">
     {% include "setup/_tabs.html" %}
+    {{ flash_banner(flash) }}
     <section class="card" aria-labelledby="offerings-title">
       <div class="card__header"><h2 id="offerings-title">Offerings by group</h2>
         <span class="muted">Put two or more offerings in one group by giving them the same group name</span></div>
@@ -27,5 +29,6 @@
         </details>
       </div>
     </section>
+    {% include "setup/_offering_merge.html" %}
   </div>
 {% endblock %}

@@ -17,10 +17,13 @@ from sales0.services import linkedin_accounts as accounts_service
 from sales0.services import offerings as offerings_service
 from sales0.services import session as session_service
 from sales0.services.views import OfferingInput, OfferingView, SessionStatusView
-from sales0.web.acting import get_acting_member_optional, require_admin
+from sales0.web import cookies
+from sales0.web.acting import clear_flash, get_acting_member_optional, pop_flash, require_admin
 from sales0.web.context import PathId
-from sales0.web.context import hosted_worker, is_htmx, redirect, render_html, render_page, toast_html
-from sales0.web.envelope import ok
+from sales0.web.context import flash_redirect, hosted_worker, is_htmx, redirect, render_html, render_page, toast_html
+from sales0.web.envelope import ok, wants_json
+from sales0.web.offering_filter import COOKIE_MAX_AGE as OFFERING_COOKIE_MAX_AGE
+from sales0.web.offering_filter import COOKIE_NAME as OFFERING_COOKIE_NAME
 
 router = APIRouter()
 
@@ -148,7 +151,11 @@ def _keyword_row_html(request: Request, db: Session, keyword) -> str:  # noqa: A
 
 
 def _offering_list_html(request: Request, db: Session) -> str:
-    return render_html(request, "setup/_offering_list.html", _offerings_ctx(db))
+    """The list plus the Merge card out of band, so the merge checkboxes always match the catalogue."""
+    ctx = _offerings_ctx(db)
+    return render_html(request, "setup/_offering_list.html", ctx) + render_html(
+        request, "setup/_offering_merge.html", {**ctx, "oob": True}
+    )
 
 
 # ---------------------------------------------------------------------- page
@@ -175,7 +182,11 @@ def setup_page(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
 @router.get("/setup/offerings", response_class=HTMLResponse)
 def offerings_page(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
     """Setup > Offerings: the catalogue by group (rename / reorder groups, add / edit / switch off offerings)."""
-    return render_page(request, db, "setup/offerings.html", _offerings_ctx(db))
+    flash = pop_flash(request)
+    response = render_page(request, db, "setup/offerings.html", {**_offerings_ctx(db), "flash": flash})
+    if flash:
+        clear_flash(response)
+    return response
 
 
 @router.post("/setup/offering-groups/{group_id}", response_model=None, dependencies=[Depends(require_admin)])
@@ -264,6 +275,109 @@ def edit_keyword(
 
 
 # ---------------------------------------------------------------------- offerings
+# SMA-139 merge routes come before /setup/offerings/{offering_id} so "merge" is never read as an id.
+def _merge_form(offering_ids: list[str], target: str, new_name: str, new_group: str, new_description: str) -> dict:
+    return {
+        "offering_ids": [str(v).strip() for v in offering_ids if str(v).strip()],
+        "target": target.strip(),
+        "new_name": new_name.strip(),
+        "new_group": new_group.strip(),
+        "new_description": new_description.strip(),
+    }
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def _merge_message(result: offerings_service.MergeResult) -> str:
+    target = result.target.name if result.target is not None else ""
+    rules = _plural(result.rules_moved, "rule", "rules")
+    if result.rules_dropped:
+        rules += f" ({_plural(result.rules_dropped, 'duplicate', 'duplicates')} dropped)"
+    tags = _plural(result.company_tags_moved, "company tag", "company tags")
+    if result.company_tags_dropped:
+        tags += f" ({_plural(result.company_tags_dropped, 'duplicate', 'duplicates')} dropped)"
+    return (
+        f"Merged {', '.join(result.merged_names)} into {target}: {_plural(result.enquiries, 'enquiry', 'enquiries')}, "
+        f"{_plural(result.keywords, 'keyword', 'keywords')}, {rules}, {tags}, "
+        f"{_plural(result.templates, 'template', 'templates')}, {_plural(result.decks, 'deck', 'decks')} moved."
+    )
+
+
+def _plain_form_error(request: Request, db: Session, exc: DomainError) -> Response:
+    """A plain (no-JS) form gets the refusal as a red flash on Setup > Offerings; htmx / JSON get toast / envelope."""
+    if wants_json(request) or is_htmx(request):
+        raise exc
+    db.rollback()
+    return flash_redirect("/setup/offerings", exc.message, "error")
+
+
+@router.post("/setup/offerings/merge/preview", response_model=None, dependencies=[Depends(require_admin)])
+def preview_offering_merge(
+    request: Request,
+    offering_ids: list[str] = Form(default_factory=list),
+    target: str = Form(""),
+    new_name: str = Form(""),
+    new_group: str = Form(""),
+    new_description: str = Form(""),
+    db: Session = Depends(get_db),
+) -> Response:
+    """The confirm step: validates and counts what would move. Changes nothing."""
+    form = _merge_form(offering_ids, target, new_name, new_group, new_description)
+    try:
+        preview = offerings_service.merge_preview(
+            db, form["offering_ids"], form["target"],
+            new_name=form["new_name"], new_group=form["new_group"], new_description=form["new_description"],
+        )
+    except DomainError as exc:
+        return _plain_form_error(request, db, exc)
+    if wants_json(request):
+        return ok(preview)
+    if is_htmx(request):
+        return _html(render_html(request, "setup/_offering_merge_confirm.html", {"preview": preview, "merge_form": form}))
+    return render_page(request, db, "setup/offerings.html",
+                       {**_offerings_ctx(db), "merge_preview": preview, "merge_form": form, "merge_open": True})
+
+
+@router.post("/setup/offerings/merge", response_model=None)
+def merge_offerings(
+    request: Request,
+    offering_ids: list[str] = Form(default_factory=list),
+    target: str = Form(""),
+    new_name: str = Form(""),
+    new_group: str = Form(""),
+    new_description: str = Form(""),
+    confirm: str = Form(""),
+    admin: TeamMember = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Merge the ticked offerings (one transaction). Refused without ``confirm=1`` (the Review step's Merge button)."""
+    if confirm.strip() != "1":
+        raise DomainError("confirm_required", "Review the merge first, then press Merge to confirm it.", 400)
+    form = _merge_form(offering_ids, target, new_name, new_group, new_description)
+    try:
+        result = offerings_service.merge_offerings(
+            db, form["offering_ids"], form["target"],
+            new_name=form["new_name"], new_group=form["new_group"], new_description=form["new_description"],
+            actor_member_id=admin.id,
+        )
+    except DomainError as exc:
+        return _plain_form_error(request, db, exc)
+    message = _merge_message(result)
+    response: Response
+    if wants_json(request):
+        response = ok(result.as_dict())
+    elif is_htmx(request):
+        response = _html(_offering_list_html(request, db), toast_html(message))
+    else:
+        response = flash_redirect("/setup/offerings", message)
+    # The admin's own global offering filter follows the merge (other members' stale cookies are ignored anyway).
+    if result.target is not None and request.cookies.get(OFFERING_COOKIE_NAME, "").strip() in {str(i) for i in result.source_ids}:
+        cookies.set_cookie(response, OFFERING_COOKIE_NAME, str(result.target.id), request, max_age=OFFERING_COOKIE_MAX_AGE)
+    return response
+
+
 @router.post("/setup/offerings", response_model=None, dependencies=[Depends(require_admin)])
 def create_offering(
     request: Request,
