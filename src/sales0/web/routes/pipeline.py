@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qsl, urlsplit
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -210,6 +210,9 @@ def _normalise(raw: dict[str, Any], default_offering: int | None = None) -> dict
     closed = stage_raw == "closed" or str(raw.get("closed") or "") in ("1", "true", "on")
     view = raw.get("layout") if raw.get("layout") in VIEWS else ("list" if raw.get("view") == "list" else "")
     sub = str(raw.get("sub") or "")
+    owner = str(raw.get("owner") or "").strip()
+    if tab != "enquiries" or not (owner == "none" or _id_of(owner) is not None):
+        owner = ""  # SMA-172: Enquiries tab only; a member id is checked against the team in _pipeline_ctx
     return {
         "tab": tab,
         "layout": view,
@@ -217,8 +220,9 @@ def _normalise(raw: dict[str, Any], default_offering: int | None = None) -> dict
         "sub": sub if any(sub in v for v in COMPANY_SUB_STATUSES.values()) else "",
         "closed": "1" if closed and tab != "enquiries" else "",
         "flag": raw.get("flag") if raw.get("flag") in FLAGS else "",
-        "characteristic": str(raw.get("characteristic") or "") if str(raw.get("characteristic") or "").isdigit() else "",
+        "characteristic": str(raw.get("characteristic") or "") if _id_of(raw.get("characteristic")) is not None else "",
         "priority": raw.get("priority") if raw.get("priority") in ("high", "medium", "low", "none") else "",
+        "owner": owner,
         "category": raw.get("category") if raw.get("category") in ("relevant_prospect", "channel_partner", "competitor") else "",
         "offering": offering_filter.resolve(raw.get("offering"), default_offering)[0],
         "sort": "priority" if raw.get("sort") == "priority" else "",
@@ -230,9 +234,18 @@ def _offering_id(params: dict[str, Any]) -> int | None:
     return offering_filter.resolve(params.get("offering"), None)[1]
 
 
+def _id_of(value: Any) -> int | None:
+    """A row id from a query/form string: ASCII digits only, 1..2**31-1, else None. ``str.isdigit`` alone lets '²' or
+    Arabic-Indic digits through (int() rejects or silently converts them), so every id parse in this module goes here."""
+    text = value if isinstance(value, str) else ""
+    if not (text.isascii() and text.isdigit()):
+        return None
+    number = int(text)
+    return number if 0 < number < 2**31 else None
+
+
 def _trait_id(params: dict[str, Any]) -> int | None:
-    value = params.get("characteristic") or ""
-    return int(value) if value.isdigit() and 0 < int(value) < 2**31 else None
+    return _id_of(params.get("characteristic"))
 
 
 def _offering_options(db: Session) -> list[Any]:
@@ -245,6 +258,23 @@ def _trait_options(db: Session) -> list[Any]:
     return characteristics_service.list_characteristics(db)
 
 
+def _owner_options(db: Session) -> list[TeamMember]:
+    """SMA-172: every team member (inactive ones too, labelled), by name."""
+    return list(db.scalars(select_(TeamMember).order_by(TeamMember.name, TeamMember.id)))
+
+
+def _owner_filter(params: dict[str, Any], members: list[TeamMember]) -> int | Literal["none"] | None:
+    """``params["owner"]`` -> the ``enquiry_board`` argument; an id that is no member is dropped from ``params`` (Any)."""
+    value = params.get("owner") or ""
+    if value == "none":
+        return "none"
+    number = _id_of(value)
+    if number is not None and any(m.id == number for m in members):
+        return number
+    params["owner"] = ""
+    return None
+
+
 def _pipeline_ctx(db: Session, raw: dict[str, Any], default_offering: int | None = None) -> dict[str, Any]:
     params = _normalise(raw, default_offering)
     trait = _trait_id(params)
@@ -254,9 +284,12 @@ def _pipeline_ctx(db: Session, raw: dict[str, Any], default_offering: int | None
                            "category_choices": CATEGORY_CHOICES, "tab_help": TAB_HELP[tab],
                            "offering_options": _offering_options(db), **_move_ctx()}
     if tab == "enquiries":
+        owner_options = _owner_options(db)
+        owner_filter = _owner_filter(params, owner_options)
+        ctx.update(owner_options=owner_options, owner_filter=owner_filter)
         ctx.update(layout="board", enquiry_board=company_pipeline_service.enquiry_board(
             db, q=params["q"] or None, characteristic_id=trait, priority_filter=params["priority"] or None,
-            category=params["category"] or None, offering_id=offering_id),
+            category=params["category"] or None, offering_id=offering_id, owner=owner_filter),
             deal_options=[(k, deals_service.deal_label(k)) for k in deals_service.SETTABLE
                           if k not in NOT_ON_ENQUIRY_BOARD],  # SMA-138
             research_overview=research_auto.overview(db))
@@ -320,7 +353,7 @@ def board_move(
     """A board drag (or the card's Move… button): the company goes to ``target`` with the move popup's answers. A manual
     status: the automatic status holds until the next real outreach. The board is re-rendered in place."""
     back = _safe_next(next) or "/pipeline"
-    cid = int(company_id) if company_id.isdigit() and 0 < int(company_id) < 2**31 else None
+    cid = _id_of(company_id)
 
     def run() -> Response:
         if cid is None:
@@ -795,9 +828,9 @@ def prospect_log_contact(
 # ---------------------------------------------------------------------- follow-up log (q23) + assigned follow-ups (SMA-96)
 def _member_id(raw: str) -> int | None:
     text = (raw or "").strip()
-    if text and not text.isdigit():
+    if text and _id_of(text) is None:
         raise DomainError("followup_invalid", "Pick a team member from the list.", 400)
-    return int(text) if text else None
+    return _id_of(text)
 
 
 @router.post("/pipeline/prospects/{prospect_id}/followup-notes", response_model=None)
@@ -814,13 +847,13 @@ def add_followup_note(
 
     def act() -> str:
         cid = contact_id.strip()
-        if cid and not cid.isdigit():
+        if cid and _id_of(cid) is None:
             raise DomainError("followup_invalid", "Pick a person from the list.", 400)
         wanted = next_followup.strip() in ("1", "on", "true", "yes")
         day = parse_date(remind_on, label="next follow-up date") if wanted else None
         row = followup_log.add_note(
             db, llm, prospect_id, text, how=how or None, happened_on=parse_date(happened_on, label="follow-up date"),
-            contact_id=int(cid) if cid else None, remind_on=day, remind_note=remind_note if wanted else "",
+            contact_id=_id_of(cid), remind_on=day, remind_note=remind_note if wanted else "",
             next_is_default=wanted and bool(remind_on_default) and remind_on.strip() == remind_on_default.strip(),
             next_assignee_member_id=_member_id(next_assignee) if wanted else None, next_followup=wanted, actor=actor_of(member),
         )  # fmt: skip
@@ -846,12 +879,12 @@ def assign_followup(
 
     def act() -> str:
         cid = contact_id.strip()
-        if cid and not cid.isdigit():
+        if cid and _id_of(cid) is None:
             raise DomainError("followup_invalid", "Pick a person from the list.", 400)
         day = parse_date(due_on, required=True, label="follow-up date")
         fu = followups_service.add_custom(
             db, prospect_id=prospect_id, due_on=day, note=opt_str(note), actor=actor_of(member),  # type: ignore[arg-type]
-            planned_channel=opt_str(channel), assignee_member_id=_member_id(assignee), contact_id=int(cid) if cid else None,
+            planned_channel=opt_str(channel), assignee_member_id=_member_id(assignee), contact_id=_id_of(cid),
             reviewer_member_id=_member_id(reviewer), review_request=review_request,
         )  # fmt: skip
         who = f" to {fu.assignee_name}" if fu.assignee_name else ""

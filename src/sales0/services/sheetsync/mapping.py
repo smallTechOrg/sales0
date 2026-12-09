@@ -849,8 +849,14 @@ def _apply_outcome(
         prospect.stage_source = "sheet"
     # reopen a prospect the sheet itself closed when the sheet status moved on
     if outcome.prospect_status == "open" and prospect.status == "closed":
+        closed_at = prospect.closed_at  # SMA-166: the close stamp, read before it is cleared
         prospect.status, prospect.closed_reason, prospect.closed_at = "open", None, None
         changed.append("prospect_status")
+        db.flush()
+        from sales0.services.crm import followups
+
+        followups.restore_cancelled(db, prospect_id=prospect.id, reasons=("prospect_closed",), since=closed_at,
+                                    actor=ctx.actor, now=ctx.now)
     # the enquiry -> prospect link (services/crm/deals.py) is forward only: any enquiry's contacted / follow-up status
     # moves the prospect ahead, never back
     forward_only = enquiry is not None and outcome.prospect_stage in ("contacted", "follow_up", "final_follow_up")

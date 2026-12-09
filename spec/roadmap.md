@@ -495,3 +495,74 @@ SALES0_DATABASE_URL=sqlite:///<scratch>/live.db SALES0_DATA_DIR=<scratch>/live u
 **Gate:** `uv run alembic upgrade head && uv run alembic current` (shows `0007_phase5_users (head)`), then `uv run pytest tests -q` and `npm --prefix whatsapp-bridge test`.
 
 **How the user tests it:** link WhatsApp by scanning the QR code, and messages from a selected group appear in the inbox. Each user logs in separately and sees their own name on the timeline. A reply to a sent email shows on the Lead.
+
+---
+
+### Phase SMA-todo-round-20261209 — Role edit on person page, merge offerings, follow-ups survive re-open, flowing emails, enquiry owner filter
+
+**Goal:** five independent fixes the team can test in one sitting:
+- (SMA-134) a person's role at a company is changed on the person's page, and the company page shows it read-only;
+- (SMA-139) an admin merges duplicate offerings into one, and everything follows;
+- (SMA-166) re-opening a closed company / prospect / lead brings back the follow-ups the close cancelled, overdue where due;
+- (SMA-170) outgoing emails flow as paragraphs in the recipient's mail client;
+- (SMA-172) the Enquiry pipeline filters by company owner.
+
+**Capabilities (spec):**
+- [domain-model](capabilities/domain-model.md) → *A person's role at a company…* (SMA-134) and *Enquiry pipeline: filter by company owner* (SMA-172);
+- [search-setup](capabilities/search-setup.md) → *Merge offerings* (SMA-139);
+- [timeline-followups](capabilities/timeline-followups.md) → *Re-opening restores…* (SMA-166);
+- [email-outreach](capabilities/email-outreach.md) → *Flowing paragraphs* (SMA-170).
+
+Screens are in `ui.md`, routes in `api.md`, and the offering reference list in `data.md`.
+
+**Migration: none.** Every slice works on existing tables and constraints. The Alembic head stays `q36_meetings_5f1c7a93`, and no slice may add a revision.
+> **Assumed:** a new timeline kind or `status_history` entity type would need a CHECK rebuild. The slices reuse `follow_up_added` (with `data.restored`) and a structured log event instead.
+
+**AI-native lens:** no change to `agent.md`. None of the five is an AI capability: they are a form move, a deterministic data merge, a state-restore rule, MIME rendering and a query filter. The merge's only AI touchpoint is that the next triage prompt lists the merged catalogue, which it already reads live.
+
+**Independent slices (all five fan out at once; file ownership is disjoint).** A slice may *read* any file but may *edit* only the files it owns. If a slice's change breaks a test in a file it does not own, it stops and reports the failing test id to the orchestrator; it does not edit that file. No slice edits `src/sales0/web/static/css/app.css`: use existing classes. Shared modules that no slice may edit: `web/app.py`, `web/context.py`, `web/acting.py`, `web/offering_filter.py`, `db/models/**`, `migrations/**`.
+
+| Slice | Issue | Owns (edit rights; new files marked *new*) | Migration |
+|---|---|---|---|
+| **R1 — Role on person page** | SMA-134 | `src/sales0/web/routes/contacts.py` (new route `POST /contacts/{contact_id}/companies/{company_id}/role`, plus `roles_by_company` and `person_role_labels` in the contact page context), `src/sales0/web/templates/contacts/detail.html` (`#contact-roles` card), `src/sales0/web/routes/company.py` (delete the `person_role` route only; keep `person_role_labels` for Add person), `src/sales0/web/templates/pipeline/company.html` (People: remove the role form, add the read-only badge / "Role not set" and the `a.role-edit-link`), `tests/integration/web/test_pipeline_routes.py` (only `test_people_roles_and_add_person`: post to the new route), `tests/integration/web/test_contacts_routes.py`, `tests/integration/web/test_company_contacts_and_post_links.py` (only if they break), *new* `tests/integration/web/test_contact_role_edit.py` | no |
+| **R2 — Merge offerings** | SMA-139 | `src/sales0/services/offerings.py` (`merge_preview`, `merge_offerings`, `MergeResult`), `src/sales0/services/criteria.py` (add the public `snapshot(db, *, actor_member_id, note, now) -> int` wrapping `_snapshot`, and `dedupe_offering_rules(db, offering_id) -> int`), `src/sales0/web/routes/setup.py` (`POST /setup/offerings/merge/preview`, `POST /setup/offerings/merge`, both `Depends(require_admin)`; the cookie re-set calls the existing `sales0.web.cookies.set_cookie` with `offering_filter.COOKIE_NAME` / `COOKIE_MAX_AGE`, imported read-only), `src/sales0/web/templates/setup/offerings.html` (include the card), *new* `src/sales0/web/templates/setup/_offering_merge.html`, *new* `src/sales0/web/templates/setup/_offering_merge_confirm.html`, `tests/integration/services/test_offerings_service.py` and `tests/integration/web/test_setup_routes.py` (only if they break), *new* `tests/integration/services/test_offerings_merge.py`, *new* `tests/integration/web/test_setup_offerings_merge.py`, *new* `tests/e2e/test_offerings_merge_journey.py` | no |
+| **R3 — Follow-ups survive re-open** | SMA-166 | `src/sales0/services/crm/followups.py` (`restore_cancelled`), `src/sales0/services/crm/prospects.py` (`reopen`), `src/sales0/services/crm/leads.py` (`move_stage`, closed→open), `src/sales0/services/crm/lifecycle.py` (`reopen` company-only branch, `_restart_as_new` fresh-row branch; must not touch `set_person_role` / `person_roles`, which R1 calls unchanged), `tests/integration/crm/test_followups.py`, `tests/integration/crm/test_company_lifecycle.py` and `tests/integration/crm/test_pipeline_paths.py` (only if they break), *new* `tests/integration/crm/test_followups_restore.py` | no |
+| **R4 — Flowing emails** | SMA-170 | `src/sales0/integrations/gmail/mime.py` (`text_to_html`, `build_message` with an explicit QP plain part and the derived HTML alternative, `parse_raw` derived-HTML detection; `content_sha256` **unchanged**), `tests/unit/gmail/test_mime.py`, `tests/unit/gmail/test_client_fake.py`, `tests/unit/gmail/test_client_real.py`, `tests/integration/outreach/test_message_state_machine.py`, `tests/integration/outreach/test_attachments_and_recipients.py`, `tests/integration/outreach/test_web_outreach.py`, `tests/integration/outreach/test_followup_drafts.py`, `tests/integration/digest/test_digest_gmail_draft.py` and `tests/e2e/test_outreach_journey.py` (all only if they assert the old single-part shape), *new* `tests/unit/gmail/test_mime_html.py`, *new* `tests/integration/outreach/test_email_html_alternative.py` | no |
+| **R5 — Enquiry owner filter** | SMA-172 | `src/sales0/web/routes/pipeline.py` (`_normalise` adds `owner`; `_pipeline_ctx` passes `owner_filter` and `owner_options`), `src/sales0/services/crm/company_pipeline.py` (`enquiry_board(..., owner: int \| Literal["none"] \| None = None)`), `src/sales0/web/templates/pipeline/page.html` (`#f-owner` on the Enquiries tab), `tests/integration/web/test_pipeline_tabs.py` (only if it breaks), *new* `tests/integration/web/test_pipeline_owner_filter.py` | no |
+
+**Dependencies:** none between slices.
+- R1 and R3 both live in the CRM layer, but R1 only *calls* `lifecycle.set_person_role` and `lifecycle.person_roles` (existing, unchanged), and R3 owns `lifecycle.py`.
+- R2 and R5 both read offerings (`list_offerings`), and neither changes its signature.
+- R4 needs nothing from `services/outreach/**`: `messages._build_content` keeps passing `html_body=None`, and the HTML is derived inside `build_message`.
+
+**Gate (run each line separately, from `/Users/sai/workspace/code/sales0`; real keys from `.env`; the default `addopts` already deselects `eval`):**
+
+```bash
+uv sync
+uv run alembic upgrade head
+uv run alembic current                 # must print: q36_meetings_5f1c7a93 (head)  (unchanged: no migration this round)
+uv run pytest tests/unit -q
+uv run pytest tests/integration -q     # SQLite engine; includes the real-Haiku (llm) tests
+uv run pytest tests/e2e -q             # live server + headless Chromium + real Haiku
+# production engine (hosted runs PostgreSQL): when a PG URL is available, the two SQL-heavy slices also pass on it
+SALES0_TEST_POSTGRES_URL="$SALES0_TEST_POSTGRES_URL" uv run pytest tests/integration/services/test_offerings_merge.py tests/integration/crm/test_followups_restore.py tests/integration/web/test_pipeline_owner_filter.py -q
+```
+
+Per-slice fast loops (a slice is done when its own command is green *and* the three suite lines above are green):
+- R1 `uv run pytest tests/integration/web/test_contact_role_edit.py tests/integration/web/test_pipeline_routes.py -q`
+- R2 `uv run pytest tests/integration/services/test_offerings_merge.py tests/integration/web/test_setup_offerings_merge.py tests/e2e/test_offerings_merge_journey.py -q`
+- R3 `uv run pytest tests/integration/crm/test_followups_restore.py tests/integration/crm -q`
+- R4 `uv run pytest tests/unit/gmail tests/integration/outreach/test_email_html_alternative.py tests/integration/outreach -q`
+- R5 `uv run pytest tests/integration/web/test_pipeline_owner_filter.py tests/integration/web/test_pipeline_tabs.py -q`
+
+The tests assert the capability success criteria named above: computed values and rendered content, not status codes alone. R2's e2e walks Setup → Offerings → tick two → Review merge → the confirm card shows the counts → Merge → the list no longer shows the source, and the Inbox offering select lists the target.
+
+**How the user tests it (handoff seed):** start `uv run python -m sales0` and log in as an admin.
+
+1. **R1 (SMA-134).** Open a company with people (**Companies** → a company). In **People** each person shows their role as a badge with **Change role**, and there is no role dropdown any more. Click **Change role**. On the person's page, the **Roles** card lists each company they belong to. Pick "Influencer" (or type "Procurement lead") and **Save role**. Go back to the company: the badge shows the new role. A person at two companies has two rows, and changing one leaves the other alone.
+2. **R2 (SMA-139).** **Setup → Offerings → Merge offerings**. Tick two offerings (for example a duplicate pair), choose **Merge into** one of them (or **A new offering** with a name), and press **Review merge**. Check the counts (enquiries, keywords, rules, company tags, templates, decks), then press **Merge**. The merged-away offering is gone from Setup, the Inbox offering select, the header offering filter, Keywords and Companies. Its enquiries, keywords and company tags now show the surviving offering. A non-admin sees no working Merge (403).
+3. **R3 (SMA-166).** On a prospect with follow-ups (Log contact creates three), close the company (**… → Close → Not interested**). The follow-ups disappear. Press **Reopen**. They are back with their original dates, and any whose date has passed are red under **Overdue** in the Due panel. The timeline says "N follow-up(s) restored (reopened)". A follow-up you had marked done stays done. One cancelled earlier by **Response received** stays cancelled.
+4. **R4 (SMA-170).** Draft an outreach email to **your own address** with a long first paragraph and a 3-line signature, attach a deck, approve and send. In Gmail (web and phone), the paragraph wraps to the window width with no breaks mid-sentence, the signature lines stay on separate lines, links are clickable, and the deck is attached. "Show original" shows `multipart/alternative` with text/plain and text/html. Also run **Digest → Draft to Gmail** and check the draft reads the same way.
+5. **R5 (SMA-172).** **Pipeline → Enquiry pipeline**. Set **Owner** to a team member: only enquiries of companies they own remain, with counts per column. Choose **Unassigned** to see the enquiries nobody owns. Combine it with Priority or Search. Change one card's status: the page comes back still filtered (`owner=` is in the URL). The tab counts do not change with the owner filter.
+
+No surface this round is a stub.

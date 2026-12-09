@@ -184,6 +184,29 @@ def _snapshot(db: Session, *, actor_member_id: int | None, note: str, now: datet
     return version
 
 
+def snapshot(db: Session, *, actor_member_id: int | None, note: str, now: datetime) -> int:
+    """Write a new criteria snapshot of the current active rules (e.g. after offerings are merged); its version."""
+    return _snapshot(db, actor_member_id=actor_member_id, note=note, now=now)
+
+
+def dedupe_offering_rules(db: Session, offering_id: int) -> int:
+    """Among ``offering_id``'s rules with the same kind and case-folded text keep one (an active row first, then the
+    lowest id) and delete the others. Returns how many were deleted (no snapshot: the caller writes one)."""
+    rows = db.scalars(select(TriageCriterion).where(TriageCriterion.offering_id == offering_id)).all()
+    groups: dict[tuple[str, str], list[TriageCriterion]] = {}
+    for row in rows:
+        groups.setdefault((row.kind, " ".join(row.text.split()).casefold()), []).append(row)
+    dropped = 0
+    for same in groups.values():
+        same.sort(key=lambda r: (not r.active, r.id))
+        for extra in same[1:]:
+            db.delete(extra)
+            dropped += 1
+    if dropped:
+        db.flush()
+    return dropped
+
+
 def _get(db: Session, criterion_id: int) -> TriageCriterion:
     row = db.get(TriageCriterion, criterion_id)
     if row is None:
@@ -480,11 +503,13 @@ __all__ = [
     "active_set",
     "create_rule",
     "current_version",
+    "dedupe_offering_rules",
     "discard_breakdown",
     "history",
     "list_rules",
     "move",
     "rule_from_discard",
     "set_active",
+    "snapshot",
     "update_rule",
 ]

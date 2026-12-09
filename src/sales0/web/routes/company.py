@@ -345,17 +345,6 @@ def add_person(
     return _act(request, db, company_id, None, go)
 
 
-@router.post("/companies/{company_id}/people/{contact_id}/role", response_model=None)
-def person_role(request: Request, company_id: PathId, contact_id: PathId, role: str = Form(""), role_other: str = Form(""),
-                db: Session = Depends(get_db), member: TeamMember | None = Depends(get_acting_member_optional)) -> Response:
-    def go() -> str:
-        chosen = (role_other.strip() if role == "other" and role_other.strip() else PERSON_ROLE_LABELS.get(role, role)) or None
-        lifecycle.set_person_role(db, company_id, contact_id, chosen)
-        return "Role saved."
-
-    return _act(request, db, company_id, None, go)
-
-
 @router.post("/pipeline/enquiries/{enquiry_id}/status", response_model=None)
 def enquiry_status(
     request: Request, enquiry_id: PathId, status: str = Form(""), next: str = Form(""),  # noqa: A002

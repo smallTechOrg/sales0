@@ -165,13 +165,19 @@ def mark_lead(db: Session, company_id: int, *, stage: str = "qualified", meeting
     if ld is not None:
         leads.move_stage(db, ld.id, stage, meeting_at=meeting_at, actor=actor, now=stamp)
     else:
+        last = _revivable_lead(db, company_id, co.off_ramp_at)  # SMA-166: read before the new lead exists / the reopen
         p = ensure_ledger(db, company_id, actor=actor, now=stamp)
         if p.status == "closed":
             prospects.reopen(db, p.id, actor=actor, now=stamp)
         if co.off_ramp in ("not_interested", "dormant"):
             co.off_ramp = None
-        leads.convert(db, p.id, stage=stage, meeting_at=meeting_at, opened_by="manual", actor=actor, note=note, now=stamp,
-                      require_contact=False)
+        new = leads.convert(db, p.id, stage=stage, meeting_at=meeting_at, opened_by="manual", actor=actor, note=note, now=stamp,
+                            require_contact=False)
+        # SMA-166: the previous closed lead's follow-ups come back on the NEW lead (after lead_created cancelled the
+        # prospect's), so the company page (which lists the open lead's) shows them
+        if last is not None:
+            followups.restore_cancelled(db, lead_id=last.id, reasons=followups.LEAD_CLOSE_REASONS, since=last.closed_at,
+                                        move_to_lead_id=new.id, actor=actor, now=stamp)
     co.lead_suggestion = None
     _refresh(db, co)
     return co
@@ -268,8 +274,14 @@ def reopen(db: Session, company_id: int, *, actor: Actor = TEAM, is_admin: bool 
     if off == "do_not_contact" and not is_admin:
         raise DomainError("forbidden", "Only an admin can reopen a company marked Do not contact.", 403)
     if off in COMPANY_ONLY_OFF_RAMPS:
+        closed_at = co.off_ramp_at  # SMA-166: the close stamp, read before it is cleared
         co.off_ramp, co.off_ramp_reason, co.off_ramp_at, co.updated_at = None, None, None, stamp
         db.flush()
+        for p in ledger_prospects(db, company_id):
+            followups.restore_cancelled(db, prospect_id=p.id, reasons=(off,), since=closed_at, actor=actor, now=stamp)
+        for lead_id in db.scalars(select(Lead.id).where((Lead.company_id == company_id) | Lead.prospect_id.in_(
+                select(Prospect.id).where(Prospect.company_id == company_id)))):
+            followups.restore_cancelled(db, lead_id=lead_id, reasons=(off,), since=closed_at, actor=actor, now=stamp)
         timeline.add_event(db, subject_type="company", subject_id=company_id, kind="stage_change", company_id=company_id,
                            body=f"Reopened (was {OFF_RAMP_LABELS[off]})", data={"reopened": off}, actor=actor, occurred_at=stamp)
         company_projection.recompute(db.connection(), {company_id}, actor=actor.label, actor_member_id=actor.member_id)
@@ -286,6 +298,26 @@ def reopen(db: Session, company_id: int, *, actor: Actor = TEAM, is_admin: bool 
     return co
 
 
+def _last_closed_lead(db: Session, company_id: int) -> Lead | None:
+    """The company's most recently closed lead (SMA-166: whose cancelled follow-ups a restart / new lead brings back)."""
+    return db.scalar(select(Lead).where(Lead.closed_at.is_not(None), (Lead.company_id == company_id) | Lead.prospect_id.in_(
+        select(Prospect.id).where(Prospect.company_id == company_id))).order_by(Lead.closed_at.desc(), Lead.id.desc()).limit(1))
+
+
+def _revivable_lead(db: Session, company_id: int, close_start: datetime | None) -> Lead | None:
+    """SMA-166: the closed lead whose cancelled follow-ups may come back when the company's current close is undone -
+    its most recently closed lead, Lost / No response, and closed as PART of that close (``closed_at`` at or after the
+    close's start, the company's ``off_ramp_at``: a lead-stage company closed via its lead shares the lead's stamp, a
+    company-level close stamps the same action time). A lead closed before (the company was worked again since) or a
+    company with no current close brings nothing back."""
+    if close_start is None:
+        return None
+    last = _last_closed_lead(db, company_id)
+    if last is None or last.stage not in ("lost", "no_response") or last.closed_at is None or last.closed_at < close_start:
+        return None
+    return last
+
+
 def _restart_as_new(db: Session, co: Company, *, actor: Actor, now: datetime) -> None:
     """Make the company an open prospect at New: reopen its latest closed prospect row (back to New), or start a fresh
     prospect row when the earlier one became a lead (that lead stays closed in the history)."""
@@ -298,9 +330,16 @@ def _restart_as_new(db: Session, co: Company, *, actor: Actor, now: datetime) ->
         target = max(live, key=lambda p: p.id)
     else:
         closed = [p for p in rows if p.status == "closed"]
+        # SMA-166: its follow-ups come back on the prospect row the company restarts on (only when its close is part of
+        # the close being undone; ``off_ramp_at`` is still set here: reopen() clears it only for company-only off-ramps,
+        # and then recomputes it from the ledger)
+        last = _revivable_lead(db, co.id, co.off_ramp_at)
         if closed:
             target = max(closed, key=lambda r: (r.closed_at or r.updated_at, r.id))
             prospects.reopen(db, target.id, actor=actor, now=now)
+            if last is not None:
+                followups.restore_cancelled(db, lead_id=last.id, reasons=followups.LEAD_CLOSE_REASONS, since=last.closed_at,
+                                            move_to_prospect_id=target.id, actor=actor, now=now)
         else:
             prev = rows[-1] if rows else None
             target = Prospect(
@@ -314,6 +353,10 @@ def _restart_as_new(db: Session, co: Company, *, actor: Actor, now: datetime) ->
             timeline.add_event(db, subject_type="prospect", subject_id=target.id, kind="created", company_id=co.id,
                                body="Reopened: a new prospect cycle starts at New.", data={"source": "reopen"}, actor=actor,
                                occurred_at=now, prospect_id=target.id)
+            # SMA-166: the follow-ups the lead's close cancelled come back on the new prospect (the lead stays closed)
+            if last is not None:
+                followups.restore_cancelled(db, lead_id=last.id, reasons=followups.LEAD_CLOSE_REASONS, since=last.closed_at,
+                                            move_to_prospect_id=target.id, actor=actor, now=now)
     if target.stage != "new":
         prospects.move_stage(db, target.id, "new", actor=actor, note="Reopened", now=now)
 

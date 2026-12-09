@@ -141,6 +141,7 @@ def move_stage(
     stamp = now_or(now)
     prev = ld.stage
     was_closed = ld.closed_at is not None
+    closed_at = ld.closed_at  # SMA-166: the close stamp, read before a reopen clears it
     if was_closed and stage not in TERMINAL_LEAD_STAGES:
         if db.scalar(select(Lead.id).where(Lead.prospect_id == p.id, Lead.closed_at.is_(None), Lead.id != ld.id)) is not None:
             raise DomainError("lead_exists", "This prospect already has an open lead.", 409)
@@ -179,6 +180,9 @@ def move_stage(
         extra["tracked"] = True
     if stage in TERMINAL_LEAD_STAGES:
         followups.cancel_open(db, lead_id=ld.id, reason=f"lead_{stage}", actor=actor, now=stamp)
+    elif was_closed and prev in TERMINAL_LEAD_STAGES:  # SMA-166: closed -> open restores what that close cancelled
+        # any lead_<terminal> reason: closed_at is set on the FIRST terminal move only (Lost then No response keeps lead_lost)
+        followups.restore_cancelled(db, lead_id=ld.id, reasons=followups.LEAD_CLOSE_REASONS, since=closed_at, actor=actor, now=stamp)
     if stage == "won":
         clients.create_from_lead(db, ld.id, actor=actor, now=stamp)
     if new_proposal and ld.proposal_sent_on:

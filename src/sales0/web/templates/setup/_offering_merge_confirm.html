@@ -1,0 +1,32 @@
+{# SMA-139 confirm step. Needs: preview (MergePreview), merge_form (dict: offering_ids, target, new_name, new_group,
+   new_description) - posted again with confirm=1. Nothing has changed yet. #}
+{% set form = merge_form or {} %}
+{% set names = preview.merged_names %}
+{% set deleted = (names[:-1] | join(", ") ~ " and " ~ names[-1]) if names | length > 1 else names[0] %}
+<div id="offering-merge-confirm" class="card card--warn" role="region" aria-labelledby="offering-merge-confirm-title">
+  <div class="card__header"><h3 id="offering-merge-confirm-title">Merge {{ names | join(", ") }} into {{ preview.target_name }}{% if preview.target_new %} <span class="muted">(a new offering in {{ preview.target_group }})</span>{% endif %}</h3></div>
+  <div class="card__body stack stack--tight">
+    <p>This moves to <strong>{{ preview.target_name }}</strong>:</p>
+    <ul class="detail-list" id="offering-merge-counts">
+      <li data-count="enquiries">{{ preview.enquiries }} enquir{{ "y" if preview.enquiries == 1 else "ies" }} <span class="muted">(offering or AI pick{% if preview.ai_picks %}; {{ preview.ai_picks }} by AI pick{% endif %})</span></li>
+      <li data-count="keywords">{{ preview.keywords }} keyword{{ "" if preview.keywords == 1 else "s" }}</li>
+      <li data-count="rules">{{ preview.rules_moved }} triage rule{{ "" if preview.rules_moved == 1 else "s" }}{% if preview.rules_dropped %} <span class="muted">({{ preview.rules_dropped }} duplicate{{ "" if preview.rules_dropped == 1 else "s" }} will be dropped)</span>{% endif %}</li>
+      <li data-count="company_tags">{{ preview.company_tags_moved }} company tag{{ "" if preview.company_tags_moved == 1 else "s" }}{% if preview.company_tags_dropped %} <span class="muted">({{ preview.company_tags_dropped }} duplicate{{ "" if preview.company_tags_dropped == 1 else "s" }} will be dropped)</span>{% endif %}</li>
+      <li data-count="templates">{{ preview.templates }} email template{{ "" if preview.templates == 1 else "s" }}</li>
+      <li data-count="decks">{{ preview.decks }} deck{{ "" if preview.decks == 1 else "s" }}</li>
+    </ul>
+    <p><strong>{{ deleted }} will be deleted. This cannot be undone.</strong></p>
+    <form class="row" method="post" action="/setup/offerings/merge" hx-post="/setup/offerings/merge" hx-target="#offering-list"
+          hx-disabled-elt="find button">
+      {% for oid in form.get("offering_ids", []) %}<input type="hidden" name="offering_ids" value="{{ oid }}">{% endfor %}
+      <input type="hidden" name="target" value="{{ form.get('target', '') }}">
+      <input type="hidden" name="new_name" value="{{ form.get('new_name', '') }}">
+      <input type="hidden" name="new_group" value="{{ form.get('new_group', '') }}">
+      <input type="hidden" name="new_description" value="{{ form.get('new_description', '') }}">
+      <input type="hidden" name="confirm" value="1">
+      <button class="btn btn--danger" type="submit" id="offering-merge-submit">Merge</button>
+      <a class="btn btn--ghost" id="offering-merge-cancel" href="/setup/offerings"
+         hx-get="/setup/offerings" hx-select="#offering-merge-confirm" hx-target="#offering-merge-confirm">Cancel</a>
+    </form>
+  </div>
+</div>

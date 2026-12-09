@@ -21,6 +21,7 @@ from sales0.errors import DomainError
 from sales0.services._common import clip, now_or, not_found
 from sales0.services.crm import timeline
 from sales0.services.crm.actor import SYSTEM, TEAM, Actor
+from sales0.services.crm.stages import TERMINAL_LEAD_STAGES
 from sales0.services.crm.views import DuePanel, FollowUpView
 
 KIND_LABELS = {
@@ -515,6 +516,84 @@ def cancel_open(
     return len(rows)
 
 
+LEAD_CLOSE_REASONS: tuple[str, ...] = tuple(f"lead_{s}" for s in TERMINAL_LEAD_STAGES)  # what a terminal lead move writes
+
+
+def _no_follow_up(db: Session, prospect_id: int | None) -> bool:
+    if prospect_id is None:
+        return False
+    return db.scalar(select(Flag.id).where(Flag.entity_type == "prospect", Flag.entity_id == prospect_id, Flag.kind == "no_follow_up",
+                                           Flag.cleared_at.is_(None)).limit(1)) is not None
+
+
+def restore_cancelled(
+    db: Session, *, prospect_id: int | None = None, lead_id: int | None = None, reasons: tuple[str, ...],
+    since: datetime | None, move_to_prospect_id: int | None = None, move_to_lead_id: int | None = None, actor: Actor = SYSTEM,
+    now: datetime | None = None,
+) -> int:
+    """SMA-166: undo the cancellation a close made, on a reopen. Restores the follow-ups of ONE owner (prospect or
+    lead) that are not done, were cancelled with one of ``reasons`` at or after ``since`` (the close stamp, read by the
+    caller before the reopen clears it). ``move_to_prospect_id`` / ``move_to_lead_id`` (at most one) re-attaches them to
+    that prospect / lead (the old lead stays closed in history). Nothing is restored when the owning or the target
+    prospect is marked ``no_follow_up``. Returns how many."""
+    if (prospect_id is None) == (lead_id is None):
+        raise ValueError("restore_cancelled needs exactly one of prospect_id / lead_id")
+    if move_to_prospect_id is not None and move_to_lead_id is not None:
+        raise ValueError("restore_cancelled takes at most one of move_to_prospect_id / move_to_lead_id")
+    if since is None or not reasons:
+        return 0
+    owner_prospect = prospect_id
+    if lead_id is not None:
+        ld = db.get(Lead, lead_id)
+        owner_prospect = ld.prospect_id if ld else None
+    target_lead_prospect = None
+    if move_to_lead_id is not None:
+        target_lead = db.get(Lead, move_to_lead_id)
+        if target_lead is None:
+            raise ValueError("restore_cancelled: move_to_lead_id is not a lead")
+        target_lead_prospect = target_lead.prospect_id
+    if _no_follow_up(db, owner_prospect) or _no_follow_up(db, move_to_prospect_id) or _no_follow_up(db, target_lead_prospect):
+        return 0
+    col = FollowUp.prospect_id == prospect_id if prospect_id is not None else FollowUp.lead_id == lead_id
+    rows = list(db.scalars(select(FollowUp).where(
+        col, FollowUp.done_at.is_(None), FollowUp.cancelled_at.is_not(None), FollowUp.cancel_reason.in_(reasons),
+        FollowUp.cancelled_at >= since,
+    ).order_by(FollowUp.due_on, FollowUp.id)))
+    if not rows:
+        return 0
+    stamp = now_or(now)
+    by_reason: dict[str, int] = {}
+    for f in rows:
+        by_reason[f.cancel_reason or ""] = by_reason.get(f.cancel_reason or "", 0) + 1
+        f.cancelled_at, f.cancel_reason, f.updated_at = None, None, stamp
+        if move_to_prospect_id is not None:
+            f.prospect_id, f.lead_id = move_to_prospect_id, None
+        elif move_to_lead_id is not None:
+            f.prospect_id, f.lead_id = None, move_to_lead_id
+    db.flush()
+    reason = max(by_reason, key=lambda r: by_reason[r])
+    data = {"restored": True, "count": len(rows), "reason": reason, "follow_up_ids": [f.id for f in rows]}
+    body = f"{len(rows)} follow-up(s) restored (reopened)"
+    if owner_prospect is not None:
+        refresh_next(db, owner_prospect)  # the source owner (it may have lost reminders to a re-attach)
+    if move_to_lead_id is not None:
+        if target_lead_prospect is not None and target_lead_prospect != owner_prospect:
+            refresh_next(db, target_lead_prospect)
+        timeline.add_event(db, subject_type="lead", subject_id=move_to_lead_id, kind="follow_up_added", body=body, data=data,
+                           actor=actor, occurred_at=stamp, prospect_id=target_lead_prospect)
+        return len(rows)
+    target = move_to_prospect_id if move_to_prospect_id is not None else prospect_id
+    if target is not None:
+        if target != owner_prospect:
+            refresh_next(db, target)
+        timeline.add_event(db, subject_type="prospect", subject_id=target, kind="follow_up_added", body=body, data=data,
+                           actor=actor, occurred_at=stamp, prospect_id=target)
+    else:
+        timeline.add_event(db, subject_type="lead", subject_id=lead_id or 0, kind="follow_up_added", body=body, data=data,
+                           actor=actor, occurred_at=stamp, prospect_id=owner_prospect)
+    return len(rows)
+
+
 def for_prospect(db: Session, prospect_id: int, *, today: date | None = None, done_limit: int = 20) -> list[FollowUpView]:
     """Open reminders first (by date), then the most recent done ones."""
     today = today or _today()
@@ -531,7 +610,7 @@ def for_lead(db: Session, lead_id: int, *, today: date | None = None) -> list[Fo
 
 
 __all__ = [
-    "AUTO_KINDS", "CHANNEL_LABELS", "add_custom", "assign", "request_review", "review", "reviews_waiting", "cancel_open", "check_channel", "complete", "complete_up_to", "due_count",
-    "for_lead", "for_prospect", "list_due", "plan", "refresh_next", "schedule_for_contact", "set_planned_channel", "snooze",
+    "AUTO_KINDS", "CHANNEL_LABELS", "LEAD_CLOSE_REASONS", "add_custom", "assign", "request_review", "review", "reviews_waiting", "cancel_open", "check_channel", "complete", "complete_up_to", "due_count",
+    "for_lead", "for_prospect", "list_due", "plan", "refresh_next", "restore_cancelled", "schedule_for_contact", "set_planned_channel", "snooze",
     "stop_drafts", "views_for",
 ]

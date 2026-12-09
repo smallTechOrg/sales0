@@ -306,7 +306,7 @@ Counter meaning (per run and per keyword): `posts_seen` = **scanned** (every par
 `key` str PK, `value` str. Holds `schema_note` and (Phase 1.4) `keywords_seeded_v1`.
 
 ### Foreign-key delete rules and key normalisation (binding)
-- **Offering references** (`enquiries.offering_id`, `enquiries.ai_offering_id`, `offerings.group_id`): `RESTRICT`. `delete_offering` therefore deletes only an unreferenced offering, and deactivates (`active=false`) one still in use.
+- **Offering references** (`enquiries.offering_id`, `enquiries.ai_offering_id`, `offerings.group_id`): `RESTRICT`. `delete_offering` therefore deletes only an unreferenced offering, and deactivates (`active=false`) one still in use. The complete list of what references an offering is: `enquiries.offering_id` / `ai_offering_id` (RESTRICT), `keywords.offering_id` (SET NULL) plus `keywords.group_name` (the name as text), `triage_criteria.offering_id` (SET NULL), `company_offerings.offering_id` (CASCADE, UNIQUE with `company_id`), and `message_templates.offering_id` / `decks.offering_id` (plain integers, no FK). Merging offerings (SMA-139, `capabilities/search-setup.md`) moves all of these to the target, then deletes the sources.
 - **`triage_decisions.enquiry_id`**: `CASCADE`, so decisions are deleted with their enquiry (as with `enquiry_sources` and `enquiry_keyword_hits`).
 - **Run and enquiry links** (`llm_calls.run_id`, `llm_calls.enquiry_id`, `enquiry_sources.first_seen_run_id`, `enquiry_keyword_hits.run_id`): `SET NULL`. `scrape_run_keywords.run_id` is `CASCADE`.
 - **`actor_user_id`** on every table: `SET NULL`.

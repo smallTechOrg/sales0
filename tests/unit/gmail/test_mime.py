@@ -37,12 +37,15 @@ def test_roundtrip_utf8_html_pdf():
     assert back.attachments[0].data == pdf
 
 
-def test_plain_only_golden():
+def test_plain_text_draft_golden():
+    # SMA-170: a text-only draft is sent as multipart/alternative (plain + derived HTML), never text/plain alone.
     raw = build_message(mk()).decode()
     assert "To: a@example.com\r\n" in raw
     assert "Subject: Hi\r\n" in raw
-    assert "Content-Type: text/plain" in raw
-    assert "multipart" not in raw
+    assert "Content-Type: multipart/alternative" in raw
+    assert "Content-Type: text/plain" in raw and "Content-Type: text/html" in raw
+    assert "multipart/mixed" not in raw
+    assert parse_raw(raw.encode()).html_body is None
 
 
 def test_hash_changes_with_any_field():

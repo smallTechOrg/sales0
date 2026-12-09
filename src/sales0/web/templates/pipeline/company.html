@@ -30,17 +30,9 @@
             {% for c in contact_details or co.contacts %}
               {% set role = roles.get(c.id) %}
               <div class="reply-item" id="company-contact-{{ c.id }}"><a class="contact-link" href="/contacts/{{ c.id }}">{{ c.full_name or c.email or "Person" }}</a>
-                {% if role %}<span class="badge" data-role="{{ role }}">{{ role }}</span>{% endif %}
+                {% if role %}<span class="badge" data-role="{{ role }}">{{ role }}</span>{% else %}<span class="muted" data-role="">Role not set</span>{% endif %}
+                <a class="role-edit-link" href="/contacts/{{ c.id }}#contact-roles">Change role</a>
                 <div class="muted">{{ c.email or "" }}{% if c.phone %} · {{ c.phone }}{% endif %}{% if c.title %} · {{ c.title }}{% endif %}{% if c.location %} · <span data-field="location">{{ c.location }}</span>{% endif %}{% if c.linkedin_url and c.linkedin_url.startswith(("http://", "https://")) %} · <a href="{{ c.linkedin_url }}" rel="noopener noreferrer" target="_blank">LinkedIn</a>{% endif %}</div>
-                <form class="inline-form" method="post" action="/companies/{{ life.company_id }}/people/{{ c.id }}/role">
-                  <label class="field__label" for="role-{{ c.id }}">Role at {{ life.name }}</label>
-                  <select class="select" id="role-{{ c.id }}" name="role">
-                    <option value="">Not set</option>
-                    {% for key, label in person_role_labels.items() %}<option value="{{ key }}"{% if role == label %} selected{% endif %}>{{ label }}</option>{% endfor %}
-                  </select>
-                  <input class="input" name="role_other" maxlength="40" placeholder="or type a role" aria-label="Other role"{% if role and role not in person_role_labels.values() %} value="{{ role }}"{% endif %}>
-                  <button class="btn btn--sm" type="submit">Save role</button>
-                </form>
                 {% if c.email_items is defined %}
                   <details class="inline-edit"><summary>Edit e-mail, phone, details</summary>
                     {% with next_url="/companies/%d" % life.company_id, with_notes=False %}{% include "contacts/_editor.html" %}{% endwith %}

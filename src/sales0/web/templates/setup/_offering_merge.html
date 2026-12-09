@@ -1,0 +1,50 @@
+{# SMA-139 Merge offerings card. Needs: offering_groups (list[(group_name, list[OfferingView])]).
+   Optional: merge_form (dict: offering_ids list[str], target, new_name, new_group, new_description) to keep the
+   choices after a plain-form preview, merge_preview (MergePreview) + merge_open (the plain-form confirm step), oob. #}
+{% set form = merge_form or {} %}
+{% set ticked = form.get("offering_ids", []) %}
+{% set ns = namespace(n=0) %}{% for _g, items in offering_groups or [] %}{% set ns.n = ns.n + (items | length) %}{% endfor %}
+<details class="card" id="offering-merge"{% if merge_open %} open{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>
+  <summary class="card__header"><h2>Merge offerings</h2>
+    <span class="muted">Combine duplicates: everything that points to the merged ones moves to the one you keep</span></summary>
+  <div class="card__body stack">
+    {% if ns.n >= 2 %}
+    <form class="stack stack--tight" id="offering-merge-form" method="post" action="/setup/offerings/merge/preview"
+          hx-post="/setup/offerings/merge/preview" hx-target="#offering-merge-confirm" hx-disabled-elt="find button[type=submit]">
+      <fieldset class="stack stack--tight">
+        <legend><strong>1. Tick the offerings to merge</strong> <span class="muted">(two or more)</span></legend>
+        {% for group_name, items in offering_groups %}
+          <h3 class="group-heading">{{ group_name }}</h3>
+          <ul class="item-list">
+            {% for o in items %}
+              <li><label><input type="checkbox" name="offering_ids" value="{{ o.id }}"{% if (o.id | string) in ticked %} checked{% endif %}>
+                {{ o.name }}{% if not o.active %} <span class="muted">(off)</span>{% endif %}
+                <span class="muted">· {{ o.enquiry_count }} enquir{{ "y" if o.enquiry_count == 1 else "ies" }}</span></label></li>
+            {% endfor %}
+          </ul>
+        {% endfor %}
+      </fieldset>
+      <fieldset class="stack stack--tight">
+        <legend><strong>2. Merge into</strong> <span class="muted">(only a ticked offering, or a new one)</span></legend>
+        <ul class="item-list">
+          {% for group_name, items in offering_groups %}{% for o in items %}
+            <li><label><input type="radio" name="target" value="{{ o.id }}"{% if form.get("target") == (o.id | string) %} checked{% endif %}> {{ o.name }}</label></li>
+          {% endfor %}{% endfor %}
+          <li><label><input type="radio" name="target" value="new"{% if form.get("target") == "new" %} checked{% endif %}> A new offering</label></li>
+        </ul>
+        <div class="field"><label class="field__label" for="merge-new-name">New offering name <span class="muted">(only for "A new offering")</span></label>
+          <input class="input" id="merge-new-name" name="new_name" type="text" maxlength="80" value="{{ form.get('new_name', '') }}"></div>
+        <div class="field"><label class="field__label" for="merge-new-group">Group <span class="muted">(blank = the group of the first ticked offering)</span></label>
+          <input class="input" id="merge-new-group" name="new_group" type="text" maxlength="60" list="offering-groups" value="{{ form.get('new_group', '') }}"></div>
+        <div class="field"><label class="field__label" for="merge-new-description">Description <span class="muted">(shown to the AI)</span></label>
+          <textarea class="input" id="merge-new-description" name="new_description" maxlength="500" rows="2">{{ form.get('new_description', '') }}</textarea></div>
+      </fieldset>
+      <div><button class="btn btn--primary" type="submit" id="offering-merge-review">Review merge</button></div>
+    </form>
+    {% if merge_preview %}{% with preview=merge_preview %}{% include "setup/_offering_merge_confirm.html" %}{% endwith %}{% else %}<div id="offering-merge-confirm"></div>{% endif %}
+    {% else %}
+    <div class="empty-state empty-state--compact"><p>Merging needs at least two offerings.</p></div>
+    <div id="offering-merge-confirm"></div>
+    {% endif %}
+  </div>
+</details>
