@@ -7,6 +7,7 @@ is checked for CR/LF/control characters before it reaches an ``EmailMessage``.
 from __future__ import annotations
 
 import hashlib
+import html as _html
 import json
 import re
 from dataclasses import dataclass
@@ -101,6 +102,47 @@ def normalise(
 
 THREAD_HEADERS = ("In-Reply-To", "References")
 
+_BLANK_RUN = re.compile(r"\n(?:[ \t]*\n)+")
+_URL = re.compile(r"https?://[^\s<>\"']+")
+_URL_TRAILING = ".,;:!?)]}"
+
+
+def _autolink(line: str) -> str:
+    """HTML-escape one line and turn every http(s) URL in it into a link (trailing punctuation stays outside).
+
+    URLs are found on the raw text (so ``<``, ``>``, quotes and whitespace end a URL) and every piece, the link
+    included, is escaped. The href is the same escaped text, so ``&`` becomes ``&amp;``.
+    """
+    out: list[str] = []
+    pos = 0
+    for m in _URL.finditer(line):
+        url = m.group(0).rstrip(_URL_TRAILING)
+        if url in ("http://", "https://"):
+            continue
+        out.append(_html.escape(line[pos : m.start()], quote=True))
+        esc = _html.escape(url, quote=True)
+        out.append(f'<a href="{esc}">{esc}</a>')
+        pos = m.start() + len(url)
+    out.append(_html.escape(line[pos:], quote=True))
+    return "".join(out)
+
+
+def text_to_html(text: str) -> str:
+    """The HTML alternative of a plain-text body (SMA-170). Pure and deterministic.
+
+    Blank-line separated blocks become ``<p>``; the lines of a block (a signature) are joined with ``<br>``; every line
+    is escaped and autolinked. No styles, no tracking, no remote content.
+    """
+    norm = _norm_text(text)
+    blocks = [b for b in _BLANK_RUN.split(norm) if b.strip(" \t\n")]
+    paras = ["<p>" + "<br>\n".join(_autolink(line) for line in b.split("\n")) + "</p>" for b in blocks]
+    return "<html><body>" + "\n".join(paras) + "</body></html>"
+
+
+# RFC 2045 §6.7 (spec/capabilities/email-outreach.md): encoded lines MUST NOT exceed 76 characters. policy.SMTP
+# defaults to 78, which the stdlib also uses as the quoted-printable / base64 body line length, so pin 76 here.
+_WIRE_POLICY = policy.SMTP.clone(max_line_length=76)
+
 
 def build_message(content: DraftContent, headers: dict[str, str] | None = None) -> bytes:
     """Render RFC 2822 bytes. Raises ``InvalidMessage`` over Gmail's 25 MB limit.
@@ -108,7 +150,7 @@ def build_message(content: DraftContent, headers: dict[str, str] | None = None) 
     ``headers`` may only carry the threading headers (In-Reply-To / References) of a follow-up: they are NOT part of the
     approval hash (the human approves the words, not the plumbing), are checked for control characters and ignored otherwise.
     """
-    msg = EmailMessage(policy=policy.SMTP)
+    msg = EmailMessage(policy=_WIRE_POLICY)
     msg["To"] = ", ".join(content.to)
     if content.cc:
         msg["Cc"] = ", ".join(content.cc)
@@ -116,9 +158,12 @@ def build_message(content: DraftContent, headers: dict[str, str] | None = None) 
     for name, value in (headers or {}).items():
         if name in THREAD_HEADERS and value and value.strip():
             msg[name] = " ".join(_validate_header_text(name, value).split())
-    msg.set_content(content.text_body + "\n")
-    if content.html_body is not None:
-        msg.add_alternative(content.html_body + "\n", subtype="html")
+    # SMA-170: always plain + HTML alternative, both quoted-printable. QP soft breaks (``=`` CRLF) keep raw lines short
+    # on the wire while the DECODED plain part is the approved text exactly (no break inside a paragraph); the HTML
+    # part makes each paragraph flow to the window width instead of a client's fixed ~78-column plain-text layout.
+    html_body = content.html_body if content.html_body is not None else text_to_html(content.text_body)
+    msg.set_content(content.text_body + "\n", cte="quoted-printable")
+    msg.add_alternative(html_body + "\n", subtype="html", cte="quoted-printable")
     for att in content.attachments:
         maintype, subtype = att.mime.split("/", 1)
         msg.add_attachment(att.data, maintype=maintype, subtype=subtype, filename=att.filename)
@@ -153,12 +198,16 @@ def parse_raw(raw: bytes) -> DraftContent:
             )
         )
     # iter_attachments yields raw bytes for non-text parts via get_content(); text parts are re-encoded.
+    text_body = _norm_text(plain.get_content()) if plain is not None else ""
+    html_body = _norm_text(html.get_content()) if html is not None else None
+    if html_body is not None and plain is not None and html_body == text_to_html(text_body):
+        html_body = None  # derived from the text by build_message: not part of what the human approved
     return DraftContent(
         to=addrs("To"),
         cc=addrs("Cc"),
         subject=str(msg.get("Subject", "")),
-        text_body=_norm_text(plain.get_content()) if plain is not None else "",
-        html_body=_norm_text(html.get_content()) if html is not None else None,
+        text_body=text_body,
+        html_body=html_body,
         attachments=tuple(atts),
     )
 
