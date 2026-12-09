@@ -10,6 +10,7 @@ Closed companies (an off-ramp) are on no board: they stay under Companies with a
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, exists, func, or_, select, true
@@ -299,7 +300,10 @@ def _enquiry_on_board():  # type: ignore[no-untyped-def]
 
 
 def enquiry_board(db: Session, *, q: str | None = None, characteristic_id: int | None = None, priority_filter: str | None = None,
-                  category: str | None = None, per_column: int = 50, offering_id: int | None = None) -> EnquiryBoard:
+                  category: str | None = None, per_column: int = 50, offering_id: int | None = None,
+                  owner: int | Literal["none"] | None = None) -> EnquiryBoard:
+    """``owner`` (SMA-172): a member id keeps the enquiries whose company that member owns; ``"none"`` keeps those
+    whose company has no owner, and those with no company (nobody owns them)."""
     cols: list[EnquiryColumn] = []
     for status in (*ENQUIRY_ACTIVE_STATUSES, *ENQUIRY_CLOSED_STATUSES, *NOT_ON_ENQUIRY_BOARD):
         shown = priority.of_enquiry()  # SMA-60: the company's priority (as on its page), else the enquiry's own
@@ -320,6 +324,10 @@ def enquiry_board(db: Session, *, q: str | None = None, characteristic_id: int |
             from sales0.services.crm import company_offerings
 
             stmt = stmt.where((Enquiry.offering_id == offering_id) | Enquiry.company_id.in_(company_offerings.companies_with(offering_id)))
+        if owner == "none":  # SMA-172
+            stmt = stmt.where(or_(Enquiry.company_id.is_(None), Company.owner_member_id.is_(None)))
+        elif owner is not None:
+            stmt = stmt.where(Company.owner_member_id == owner)
         total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
         if status in NOT_ON_ENQUIRY_BOARD and not total:
             continue  # SMA-138: no column; listed in the collapsed lane only when an enquiry still has that status

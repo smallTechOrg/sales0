@@ -2,7 +2,9 @@
    other board), grouped by the enquiry status; the company name labels each card. Cards drag onto the move strip. #}
 {% from "pipeline/_macros.html" import category_chips, priority_chip, trait_chips with context %}
 {% set any_cards = enquiry_board.columns|sum(attribute="total") %}
-{% if not any_cards %}
+{% if not any_cards and params.owner %}
+  <div class="empty-state" id="pipeline-empty"><p>No enquiries match these filters.</p><a class="btn" href="/pipeline?{{ qs(params, owner=None, page=None) }}">Show every owner</a></div>
+{% elif not any_cards %}
   <div class="empty-state" id="pipeline-empty"><p>No accepted enquiries yet - accept one in Enquiries and it appears here with its status.</p><a class="btn btn--primary" href="/inbox">Open Enquiries</a></div>
 {% else %}
 {% macro ecard(e) %}
