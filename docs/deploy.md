@@ -96,7 +96,7 @@ Set by the image / `deploy.sh` (nothing to do by hand):
 | `SALES0_ATTACHMENTS_BUCKET=sales0-files` | env (`deploy.sh`) | **where deck PDFs (email attachments) live**: object `decks/<sha256>.pdf`, read with the runtime service account's (`sales0-run@`) Application Default Credentials (no key file). Required in hosted mode: without it deck upload / approve / send refuse with `attachments_not_configured` instead of silently writing to `/tmp` |
 | `SALES0_AUTO_MIGRATE=true` | image | create database + `alembic upgrade head` at boot |
 | `SALES0_DB_HOST=10.110.112.7`, `SALES0_DB_NAME=sales0`, `SALES0_DB_USER=sales0_app`, `SALES0_DB_SSLMODE=require` | env | PostgreSQL connection (pool 2 + 2 overflow, recycled every 5 min) |
-| `SALES0_PUBLIC_URL` | env | https URL of the service (the old name `SALES0_PUBLIC_BASE_URL` is still read as a fallback for one release) |
+| `SALES0_PUBLIC_URL` | env | https URL of the service |
 | `SALES0_VERSION` | env (`deploy.sh`: the checked-out commit, `git rev-parse --short=7 HEAD`; override with `VERSION=`) | reported by `GET /health` |
 | `SALES0_GOOGLE_CLIENT_SECRET_PATH=/secrets/google/google_client_secret.json` | env | where the secret is mounted |
 | `SALES0_DB_PASSWORD` | secret `sales0-db-password` | role password |

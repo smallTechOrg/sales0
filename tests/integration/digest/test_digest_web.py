@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from sales0.clock import utcnow
+from sales0.config import reset_settings
 from sales0.llm import set_llm_client
 from sales0.services import digest as dg
 from sales0.web.app import create_app
@@ -21,7 +22,10 @@ SCRIPT = "<script>alert(1)</script>"
 
 
 @pytest.fixture
-def fake_llm() -> FakeLLMClient:
+def fake_llm(monkeypatch: pytest.MonkeyPatch) -> FakeLLMClient:
+    # The summary is skipped without a router0 key, so set a fake one: the fake client answers, nothing is sent.
+    monkeypatch.setenv("SALES0_LLM_API_KEY", "r0-sk-test")
+    reset_settings()
     fake = FakeLLMClient(responder=lambda req: {"lines": ["Quiet day."]})
     set_llm_client(fake)
     return fake

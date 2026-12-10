@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import AliasChoices, Field, SecretStr, ValidationInfo, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
@@ -138,9 +138,8 @@ class Settings(BaseSettings):
     # decks are files under <data_dir>/decks/.
     attachments_bucket: str | None = None
     # Only for a non-loopback deployment (e.g. https://sales.example.com); locally the OAuth
-    # redirect URI is built from the request's own loopback host and port. The old name SALES0_PUBLIC_BASE_URL is read
-    # as a fallback for one release (agent standard: <APP>_PUBLIC_URL); drop it once every deploy sets the new name.
-    public_url: str | None = Field(None, validation_alias=AliasChoices("SALES0_PUBLIC_URL", "SALES0_PUBLIC_BASE_URL"))
+    # redirect URI is built from the request's own loopback host and port.
+    public_url: str | None = None
     # The deployed commit (short SHA), set by the deploy; GET /health reports it. "dev" when unset.
     version: str = "dev"
     # Extra Host names this server answers to (comma separated, port-agnostic) once logins are enabled, on top of
