@@ -61,6 +61,22 @@ def test_health_reports_the_head_revision_and_config_presence(client: TestClient
     assert resp.headers["x-request-id"]
 
 
+def test_standard_health_probe(client: TestClient) -> None:
+    resp = client.get("/health")
+    assert resp.status_code == 200 and resp.json() == {"status": "ok", "version": "dev"}  # SALES0_VERSION unset
+
+
+def test_standard_health_probe_says_error_when_the_database_is_down(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sales0.web.routes import health
+
+    def broken() -> object:
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(health, "get_engine", broken)
+    resp = client.get("/health")
+    assert resp.status_code == 503 and resp.json() == {"status": "error", "version": "dev"}
+
+
 def test_baseline_migration_creates_and_seeds_app_meta(db_url: str) -> None:
     with session_scope() as db:
         row = db.get(AppMeta, "schema_note")

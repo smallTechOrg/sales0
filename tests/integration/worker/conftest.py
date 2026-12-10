@@ -31,7 +31,7 @@ def hosted_env(monkeypatch: pytest.MonkeyPatch) -> FakeZer0:
         "SALES0_MODE": "hosted",
         "SALES0_WORKER_TOKEN": TOKEN,
         "SALES0_SECRET_KEY": "s" * 32,
-        "SALES0_PUBLIC_BASE_URL": "https://sales0.example.test",
+        "SALES0_PUBLIC_URL": "https://sales0.example.test",
         "SALES0_SAFETY_COOLDOWN_MIN": "60",
         "SALES0_SAFETY_COOLDOWN_CHECKPOINT_MIN": "15",
     }.items():

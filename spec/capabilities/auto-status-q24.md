@@ -35,7 +35,7 @@ meeting time for Meeting scheduled. Each card also has a Move... button (same po
 Hosted mode has no timer, so the laptop worker asks `POST /api/worker/replies/check` every
 `SALES0_WORKER_REPLY_CHECK_MINUTES` (default 10); the hosted app throttles to the same interval.
 
-## Health (`/health`) and Analytics (`/metrics/analytics`)
+## Health (`/status`, was `/health`) and Analytics (`/metrics/analytics`)
 * Health: replies (per member Gmail state), laptop worker, LinkedIn session, AI key and spend, runs, sheet sync,
   automatic status, database schema - each with what to do.
 * Analytics: funnel (in pipeline -> contacted -> lead -> client), time in stage (median / average days), close

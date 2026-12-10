@@ -58,7 +58,7 @@
     <div class="banner banner--alert" id="ai-down-banner" role="alert">
       <p class="banner__text"><strong>{{ shell.ai.label }}: {{ shell.ai.reason }}.</strong> {{ shell.ai.fix }}
         AI reading, research and drafting are paused; everything else works and forms can be filled in by hand.
-        <a href="/health">Health</a></p>
+        <a href="/status">Health</a></p>
       {% if shell.ai_missed %}<ul class="banner__list" id="ai-missed">{% for m in shell.ai_missed %}<li>Not done: <a href="{{ m.href }}">{{ m.text }}</a></li>{% endfor %}</ul>{% endif %}
     </div>
   {% elif shell and shell.ai_missed %}

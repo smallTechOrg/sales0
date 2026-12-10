@@ -28,7 +28,7 @@ Protects the whole app behind one shared team password so it can run on a VPS. T
 - **Session value** = `crypto.sign("v1:<issued_at>:<password fingerprint>", purpose="session")` using `SALES0_SECRET_KEY` (so cookies survive restarts when the key is set; with the generated dev key they survive as long as `data/secret.key` does). Valid when the signature verifies, the age is below `session_days`, and the fingerprint equals the current password's (changing the password logs everyone out).
 - **Comparison** is constant-time (`hmac.compare_digest` on SHA-256 digests). The password is never logged (`http_request` logs form FIELD NAMES only), never echoed, never in a URL.
 - **Throttle:** `SALES0_LOGIN_MAX_ATTEMPTS` (5) failures within 60 s from one client IP (`request.client.host`; `X-Forwarded-For` is not trusted) → `429` with "Too many attempts - try again in N seconds" for `SALES0_LOGIN_LOCKOUT_S` (60), even for a correct password during the lockout. A success resets the counter. The throttle is in memory (a restart clears it).
-- **CSRF stays as built:** the Origin/Referer same-origin check on every unsafe method, now also accepting the origin of `SALES0_PUBLIC_BASE_URL`. The session cookie is SameSite=Lax. `/login` and `/logout` pass the same check. No per-form token is added (Assumed).
+- **CSRF stays as built:** the Origin/Referer same-origin check on every unsafe method, now also accepting the origin of `SALES0_PUBLIC_URL`. The session cookie is SameSite=Lax. `/login` and `/logout` pass the same check. No per-form token is added (Assumed).
 - **Logout** (`POST /logout`) clears the cookie and `303 /login`. The acting-as cookie is untouched.
 
 ## Success Criteria

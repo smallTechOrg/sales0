@@ -169,7 +169,7 @@ def setup_page(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
         {
             "session": session,
             "worker": hosted_worker(db),
-            "public_url": get_settings().public_base_url,
+            "public_url": get_settings().public_url,
             **_accounts_ctx(db),
             **_keywords_ctx(db),
             "caps": _safety_caps(session),
@@ -484,7 +484,7 @@ def worker_card(request: Request, db: Session = Depends(get_db)) -> HTMLResponse
         raise DomainError("not_found", "That item no longer exists - refresh the page.", 404)
     session = session_service.session_status(db)
     return HTMLResponse(
-        render_html(request, "setup/_worker_card.html", {"worker": worker, "session": session, "public_url": get_settings().public_base_url})
+        render_html(request, "setup/_worker_card.html", {"worker": worker, "session": session, "public_url": get_settings().public_url})
     )
 
 

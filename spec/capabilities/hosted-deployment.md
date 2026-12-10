@@ -7,7 +7,7 @@ The same app runs as a shared team service on Cloud Run with its data in Postgre
 ## Inputs
 | Input | Type | Source | Required |
 |---|---|---|---|
-| `SALES0_MODE=hosted`, `SALES0_WORKER_TOKEN`, `SALES0_SECRET_KEY`, https `SALES0_PUBLIC_BASE_URL`, a login | env | Cloud Run env + Secret Manager | Yes (boot refuses otherwise) |
+| `SALES0_MODE=hosted`, `SALES0_WORKER_TOKEN`, `SALES0_SECRET_KEY`, https `SALES0_PUBLIC_URL`, a login | env | Cloud Run env + Secret Manager | Yes (boot refuses otherwise) |
 | `SALES0_DB_HOST/PORT/NAME/USER/PASSWORD/SSLMODE` or `SALES0_DATABASE_URL` | env | Cloud Run | Yes (PostgreSQL) |
 | `SALES0_AUTO_MIGRATE=true` | env | image | create the database if missing + `alembic upgrade head` at boot under an advisory lock |
 | `SALES0_WORKER_SERVER_URL`, `SALES0_WORKER_TOKEN`, `SALES0_WORKER_*` | env | the laptop's `.env` | for `sales0 worker` |

@@ -45,7 +45,7 @@ def mcp(db_url: str, monkeypatch: pytest.MonkeyPatch, fake: FakeZer0) -> Iterato
     monkeypatch.setenv("SALES0_MCP_TOKEN", TOKEN)
     monkeypatch.setenv("SALES0_ZER0_ISSUER", ISSUER)
     monkeypatch.setenv("SALES0_ZER0_TENANT", TENANT)
-    monkeypatch.setenv("SALES0_PUBLIC_BASE_URL", BASE)
+    monkeypatch.setenv("SALES0_PUBLIC_URL", BASE)
     reset_settings()
     set_llm_client(FakeLLMClient(responder=lambda req: dict(DRAFT)))
     from sales0.web.app import create_app

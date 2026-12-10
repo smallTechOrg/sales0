@@ -76,7 +76,7 @@ def test_non_loopback_hosts_are_refused_with_a_clear_message(host: str) -> None:
     assert exc.value.code == "oauth_host_not_allowed" and "localhost or 127.0.0.1" in exc.value.message
 
 
-def test_public_base_url_overrides_the_loopback_rule(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SALES0_PUBLIC_BASE_URL", "https://sales.example.com/")
+def test_public_url_overrides_the_loopback_rule(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SALES0_PUBLIC_URL", "https://sales.example.com/")
     reset_settings()
     assert oauth.redirect_uri_for("http", "anything", 1) == "https://sales.example.com/oauth/google/callback"

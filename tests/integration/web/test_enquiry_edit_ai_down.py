@@ -105,7 +105,7 @@ def test_missed_work_is_listed_in_the_ai_down_banner_and_on_health(web: TestClie
     health.note_failure("bad_response", CREDITS, "triage")
     page = unescape(web.get("/pipeline").text)
     assert 'id="ai-down-banner"' in page and 'id="ai-missed"' in page and "not read by the AI" in page
-    hp = unescape(web.get("/health").text)
+    hp = unescape(web.get("/status").text)
     assert "Not done: 1 enquiry not read by the AI" in hp
 
 

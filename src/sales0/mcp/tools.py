@@ -6,7 +6,7 @@ when the caller passes ``include_contact_details: true`` (default false); free t
 addresses and phone numbers masked otherwise. Outreach e-mails are metadata only (subject, state, dates, sender name).
 No read tool declares ``audience`` / ``conversation`` / ``asker_slack_id``, so Zer0 injects nothing: the answers are
 the same for every asker. Every company / person / follow-up / e-mail carries an absolute ``url`` into the web app when
-``SALES0_PUBLIC_BASE_URL`` is set (see docs/mcp.md).
+``SALES0_PUBLIC_URL`` is set (see docs/mcp.md).
 """
 
 from __future__ import annotations
@@ -77,6 +77,7 @@ def _flag(args: dict[str, Any], key: str) -> bool:
 
 
 def _day(args: dict[str, Any], key: str) -> date | None:
+    """A single calendar day (YYYY-MM-DD), e.g. a write tool's new due date."""
     value = _opt_str(args, key)
     if value is None:
         return None
@@ -86,21 +87,43 @@ def _day(args: dict[str, Any], key: str) -> date | None:
         raise ToolError(f"{key} must be a date like 2026-01-31") from None
 
 
-def _days(args: dict[str, Any], first: str = "date_from", last: str = "date_to") -> tuple[date | None, date | None]:
-    start, end = _day(args, first), _day(args, last)
-    if start and end and start > end:
-        raise ToolError(f"{first} must not be after {last}")
-    return start, end
+def _day_start(d: date) -> datetime:
+    """Midnight at the start of day ``d`` in the team's time zone, in UTC."""
+    return ensure_utc(datetime.combine(d, time.min, tzinfo=get_settings().tz))
 
 
-def _instants(start: date | None, end: date | None) -> tuple[datetime | None, datetime | None]:
-    """The inclusive local-day range as [since, until) instants in UTC."""
-    tz = get_settings().tz
+def _instant(args: dict[str, Any], key: str) -> datetime | None:
+    """An ISO 8601 date (midnight, team time zone) or date-time (no offset = team time zone) as a UTC instant."""
+    value = _opt_str(args, key)
+    if value is None:
+        return None
+    try:
+        if len(value) == 10:
+            return _day_start(date.fromisoformat(value))
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        raise ToolError(f"{key} must be an ISO 8601 date or date-time, like 2026-01-31 or 2026-01-31T09:00:00+05:30") from None
+    return ensure_utc(moment if moment.tzinfo else moment.replace(tzinfo=get_settings().tz))
 
-    def at(d: date) -> datetime:
-        return ensure_utc(datetime.combine(d, time.min, tzinfo=tz))
 
-    return (at(start) if start else None, at(end + timedelta(days=1)) if end else None)
+# Date filters renamed for the agent standard (SMA-121). A caller still sending an old name gets an error naming the new
+# one (web/routes/mcp.py) instead of an unfiltered answer.
+RENAMED_ARGS = {"date_from": "from", "date_to": "to", "due_from": "from", "due_to": "to"}
+
+
+def renamed_args_error(args: dict[str, Any], allowed: set[str]) -> str | None:
+    old = [k for k, new in RENAMED_ARGS.items() if k in args and new in allowed and k not in allowed]
+    if not old:
+        return None
+    return "renamed arguments: " + ", ".join(f"{k} -> {RENAMED_ARGS[k]}" for k in old) + " (ISO date or date-time; `to` is exclusive)"
+
+
+def _range(args: dict[str, Any]) -> tuple[datetime | None, datetime | None]:
+    """The ``from`` (inclusive) / ``to`` (exclusive) filter as UTC instants (agent standard: ``to`` is exclusive)."""
+    since, until = _instant(args, "from"), _instant(args, "to")
+    if since and until and since >= until:
+        raise ToolError("from must be before to (to is exclusive: for 'up to and including 31 Jan' pass to=<1 Feb>)")
+    return since, until
 
 
 def _owner(db: Session, args: dict[str, Any], key: str = "owner") -> int | None:
@@ -139,8 +162,8 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def _url(path: str | None) -> str | None:
-    """Absolute link into the web app, or None when SALES0_PUBLIC_BASE_URL is not configured."""
-    base = (get_settings().public_base_url or "").rstrip("/")
+    """Absolute link into the web app, or None when SALES0_PUBLIC_URL is not configured."""
+    base = (get_settings().public_url or "").rstrip("/")
     return f"{base}{path}" if base and path else None
 
 
@@ -186,7 +209,7 @@ def list_pipeline(db: Session, args: dict[str, Any]) -> dict[str, Any]:
         raise ToolError("kind must be 'prospects' or 'leads'")
     stage = _choice(args, "stage", PROSPECT_STAGES if kind == "prospects" else LEAD_STAGES)
     limit = _limit(args)
-    since, until = _instants(*_days(args))
+    since, until = _range(args)
     board = pipeline.board(
         db, kind=kind, q=_opt_str(args, "q"), per_column=limit, priority_filter=_choice(args, "priority", PRIORITIES),
         source=_choice(args, "source", PROSPECT_SOURCES), owner_member_id=_owner(db, args), since=since, until=until,
@@ -216,20 +239,27 @@ def list_pipeline(db: Session, args: dict[str, Any]) -> dict[str, Any]:
                     "outcome_note": _clip(c.outcome_note), "flags": [f.kind for f in c.flags],
                 }
             cards.append(_linked(card, _company_path(c.company_id)))
-        columns.append({"stage": col.stage, "label": col.label, "total": col.total, "shown": len(cards), "cards": cards})
-    return _linked({"kind": kind, "columns": columns}, f"/pipeline?tab={kind}")
+        columns.append({"stage": col.stage, "label": col.label, "total": col.total, "shown": len(cards),
+                        "truncated": col.total > len(cards), "cards": cards})
+    return _linked({
+        "kind": kind, "total": sum(c["total"] for c in columns), "truncated": any(c["truncated"] for c in columns),
+        "columns": columns,
+    }, f"/pipeline?tab={kind}")
 
 
 def due_follow_ups(db: Session, args: dict[str, Any]) -> dict[str, Any]:
     limit = _limit(args)
-    start, end = _days(args, "due_from", "due_to")
+    since, until = _range(args)
     panel = followups.list_due(db, member_id=_owner(db, args))
 
     def kept(rows: list[Any]) -> list[Any]:
-        return [f for f in rows if (start is None or f.due_on >= start) and (end is None or f.due_on <= end)]
+        # a follow-up is due for a whole day: kept when that day overlaps [from, to)
+        return [f for f in rows if (since is None or _day_start(f.due_on + timedelta(days=1)) > since)
+                and (until is None or _day_start(f.due_on) < until)]
 
     overdue, due_today = kept(panel.overdue), kept(panel.due_today)
     return {
+        "total": len(overdue) + len(due_today), "truncated": len(overdue) > limit or len(due_today) > limit,
         "overdue_total": len(overdue), "due_today_total": len(due_today),
         "overdue": [_follow_up(f) for f in overdue[:limit]],
         "due_today": [_follow_up(f) for f in due_today[:limit]],
@@ -238,13 +268,14 @@ def due_follow_ups(db: Session, args: dict[str, Any]) -> dict[str, Any]:
 
 def search_companies(db: Session, args: dict[str, Any]) -> dict[str, Any]:
     limit = _limit(args)
-    since, until = _instants(*_days(args))
+    since, until = _range(args)
     page = companies.list_companies(
         db, q=_opt_str(args, "q"), page_size=limit, stage=_choice(args, "stage", COMPANY_STAGES),
         owner_member_id=_owner(db, args), priority_filter=_choice(args, "priority", PRIORITIES), since=since, until=until,
     )
     return _linked({
         "total": page.total,
+        "truncated": page.total > len(page.items),
         "companies": [
             _linked({
                 "id": c.id, "name": c.name, "website": c.website, "city": c.city, "stage": c.stage, "status": c.sub_status,
@@ -377,7 +408,7 @@ def company_details(db: Session, args: dict[str, Any]) -> dict[str, Any]:
 def outreach_status(db: Session, args: dict[str, Any]) -> dict[str, Any]:
     limit = _limit(args)
     private = _flag(args, "include_contact_details")
-    since, until = _instants(*_days(args))
+    since, until = _range(args)
     buckets = overview.status_overview(db, member_id=_owner(db, args), since=since, until=until, limit=limit)
 
     def row(m: overview.OutboxRow) -> dict[str, Any]:
@@ -392,8 +423,10 @@ def outreach_status(db: Session, args: dict[str, Any]) -> dict[str, Any]:
             out["company_url"] = url
         return _linked(out, f"/outreach/messages/{m.id}")
 
-    result: dict[str, Any] = {name: {"total": b.total, "shown": len(b.items), "emails": [row(m) for m in b.items]}
+    result: dict[str, Any] = {name: {"total": b.total, "shown": len(b.items), "truncated": b.total > len(b.items),
+                                     "emails": [row(m) for m in b.items]}
                               for name, b in buckets.items()}
+    result["truncated"] = any(b.total > len(b.items) for b in buckets.values())  # the buckets overlap: no grand total
     result["contact_details_included"] = private
     return _linked(result, "/outreach")
 
@@ -419,8 +452,13 @@ _CONTACT_DETAILS = {
 _LINKS = " Results include `url` links into the sales0 web app: show them so people can open the record."
 
 
-def _date(what: str) -> dict[str, Any]:
-    return {"type": "string", "format": "date", "description": f"Optional, YYYY-MM-DD, inclusive: {what}."}
+def _from(what: str) -> dict[str, Any]:
+    return {"type": "string", "description": f"Optional, ISO 8601 date (YYYY-MM-DD) or date-time, inclusive: {what} on or after it."}
+
+
+def _to(what: str) -> dict[str, Any]:
+    return {"type": "string", "description": f"Optional, ISO 8601 date (YYYY-MM-DD) or date-time, EXCLUSIVE: {what} before it "
+                                              "(for 'up to and including 31 Jan' pass the 1 Feb date)."}
 
 
 TOOLS: list[Tool] = [
@@ -445,8 +483,7 @@ TOOLS: list[Tool] = [
             "stage": {"type": "string", "description": "Optional: only this stage (use pipeline_summary to see stage names)."},
             "q": _Q, "priority": _PRIORITY, "owner": _OWNER,
             "source": {"type": "string", "enum": list(PROSPECT_SOURCES), "description": "Optional: how the prospect came in."},
-            "date_from": _date("prospects added / leads opened on or after this day"),
-            "date_to": _date("prospects added / leads opened on or before this day"),
+            "from": _from("prospects added / leads opened"), "to": _to("prospects added / leads opened"),
             "limit": _LIMIT}, "additionalProperties": False},
         list_pipeline,
     ),
@@ -458,7 +495,7 @@ TOOLS: list[Tool] = [
         "earlier), not future ones. Read-only; does not send anything and never shows e-mail text." + _LINKS,
         {"type": "object", "properties": {
             "owner": {"type": "string", "description": "Optional: a team member's name; keeps the follow-ups assigned to them or to nobody yet."},
-            "due_from": _date("due on or after this day"), "due_to": _date("due on or before this day"),
+            "from": _from("follow-ups due"), "to": _to("follow-ups due"),
             "limit": _LIMIT}, "additionalProperties": False},
         due_follow_ups,
     ),
@@ -472,7 +509,7 @@ TOOLS: list[Tool] = [
             "q": _Q,
             "stage": {"type": "string", "enum": list(COMPANY_STAGES), "description": "Optional: only companies at this stage (client = customer)."},
             "priority": _PRIORITY, "owner": _OWNER,
-            "date_from": _date("companies added on or after this day"), "date_to": _date("companies added on or before this day"),
+            "from": _from("companies added"), "to": _to("companies added"),
             "limit": _LIMIT}, "additionalProperties": False},
         search_companies,
     ),
@@ -501,8 +538,8 @@ TOOLS: list[Tool] = [
         "only with include_contact_details=true. Read-only: it cannot approve or send." + _LINKS,
         {"type": "object", "properties": {
             "owner": {"type": "string", "description": "Optional: only this team member's e-mails (their name)."},
-            "date_from": _date("drafts created / e-mails sent / replies received on or after this day"),
-            "date_to": _date("drafts created / e-mails sent / replies received on or before this day"),
+            "from": _from("drafts created / e-mails sent / replies received"),
+            "to": _to("drafts created / e-mails sent / replies received"),
             "include_contact_details": _CONTACT_DETAILS,
             "limit": _LIMIT}, "additionalProperties": False},
         outreach_status,

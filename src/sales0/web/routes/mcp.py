@@ -30,7 +30,7 @@ from sales0.errors import DomainError
 from sales0.integrations import zer0
 from sales0.logging import get_logger
 from sales0.mcp.tools import TOOLS as READ_TOOLS
-from sales0.mcp.tools import Tool, ToolError
+from sales0.mcp.tools import Tool, ToolError, renamed_args_error
 from sales0.mcp.write_tools import WRITE_TOOLS, audit_ids
 from sales0.services.team.zer0_login import existing_member_for_identity
 
@@ -131,6 +131,8 @@ def _call_tool(params: dict[str, Any], identity_header: str | None = None, setti
     if not isinstance(args, dict):
         return _tool_result({"error": "arguments must be an object"}, is_error=True)
     allowed = set(tool.input_schema.get("properties", {}))
+    if renamed := renamed_args_error(args, allowed):
+        return _tool_result({"error": renamed}, is_error=True)
     # Zer0 may inject audience/conversation/asker_slack_id only into tools that declare them; ignore stray ones.
     args = {k: v for k, v in args.items() if k in allowed}
     identity: zer0.Identity | None = None

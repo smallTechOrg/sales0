@@ -8,7 +8,7 @@ starts sales0's OWN session (its cookie, lifetime and logout). Only active when 
 _CLIENT_SECRET and _TENANT are all set; otherwise both paths answer 404.
 
 The redirect URI is built from the Host the browser is on (already checked against SALES0_ALLOWED_HOSTS /
-SALES0_PUBLIC_BASE_URL by the auth middleware): https for any public name, the request's own scheme on loopback.
+SALES0_PUBLIC_URL by the auth middleware): https for any public name, the request's own scheme on loopback.
 So https://sales0.smalltech.in/auth/zer0/callback when the app is opened there; register it in Zer0 exactly.
 """
 

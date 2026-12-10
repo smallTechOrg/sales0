@@ -34,7 +34,7 @@ def make_client(
 ) -> Iterator[Callable[..., TestClient]]:
     clients: list[TestClient] = []
 
-    def make(secret: dict, *, public_base_url: str | None = None, base_url: str = LOCAL) -> TestClient:
+    def make(secret: dict, *, public_url: str | None = None, base_url: str = LOCAL) -> TestClient:
         path = tmp_path / "client_secret.json"
         path.write_text(json.dumps(secret))
         monkeypatch.setenv("SALES0_GOOGLE_CLIENT_SECRET_PATH", str(path))
@@ -42,8 +42,8 @@ def make_client(
         monkeypatch.setenv("SALES0_SECRET_KEY", "test-secret-key-0123456789abcdef")
         for key, value in fake_google.env().items():
             monkeypatch.setenv(key, value)
-        if public_base_url:
-            monkeypatch.setenv("SALES0_PUBLIC_BASE_URL", public_base_url)
+        if public_url:
+            monkeypatch.setenv("SALES0_PUBLIC_URL", public_url)
             monkeypatch.setenv("SALES0_COOKIE_SECURE", "false")  # the https public URL would mark cookies Secure; this client speaks http
         reset_settings()
         c = TestClient(create_app(), base_url=base_url)
@@ -80,12 +80,12 @@ def test_desktop_client_uses_loopback_redirect(make_client: Callable[..., TestCl
     assert f"Gmail connected as {ADMIN}" in page
 
 
-def test_web_client_with_public_base_url_completes(
+def test_web_client_with_public_url_completes(
     make_client: Callable[..., TestClient], fake_google: FakeGoogle
 ) -> None:
     c = make_client(
         {"web": {"client_id": "cid", "client_secret": "cs", "redirect_uris": [PUBLIC + CALLBACK]}},
-        public_base_url=PUBLIC,
+        public_url=PUBLIC,
     )
     uri, page = _flow(c)
     assert uri == PUBLIC + CALLBACK
@@ -94,7 +94,7 @@ def test_web_client_with_public_base_url_completes(
 
 
 def test_web_client_without_redirect_list_is_not_pre_validated(make_client: Callable[..., TestClient]) -> None:
-    c = make_client({"web": {"client_id": "cid", "client_secret": "cs"}}, public_base_url=PUBLIC)
+    c = make_client({"web": {"client_id": "cid", "client_secret": "cs"}}, public_url=PUBLIC)
     uri, _ = _flow(c)
     assert uri == PUBLIC + CALLBACK
 
@@ -102,7 +102,7 @@ def test_web_client_without_redirect_list_is_not_pre_validated(make_client: Call
 def test_web_client_redirect_not_registered_names_the_exact_uri(make_client: Callable[..., TestClient]) -> None:
     c = make_client(
         {"web": {"client_id": "cid", "client_secret": "cs", "redirect_uris": ["https://other.example/x"]}},
-        public_base_url=PUBLIC,
+        public_url=PUBLIC,
     )
     assert c.post("/team/gmail/connect", follow_redirects=False).headers["location"] == "/team"
     page = c.get("/team").text
@@ -117,14 +117,14 @@ def test_web_client_on_loopback_must_list_that_exact_port(make_client: Callable[
 
 
 def test_desktop_client_with_public_url_is_refused_with_advice(make_client: Callable[..., TestClient]) -> None:
-    c = make_client({"installed": {"client_id": "cid", "client_secret": "cs"}}, public_base_url=PUBLIC)
+    c = make_client({"installed": {"client_id": "cid", "client_secret": "cs"}}, public_url=PUBLIC)
     c.post("/team/gmail/connect", follow_redirects=False)
     page = c.get("/team").text
     assert "Desktop app client" in page and "Web application" in page
 
 
 def test_team_page_shows_the_exact_redirect_uri_to_register(make_client: Callable[..., TestClient]) -> None:
-    c = make_client({"web": {"client_id": "cid", "client_secret": "cs"}}, public_base_url=PUBLIC)
+    c = make_client({"web": {"client_id": "cid", "client_secret": "cs"}}, public_url=PUBLIC)
     page = c.get("/team").text
     assert 'id="gmail-redirect-hint"' in page and PUBLIC + CALLBACK in page
 

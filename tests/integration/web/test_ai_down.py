@@ -104,7 +104,7 @@ def test_banner_and_health_page_say_the_ai_is_down(keyed: None) -> None:
     with _app(FakeLLMClient(responder=lambda r: {})) as c:
         page = unescape(c.get("/pipeline").text)
         assert 'id="ai-down-banner"' in page and "out of credits" in page
-        hp = unescape(c.get("/health").text)
+        hp = unescape(c.get("/status").text)
         assert "out of credits" in hp and 'id="health-check-ai"' in hp
     health.reset()
     with _app(FakeLLMClient(responder=lambda r: {})) as c:
@@ -159,7 +159,7 @@ def test_form_rejects_bad_values(keyed: None) -> None:
 
 def test_check_ai_now_button(nokey: None) -> None:
     with TestClient(create_app()) as c:
-        r = c.post("/health/ai-check", follow_redirects=True)
+        r = c.post("/status/ai-check", follow_redirects=True)
         assert r.status_code == 200 and "no router0 key is set" in unescape(r.text)
     with session_scope() as db:
         assert db.scalar(select(LlmCall.feature).where(LlmCall.feature == "ping")) == "ping"

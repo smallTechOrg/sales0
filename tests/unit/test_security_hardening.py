@@ -47,22 +47,22 @@ def test_cookie_secure_forced_true_and_false() -> None:
 
 
 def test_cookie_secure_auto_follows_the_request_scheme() -> None:
-    s = _settings(cookie_secure="auto", public_base_url=None, trusted_proxies="")
+    s = _settings(cookie_secure="auto", public_url=None, trusted_proxies="")
     assert cookies.cookie_secure(_request(), s) is False
     assert cookies.cookie_secure(_request(scheme="https"), s) is True
 
 
 def test_cookie_secure_auto_trusts_x_forwarded_proto_only_from_a_trusted_proxy() -> None:
-    s = _settings(cookie_secure="auto", public_base_url=None, trusted_proxies="10.0.0.0/24")
+    s = _settings(cookie_secure="auto", public_url=None, trusted_proxies="10.0.0.0/24")
     assert cookies.cookie_secure(_request({"X-Forwarded-Proto": "https"}, peer="10.0.0.2"), s) is True
     assert cookies.cookie_secure(_request({"X-Forwarded-Proto": "http"}, peer="10.0.0.2"), s) is False
     assert cookies.cookie_secure(_request({"X-Forwarded-Proto": "https"}, peer="9.9.9.9"), s) is False  # spoofable: ignored
-    no_proxy = _settings(cookie_secure="auto", public_base_url=None, trusted_proxies="")
+    no_proxy = _settings(cookie_secure="auto", public_url=None, trusted_proxies="")
     assert cookies.cookie_secure(_request({"X-Forwarded-Proto": "https"}, peer="10.0.0.2"), no_proxy) is False
 
 
-def test_cookie_secure_auto_uses_an_https_public_base_url() -> None:
-    s = _settings(cookie_secure="auto", public_base_url="https://sales.example.com", trusted_proxies="")
+def test_cookie_secure_auto_uses_an_https_public_url() -> None:
+    s = _settings(cookie_secure="auto", public_url="https://sales.example.com", trusted_proxies="")
     assert cookies.cookie_secure(_request(), s) is True
 
 

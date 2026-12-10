@@ -37,7 +37,7 @@ def test_cookie_attributes_and_expiry() -> None:
 
 def test_cookie_secure_on_https_public_url() -> None:
     response = Response()
-    auth.set_session_cookie(response, _settings(public_base_url="https://crm.example.com"), "x", T0 + timedelta(days=1), T0)
+    auth.set_session_cookie(response, _settings(public_url="https://crm.example.com"), "x", T0 + timedelta(days=1), T0)
     assert "; secure" in response.headers["set-cookie"].lower()
 
 

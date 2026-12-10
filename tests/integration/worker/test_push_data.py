@@ -31,8 +31,8 @@ def build_source(path: Path) -> None:
     engine = build_engine(url)
     with engine.begin() as c:
         c.execute(insert(T["team_members"]), [
-            {"id": 7, "name": "Ops", "email": "Ops@Example.test", "password_hash": "$argon2id$SECRET"},
-            {"id": 8, "name": "Gone", "email": "gone@example.test", "password_hash": None},
+            {"id": 7, "name": "Ops", "email": "Ops@Example.test", "zer0_tenant": "t", "zer0_sub": "LOCAL-SUB"},
+            {"id": 8, "name": "Gone", "email": "gone@example.test", "zer0_tenant": None, "zer0_sub": None},
         ])
         c.execute(insert(T["linkedin_profiles"]).values(id=50, slug="in/asha", kind="person", profile_url="https://www.linkedin.com/in/asha"))
         c.execute(insert(T["scrape_runs"]).values(id=60, mode="live", status="succeeded", actor_user_id=7, linkedin_account_id=1))
@@ -92,7 +92,7 @@ def test_pushes_everything_in_fk_order_and_is_idempotent(source: Path, hosted: T
         assert db.execute(select(T["scrape_runs"].c.actor_user_id).where(T["scrape_runs"].c.id == 60)).scalar_one() == hosted_ops
         # nothing secret or machine-local came across
         assert db.execute(select(func.count()).select_from(T["team_members"]).where(T["team_members"].c.email == "gone@example.test")).scalar_one() == 0
-        assert db.execute(select(T["team_members"].c.password_hash).where(T["team_members"].c.email == "ops@example.test")).scalar_one() is None
+        assert db.execute(select(T["team_members"].c.zer0_sub).where(T["team_members"].c.email == "ops@example.test")).scalar_one() != "LOCAL-SUB"
 
     first = hosted_counts()
     assert push(source, worker_client, out=lambda _l: None) is True  # second run: an upsert, no duplicates

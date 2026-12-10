@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
@@ -50,6 +50,7 @@ class Settings(BaseSettings):
         env_ignore_empty=True,
         extra="ignore",
         frozen=True,
+        populate_by_name=True,  # Settings(public_url=...) as well as the env names of aliased fields
     )
 
     # --- LLM ---
@@ -137,13 +138,16 @@ class Settings(BaseSettings):
     # decks are files under <data_dir>/decks/.
     attachments_bucket: str | None = None
     # Only for a non-loopback deployment (e.g. https://sales.example.com); locally the OAuth
-    # redirect URI is built from the request's own loopback host and port.
-    public_base_url: str | None = None
+    # redirect URI is built from the request's own loopback host and port. The old name SALES0_PUBLIC_BASE_URL is read
+    # as a fallback for one release (agent standard: <APP>_PUBLIC_URL); drop it once every deploy sets the new name.
+    public_url: str | None = Field(None, validation_alias=AliasChoices("SALES0_PUBLIC_URL", "SALES0_PUBLIC_BASE_URL"))
+    # The deployed commit (short SHA), set by the deploy; GET /health reports it. "dev" when unset.
+    version: str = "dev"
     # Extra Host names this server answers to (comma separated, port-agnostic) once logins are enabled, on top of
-    # loopback, SALES0_HOST and the host of SALES0_PUBLIC_BASE_URL. Any other Host header is refused (DNS rebinding).
+    # loopback, SALES0_HOST and the host of SALES0_PUBLIC_URL. Any other Host header is refused (DNS rebinding).
     allowed_hosts: str = ""
     # Secure flag on every cookie: auto = when the request is https (or X-Forwarded-Proto=https from a trusted
-    # proxy, or SALES0_PUBLIC_BASE_URL is https); true / false force it.
+    # proxy, or SALES0_PUBLIC_URL is https); true / false force it.
     cookie_secure: CookieSecure = "auto"
     # TEST ONLY: also accept the Starlette TestClient's default Host ("testserver"). Set by tests/conftest.py.
     allow_testserver_host: bool = False
@@ -424,7 +428,7 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("admin_name", "public_base_url", mode="before")
+    @field_validator("admin_name", "public_url", mode="before")
     @classmethod
     def _strip_team_text(cls, value: Any) -> Any:
         return value.strip() if isinstance(value, str) else value
@@ -658,7 +662,7 @@ class Settings(BaseSettings):
         """Request-independent Secure decision (see ``sales0.web.cookies.cookie_secure`` for the per-request one)."""
         if self.cookie_secure != "auto":
             return self.cookie_secure == "true"
-        return (self.public_base_url or "").lower().startswith("https://")
+        return (self.public_url or "").lower().startswith("https://")
 
     @property
     def allowed_host_names(self) -> frozenset[str]:
@@ -667,9 +671,9 @@ class Settings(BaseSettings):
         from urllib.parse import urlsplit
 
         names = {h.lower() for h in LOOPBACK_HOSTS} | {self.host.lower().strip("[]")}
-        if self.public_base_url:
+        if self.public_url:
             try:
-                public = (urlsplit(self.public_base_url).hostname or "").lower()
+                public = (urlsplit(self.public_url).hostname or "").lower()
             except ValueError:
                 public = ""
             if public:
@@ -719,8 +723,8 @@ def _check_hosted(settings: Settings) -> None:
         problems.append("SALES0_DATABASE_URL (or SALES0_DB_HOST) must point at PostgreSQL, not SQLite")
     if settings.secret_key is None:
         problems.append("SALES0_SECRET_KEY is required (there is no persistent data dir to generate one into)")
-    if not (settings.public_base_url or "").lower().startswith("https://"):
-        problems.append("SALES0_PUBLIC_BASE_URL must be the https Cloud Run URL (Gmail OAuth redirect URI, secure cookies)")
+    if not (settings.public_url or "").lower().startswith("https://"):
+        problems.append("SALES0_PUBLIC_URL must be the https Cloud Run URL (Gmail OAuth redirect URI, secure cookies)")
     if settings.worker_token is None:
         problems.append("SALES0_WORKER_TOKEN is required (the laptop worker authenticates with it)")
     missing = _missing_zer0(settings)

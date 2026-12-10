@@ -10,7 +10,7 @@ Each tool calls the SAME service the web UI's form calls (``crm.lifecycle.move_t
 * E-mail: ``draft_outreach_email`` only ever creates a DRAFT in the outbox. Approving and sending stay in the app.
 * Cheap idempotency: repeating a call that already took effect is a no-op success (``changed: false``), e.g. moving a
   company to the stage it is at, completing a done follow-up, the same note / touch / follow-up again within 10 minutes.
-* Every result says what changed and links into the app (``url``, when ``SALES0_PUBLIC_BASE_URL`` is set).
+* Every result says what changed and links into the app (``url``, when ``SALES0_PUBLIC_URL`` is set).
 """
 
 from __future__ import annotations

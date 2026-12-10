@@ -6,10 +6,10 @@ The client JSON is read from ``SALES0_GOOGLE_CLIENT_SECRET_PATH`` and may be eit
   ANY port, so locally the redirect URI is the origin the user opened sales0 on plus
   ``/oauth/google/callback``. Loopback only: a hosted deployment needs a Web client.
 * Web application (``web`` block): Google only accepts redirect URIs registered in the Cloud
-  console, exactly. With ``SALES0_PUBLIC_BASE_URL`` set the URI is that URL plus the callback
+  console, exactly. With ``SALES0_PUBLIC_URL`` set the URI is that URL plus the callback
   path; it is checked against the JSON's ``redirect_uris`` (when present) before Google is called.
 
-Non-loopback hosts are refused unless ``SALES0_PUBLIC_BASE_URL`` is set.
+Non-loopback hosts are refused unless ``SALES0_PUBLIC_URL`` is set.
 
 Pending authorisations (state -> PKCE verifier, bound member, expiry) live in this process's
 memory: single use, 10 minutes. A server restart mid-consent just means "try again".
@@ -115,14 +115,14 @@ STORE = StateStore()
 def redirect_uri_for(scheme: str, host: str, port: int | None, settings: Settings | None = None) -> str:
     """The callback URL for the origin the user is on. ``host`` has no port or brackets."""
     settings = settings or get_settings()
-    if settings.public_base_url:
-        return settings.public_base_url.rstrip("/") + CALLBACK_PATH
+    if settings.public_url:
+        return settings.public_url.rstrip("/") + CALLBACK_PATH
     bare = host.strip("[]").lower()
     if bare not in LOOPBACK_HOSTS:
         raise DomainError(
             "oauth_host_not_allowed",
             f"Google sign-in only works when sales0 is opened on localhost or 127.0.0.1 (you are on {bare}). "
-            "Open http://127.0.0.1:<port>/team, or set SALES0_PUBLIC_BASE_URL for a hosted deployment.",
+            "Open http://127.0.0.1:<port>/team, or set SALES0_PUBLIC_URL for a hosted deployment.",
             400,
         )
     shown = f"[{bare}]" if ":" in bare else bare
@@ -156,7 +156,7 @@ def check_redirect_for_client(redirect_uri: str, settings: Settings | None = Non
             "oauth_redirect_not_registered",
             f"The redirect URI {redirect_uri} is not listed in the Google client JSON "
             f"(it lists: {', '.join(listed)}). Add exactly {redirect_uri} under Authorized redirect URIs "
-            "in Google Cloud Console and download the JSON again (or fix SALES0_PUBLIC_BASE_URL).",
+            "in Google Cloud Console and download the JSON again (or fix SALES0_PUBLIC_URL).",
             400,
         )
 
@@ -168,8 +168,8 @@ def connect_hint(settings: Settings | None = None) -> dict[str, str] | None:
         kind = client_kind(settings.google_client_secret_file)
     except Exception:  # noqa: BLE001 - a missing/bad file is reported by the Connect button itself
         return None
-    if settings.public_base_url:
-        uri = settings.public_base_url.rstrip("/") + CALLBACK_PATH
+    if settings.public_url:
+        uri = settings.public_url.rstrip("/") + CALLBACK_PATH
         text = f"Register this exact Authorized redirect URI on a Web application client: {uri}"
         if kind == "installed":
             text += " (the current client JSON is a Desktop app client, which Google only accepts on loopback)."
@@ -178,7 +178,7 @@ def connect_hint(settings: Settings | None = None) -> dict[str, str] | None:
         "kind": kind,
         "redirect_uri": "",
         "text": "Local use: Google accepts this loopback address on any port for a Desktop app client. "
-        "For a hosted deployment set SALES0_PUBLIC_BASE_URL and use a Web application client.",
+        "For a hosted deployment set SALES0_PUBLIC_URL and use a Web application client.",
     }
 
 

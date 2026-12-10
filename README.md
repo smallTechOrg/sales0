@@ -40,8 +40,9 @@ uv run alembic upgrade head            # create / upgrade the database (the serv
 uv run python -m sales0                # serves http://127.0.0.1:8765/
 ```
 
-You land on the Review inbox. Health check: `http://127.0.0.1:8765/api/health` (reports the
-database revision and which settings are present, never their values). Logs are JSON lines on
+You land on the Review inbox. Health check: `http://127.0.0.1:8765/health` (`{"status":"ok","version":"dev"}`;
+public, the probe Zer0 and uptime checks use) or `http://127.0.0.1:8765/api/health` (also reports the database
+revision and which settings are present, never their values). The Health page for people is `/status`. Logs are JSON lines on
 stdout, one per HTTP request and one per AI call (tokens and USD cost); cookies are never logged.
 Stop with Ctrl+C. Next: connect LinkedIn (below), and optionally Gmail ([Gmail OAuth](#gmail-oauth-per-person)).
 
@@ -443,9 +444,10 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_GMAIL_DAILY_SEND_CAP` | int | `40` | Max outreach emails sent per member per day (0 disables sending). |
 | `SALES0_DECK_MAX_BYTES` | int | `10485760` | Max size of one uploaded deck PDF, in bytes (at most 10 MB). |
 | `SALES0_ATTACHMENTS_BUCKET` | str | unset | Google Cloud Storage bucket for deck PDFs (outreach attachments), object `decks/<sha256>.pdf`, Application Default Credentials. Required when hosted (uploads and sends refuse without it); unset locally = files under `<data_dir>/decks/`. |
-| `SALES0_PUBLIC_BASE_URL` | str | unset | Public origin when hosted (e.g. `https://sales.example.com`). Builds the Google OAuth redirect (`<url>/oauth/google/callback`, must match a registered redirect URI exactly) and (with `SALES0_COOKIE_SECURE=auto`) turns on the Secure cookie flag when it starts with `https://`; its host is added to the accepted Host names. Also the base of the `url` links in the MCP results (docs/mcp.md); unset = no links. |
-| `SALES0_ALLOWED_HOSTS` | str | empty | Extra Host names (comma separated, any port) accepted once logins are enabled, in addition to loopback, `SALES0_HOST` and the host of `SALES0_PUBLIC_BASE_URL`. Any other Host header is refused with 400 (DNS-rebinding guard). In open mode (no logins) only loopback and `SALES0_HOST` are accepted. |
-| `SALES0_COOKIE_SECURE` | auto \| true \| false | `auto` | Secure flag on every cookie: `auto` (default: when the request is https, or `X-Forwarded-Proto: https` arrives from a `SALES0_TRUSTED_PROXIES` peer, or `SALES0_PUBLIC_BASE_URL` is https), `true` or `false`. |
+| `SALES0_PUBLIC_URL` | str | unset | Public origin when hosted (e.g. `https://sales.example.com`). Builds the Google OAuth redirect (`<url>/oauth/google/callback`, must match a registered redirect URI exactly) and (with `SALES0_COOKIE_SECURE=auto`) turns on the Secure cookie flag when it starts with `https://`; its host is added to the accepted Host names. Also the base of the `url` links in the MCP results (docs/mcp.md); unset = no links. The old name `SALES0_PUBLIC_BASE_URL` is still read as a fallback for one release. |
+| `SALES0_VERSION` | str | `dev` | The deployed commit (short SHA), set by deploy/deploy.sh; reported by `GET /health`. `dev` when unset. |
+| `SALES0_ALLOWED_HOSTS` | str | empty | Extra Host names (comma separated, any port) accepted once logins are enabled, in addition to loopback, `SALES0_HOST` and the host of `SALES0_PUBLIC_URL`. Any other Host header is refused with 400 (DNS-rebinding guard). In open mode (no logins) only loopback and `SALES0_HOST` are accepted. |
+| `SALES0_COOKIE_SECURE` | auto \| true \| false | `auto` | Secure flag on every cookie: `auto` (default: when the request is https, or `X-Forwarded-Proto: https` arrives from a `SALES0_TRUSTED_PROXIES` peer, or `SALES0_PUBLIC_URL` is https), `true` or `false`. |
 | `SALES0_ALLOW_TESTSERVER_HOST` | bool | `False` | TEST ONLY: also accept the Host `testserver` (Starlette TestClient). Never set it on a server. |
 | `SALES0_GOOGLE_AUTH_ENDPOINT` | str | `https://accounts.google.com/o/oauth2/v2/auth` | Google authorize endpoint (override for tests/proxies). |
 | `SALES0_GOOGLE_TOKEN_ENDPOINT` | str | `https://oauth2.googleapis.com/token` | Google token endpoint (override for tests/proxies). |
@@ -613,7 +615,7 @@ WantedBy=multi-user.target
 
 `/etc/sales0.env` (mode 600, owned by root or `sales0`) holds the same `KEY=value` lines as
 `.env`: at minimum `SALES0_LLM_API_KEY`, `SALES0_SECRET_KEY`, `SALES0_DATA_DIR`,
-`SALES0_DATABASE_URL`, the four `SALES0_ZER0_*` sign-in settings, `SALES0_PUBLIC_BASE_URL`, `SALES0_TRUSTED_PROXIES`.
+`SALES0_DATABASE_URL`, the four `SALES0_ZER0_*` sign-in settings, `SALES0_PUBLIC_URL`, `SALES0_TRUSTED_PROXIES`.
 Then `systemctl daemon-reload && systemctl enable --now sales0`, and `journalctl -u sales0 -f`.
 Adjust `ReadWritePaths` if your data directory is elsewhere. This unit is a template that has not been
 run against a real server here; check paths, the `uv` location and permissions on first use.
@@ -645,7 +647,7 @@ reverse proxy in front. Binding `0.0.0.0` inside the container requires the four
 Terminate TLS at a proxy (Caddy, nginx, a cloud load balancer) and forward to sales0 on
 `127.0.0.1:8765`. Set:
 
-- `SALES0_PUBLIC_BASE_URL=https://sales.example.com`: used to build the Google OAuth redirect;
+- `SALES0_PUBLIC_URL=https://sales.example.com`: used to build the Google OAuth redirect;
   its host is accepted as a `Host` header, and when it starts with `https://` all cookies are
   marked `Secure`.
 - `SALES0_TRUSTED_PROXIES=127.0.0.1` (the proxy's address, or a CIDR): **required behind a
@@ -747,12 +749,12 @@ One-time Google Cloud setup (details and error table in [docs/gmail-setup.md](do
      and press *Connect my Gmail*.
    - **Hosted:** type **Web application**. The JSON has a `web` block. Add this exact value under
      *Authorized redirect URIs* (scheme, host, path, no trailing slash must all match):
-     `<SALES0_PUBLIC_BASE_URL>/oauth/google/callback`, for example
-     `https://sales.example.com/oauth/google/callback`. Set `SALES0_PUBLIC_BASE_URL` to the
+     `<SALES0_PUBLIC_URL>/oauth/google/callback`, for example
+     `https://sales.example.com/oauth/google/callback`. Set `SALES0_PUBLIC_URL` to the
      public origin and restart. A Desktop client cannot be used for a hosted deployment because
      Google only accepts loopback redirects for it.
 4. Open **Team**, sign in as the person, press **Connect my Gmail**. The Team page shows the exact
-   redirect URI to register when `SALES0_PUBLIC_BASE_URL` is set. If the redirect is not in the
+   redirect URI to register when `SALES0_PUBLIC_URL` is set. If the redirect is not in the
    JSON's `redirect_uris`, or a Desktop client is used with a public URL, the Connect press shows
    a clear error naming the URI instead of sending you to a Google error page. The connecting
    Google account must match the member's email.
@@ -873,7 +875,7 @@ Not supported today (do not rely on these):
   sessions and the key that signs cookies. Set it explicitly, keep it out of git, back it up. Rotating it invalidates
   stored tokens and sessions.
 - **Cookies.** The login session cookie is HttpOnly, SameSite=Lax and carries the `Secure` flag when
-  `SALES0_PUBLIC_BASE_URL` starts with `https://` (the session id is stored server-side only as a hash). The
+  `SALES0_PUBLIC_URL` starts with `https://` (the session id is stored server-side only as a hash). The
   signed "acting as" and flash cookies are HttpOnly + SameSite=Lax but are not marked `Secure`. Serve hosted
   installs over HTTPS only.
 - **CSRF.** Unsafe requests (POST etc.) must come from the app's own origin; the OAuth callback is protected by a
@@ -896,7 +898,7 @@ Not supported today (do not rely on these):
 | `Refusing to bind to a public host without a login` | You set a non-loopback `SALES0_HOST`; set the four `SALES0_ZER0_*` sign-in settings (also when binding to `127.0.0.1` behind a proxy). |
 | `Run: uv run alembic upgrade head` at start | The database is older than the code; run the migration (back up first). |
 | Gmail "redirect_uri_mismatch" from Google | The redirect URI sales0 sent is not registered on the *Web application* client. Copy the exact URI from the Team page into Authorized redirect URIs. |
-| "Desktop app client ... only allows loopback" on Connect | You set `SALES0_PUBLIC_BASE_URL` with a Desktop client JSON. Create a Web application client. |
+| "Desktop app client ... only allows loopback" on Connect | You set `SALES0_PUBLIC_URL` with a Desktop client JSON. Create a Web application client. |
 | "Google returned no refresh token" | Remove sales0 at https://myaccount.google.com/permissions and connect again. |
 | Gmail connection "needs reauth" after 7 days | Testing-mode consent screen; publish the app, or use an Internal app on Workspace. |
 | Everyone gets locked out of login behind a proxy | `SALES0_TRUSTED_PROXIES` is unset, so all users share the proxy's address. Set it to the proxy IP. |

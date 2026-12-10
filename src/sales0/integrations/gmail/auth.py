@@ -51,7 +51,7 @@ def client_secret_missing_message(path: Path) -> str:
     return (
         f"Google OAuth client secret not found at {path}. In Google Cloud Console create an "
         "OAuth client ID of type 'Desktop app' (local use) or 'Web application' (hosted, with "
-        "SALES0_PUBLIC_BASE_URL), download its JSON and save it to that exact path "
+        "SALES0_PUBLIC_URL), download its JSON and save it to that exact path "
         "(see docs/gmail-setup.md), then run `uv run python -m sales0.cli google-auth`."
     )
 

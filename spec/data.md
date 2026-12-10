@@ -7,11 +7,9 @@ All timestamps are UTC, timezone-aware. Every table has `id` (integer PK) unless
 ### users (retired in Phase 5, migration `p7_accounts_a1d4c6e8`)
 Phase 1 created it empty as the FK target of `actor_user_id`. **Team members are the users**: every `actor_user_id` now references `team_members.id` (`ON DELETE SET NULL`). The p7 migration turns any legacy `users` row into an inactive team member (email `legacy-user-<id>@users.invalid` when it had none), remaps the references, sets dangling ids to NULL and drops the table.
 
-### team_members account columns (Phase 5)
+### team_members account columns (Phase 5; `password_hash` / `password_set_at` dropped in q37, SMA-176)
 | Field | Type | Notes |
 |---|---|---|
-| password_hash | str(255) null | UNUSED since sign-in became Zer0-only (kept, never read) |
-| password_set_at | datetime null | UNUSED |
 | must_reset | bool, default false | UNUSED |
 | last_login_at | datetime null | |
 

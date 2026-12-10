@@ -157,8 +157,20 @@ def test_health_and_static_open(locked: TestClient) -> None:
     assert locked.get("/static/css/app.css").status_code == 200
 
 
+def test_standard_health_probe_is_public(make_client: Callable[..., TestClient]) -> None:
+    """Agent standard: GET /health needs no login and says only status + the deployed version."""
+    c = make_client(SALES0_VERSION="3f2c1a9")
+    r = c.get("/health")
+    assert r.status_code == 200 and r.json() == {"status": "ok", "version": "3f2c1a9"}
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_the_health_page_moved_behind_the_login(locked: TestClient) -> None:
+    assert locked.get("/status").status_code == 303  # the human Health page (was /health) still needs a login
+
+
 def test_lookalike_paths_are_not_open(locked: TestClient) -> None:
-    for path in ("/loginx", "/api/healthz", "/staticfoo"):
+    for path in ("/loginx", "/api/healthz", "/healthz", "/health/x", "/staticfoo"):
         assert locked.get(path).status_code in (303, 401), path
 
 
@@ -223,8 +235,8 @@ def test_same_origin_logout_allowed(locked: TestClient) -> None:
     assert locked.get("/inbox").status_code == 303
 
 
-def test_public_base_url_origin_accepted(make_client: Callable[..., TestClient]) -> None:
-    c = make_client(SALES0_PUBLIC_BASE_URL="https://crm.example.com")
+def test_public_url_origin_accepted(make_client: Callable[..., TestClient]) -> None:
+    c = make_client(SALES0_PUBLIC_URL="https://crm.example.com")
     c.base_url = "https://testserver"  # the Secure sign-in cookies only travel over https
     r = _login(c)
     assert r.status_code == 303

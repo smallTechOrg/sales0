@@ -384,3 +384,10 @@ SMA-134 / 139 / 166 / 170 / 172 as five parallel slices in ONE working tree (dis
 - Auditors earned their keep again: R5 / R2 (`str.isdigit()` lets '²' through to `int()` -> 500), R3 (two missed reopen paths, a lead closed twice, and a "stale revival" edge that would have brought months-old reminders back as Overdue on live data), R4 (quoted-printable lines 78 vs the RFC's 76). Each fix was a small follow-up generator + a spec-writer amendment run in parallel.
 - A 5-hour usage limit cut off one generator and one auditor mid-run; the coordinator resumed the round. The interrupted generator had edited nothing, so it was simply re-dispatched.
 - Assumed decisions for this round are listed in the SMA sections of spec/capabilities/{domain-model,search-setup,timeline-followups,email-outreach}.md.
+
+## Agent standard (feature/agent-standard, SMA-176 / SMA-121, migration q37_drop_passwords_2d6b8f41)
+- Decided: `GET /health` is the agent-standard JSON probe (public, `{"status","version"}`, 503 + `error` when the DB is down). The human Health page that used to live there moved to `/status` (nav label unchanged; `POST /status/ai-check`). `/api/health` is kept as an alias.
+- Decided: `SALES0_PUBLIC_BASE_URL` -> `SALES0_PUBLIC_URL` (field `public_url`); the old name is read as a fallback (pydantic `AliasChoices`) for one release. Remove the fallback once no `.env` / deploy uses it.
+- Decided: MCP date filters are `from` / `to` (ISO date or date-time, `to` exclusive) on every read tool, `due_follow_ups` included (was `due_from` / `due_to`). The old names are refused with an error naming the new ones, because the MCP route drops unknown arguments and a silently unfiltered answer would be wrong.
+- `outreach_status` has `truncated` per bucket and overall but no grand `total`: the buckets overlap (replied is also sent).
+- Dropped `team_members.password_hash` / `password_set_at` (plain DROP COLUMN, no rebuild). `must_reset` and the `password_tokens` table are still there unused (out of scope for this change).
