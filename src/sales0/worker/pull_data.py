@@ -209,7 +209,6 @@ def _create_admin(conn: Any) -> None:
     now = utcnow()
     conn.execute(insert(members).values(
         id=ADMIN_ID, name="Local admin", email=ADMIN_EMAIL, role="admin", active=True, created_at=now,
-        must_reset=False,
     ))  # fmt: skip
 
 

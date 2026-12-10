@@ -33,7 +33,7 @@ from sales0.db.models.registries import ChannelGroup, Competitor, CompetitorMent
 from sales0.db.models.runs import ScrapeRun, ScrapeRunKeyword, WatchRun
 from sales0.db.models.seen_posts import SeenPost
 from sales0.db.models.sheetdata import SheetMetric, SheetMetricWeek, SheetSource
-from sales0.db.models.team import GmailConnection, MemberSession, PasswordToken, TeamMember
+from sales0.db.models.team import GmailConnection, MemberSession, TeamMember
 from sales0.db.models.sheet_sync import SheetSyncState
 from sales0.db.models.timeline import TimelineEvent
 from sales0.db.models.workers import Worker
@@ -86,7 +86,6 @@ __all__ = [
     "EnquirySource",
     "GmailConnection",
     "MemberSession",
-    "PasswordToken",
     "Keyword",
     "LinkedInAccount",
     "LinkedInSession",

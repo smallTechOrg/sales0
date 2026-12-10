@@ -27,8 +27,7 @@ class TeamMember(Base):
     role: Mapped[str] = mapped_column(String(10), nullable=False, default="member", server_default="member")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)
-    # Phase 5 accounts: team members ARE the users. Sign-in is Zer0-only; q37 dropped the old password columns.
-    must_reset: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    # Phase 5 accounts: team members ARE the users. Sign-in is Zer0-only; q37/q38 dropped the old password columns.
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     # Zer0 sign-in (q34): the Zer0 user this member is, keyed by (tenant, sub); set at the first Zer0 sign-in.
     zer0_tenant: Mapped[str | None] = mapped_column(String(40))
@@ -55,20 +54,6 @@ class MemberSession(Base):
     zer0_role: Mapped[str | None] = mapped_column(String(10))
 
 
-class PasswordToken(Base):
-    """A one-time set-password link (UNUSED since sign-in became Zer0-only; the table is kept, never written)."""
-
-    __tablename__ = "password_tokens"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    member_id: Mapped[int] = mapped_column(ForeignKey("team_members.id", ondelete="CASCADE"), nullable=False, index=True)
-    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
-    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)
-    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
-    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    created_by_member_id: Mapped[int | None] = mapped_column(ForeignKey("team_members.id", ondelete="SET NULL"))
-
-
 class GmailConnection(Base):
     """One Gmail OAuth connection per member. ``token_encrypted`` is a Fernet token of the
     StoredToken JSON; the plaintext refresh token is never stored."""
@@ -87,4 +72,4 @@ class GmailConnection(Base):
     last_error: Mapped[str | None] = mapped_column(String(300))
 
 
-__all__ = ["GMAIL_STATUSES", "MEMBER_ROLES", "GmailConnection", "MemberSession", "PasswordToken", "TeamMember"]
+__all__ = ["GMAIL_STATUSES", "MEMBER_ROLES", "GmailConnection", "MemberSession", "TeamMember"]

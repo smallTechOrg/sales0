@@ -7,17 +7,16 @@ All timestamps are UTC, timezone-aware. Every table has `id` (integer PK) unless
 ### users (retired in Phase 5, migration `p7_accounts_a1d4c6e8`)
 Phase 1 created it empty as the FK target of `actor_user_id`. **Team members are the users**: every `actor_user_id` now references `team_members.id` (`ON DELETE SET NULL`). The p7 migration turns any legacy `users` row into an inactive team member (email `legacy-user-<id>@users.invalid` when it had none), remaps the references, sets dangling ids to NULL and drops the table.
 
-### team_members account columns (Phase 5; `password_hash` / `password_set_at` dropped in q37, SMA-176)
+### team_members account columns (Phase 5; `password_hash` / `password_set_at` dropped in q37, `must_reset` in q38)
 | Field | Type | Notes |
 |---|---|---|
-| must_reset | bool, default false | UNUSED |
 | last_login_at | datetime null | |
 
 ### member_sessions (Phase 5)
 Server-side login sessions. `member_id` FK `team_members` CASCADE (indexed), `sid_hash` str(64) unique (SHA-256 of the cookie id; the id itself is never stored), `prev_sid_hash` + `prev_expires_at` (the previous id, valid 60 s after a rotation), `remember` bool, `created_at`, `rotated_at`, `expires_at`, `last_ip` str(64) null. `zer0_role` (the Zer0 role at sign-in; a row without it, from the removed password login, is not honoured). Deleted on logout and deactivation.
 
-### password_tokens (Phase 5)
-UNUSED since sign-in became Zer0-only (the table is kept, never written). Was: one-time set-password links. `member_id` FK `team_members` CASCADE (indexed), `token_hash` str(64) unique (SHA-256; the token is shown once and never stored), `created_at`, `expires_at` (`SALES0_PASSWORD_RESET_TTL_H`), `used_at` null (single use; a newer link marks older ones used), `created_by_member_id` FK `team_members` SET NULL.
+### password_tokens (Phase 5; dropped in q38)
+Was: one-time set-password links, unused since sign-in became Zer0-only.
 
 ### offering_groups
 | Field | Type | Notes |

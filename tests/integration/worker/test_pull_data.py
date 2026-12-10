@@ -22,15 +22,15 @@ from tests.integration.worker.conftest import BASE, TOKEN
 
 T = Base.metadata.tables
 WHEN = datetime(2026, 10, 1, 9, 30, tzinfo=UTC)
-SECRET_TABLES = ("member_sessions", "password_tokens", "gmail_connections", "workers", "sheet_sources", "sheet_sync_state")
+SECRET_TABLES = ("member_sessions", "gmail_connections", "workers", "sheet_sources", "sheet_sync_state")
 
 
 def seed_hosted() -> None:
     """Connected rows incl. the company model, FK cycles, JSON/date columns, and secrets that must never leave."""
     with session_scope() as db:
         db.execute(insert(T["team_members"]), [
-            {"id": 7, "name": "Real Person", "email": "real.person@example.test", "role": "admin", "active": True, "created_at": WHEN, "zer0_tenant": "t", "zer0_sub": "HOSTED-SUB", "must_reset": False},
-            {"id": 8, "name": "Other", "email": "other@example.test", "role": "member", "active": True, "created_at": WHEN, "zer0_tenant": None, "zer0_sub": None, "must_reset": False},
+            {"id": 7, "name": "Real Person", "email": "real.person@example.test", "role": "admin", "active": True, "created_at": WHEN, "zer0_tenant": "t", "zer0_sub": "HOSTED-SUB"},
+            {"id": 8, "name": "Other", "email": "other@example.test", "role": "member", "active": True, "created_at": WHEN, "zer0_tenant": None, "zer0_sub": None},
         ])
         db.execute(insert(T["member_sessions"]).values(member_id=7, sid_hash="a" * 64, remember=False, created_at=WHEN, rotated_at=WHEN, expires_at=WHEN))
         db.execute(insert(T["linkedin_profiles"]).values(id=50, slug="in/asha", kind="person", profile_url="https://www.linkedin.com/in/asha"))

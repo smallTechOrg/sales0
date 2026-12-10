@@ -267,7 +267,7 @@ data/pulled/run.sh                                                              
   Rows are inserted with foreign keys off (the live server keeps changing between pages) and checked afterwards; a
   handful of dangling references from changes made mid-pull is reported as a warning, re-run to refresh.
   `raw_card` / `raw_text` are included; they are dropped only from a single row that alone exceeds the page cap.
-* **Never exported:** `team_members` (and so every password hash), `member_sessions`, `password_tokens`,
+* **Never exported:** `team_members` (and so every password hash), `member_sessions`,
   `gmail_connections`, `reply_poll_state`, `linkedin_accounts`, `linkedin_session`, `scheduled_jobs`, `workers`, `app_meta`,
   `sheet_sources`, `sheet_sync_state` (the `data_import.SKIP` set). Deck PDFs stay in GCS: only the metadata rows come
   across, so the local Decks page says "file missing". Actor columns ("who did this") all point at ONE local admin,

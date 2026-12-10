@@ -18,7 +18,7 @@ from sales0.services import data_import as plan
 from sales0.worker import pull_data as pd
 
 NEVER = {
-    "team_members", "member_sessions", "password_tokens", "gmail_connections", "linkedin_accounts", "linkedin_session",
+    "team_members", "member_sessions", "gmail_connections", "linkedin_accounts", "linkedin_session",
     "workers", "app_meta", "sheet_sources", "sheet_sync_state",
 }
 
