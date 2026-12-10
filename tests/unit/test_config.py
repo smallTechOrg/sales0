@@ -313,14 +313,12 @@ def test_google_paths_follow_the_data_dir_and_sheet_ids_are_opt_in(tmp_path) -> 
 
 
 # ----------------------------------------------------------------------- agent standard (SMA-176)
-def test_public_url_reads_the_new_name_and_falls_back_to_the_old_one(
-    clean_env: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_public_url_reads_only_the_new_name(clean_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
     assert Settings(_env_file=None).public_url is None
     monkeypatch.setenv("SALES0_PUBLIC_BASE_URL", "https://old.example.com")
-    assert Settings(_env_file=None).public_url == "https://old.example.com"  # one release of fallback
+    assert Settings(_env_file=None).public_url is None  # the old name is no longer read
     monkeypatch.setenv("SALES0_PUBLIC_URL", " https://new.example.com ")
-    assert Settings(_env_file=None).public_url == "https://new.example.com"  # the new name wins
+    assert Settings(_env_file=None).public_url == "https://new.example.com"
     assert Settings(_env_file=None, public_url="https://kw.example.com").public_url == "https://kw.example.com"
 
 
