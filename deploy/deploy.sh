@@ -25,6 +25,8 @@ SERVICE="${SERVICE:-sales0}"
 DB_NAME="${DB_NAME:-sales0}"
 DB_USER="${DB_USER:-sales0_app}"
 PUBLIC_URL="${PUBLIC_URL:-https://sales0.smalltech.in}"   # the public domain; the Cloud Run run.app URL is turned off
+# The deployed commit, reported by GET /health as "version" (SALES0_VERSION). Default: the checked-out commit.
+VERSION="${VERSION:-$(git -C "$(dirname "$0")/.." rev-parse --short=7 HEAD 2>/dev/null || echo dev)}"
 GOOGLE_CLIENT_SECRET_FILE="${GOOGLE_CLIENT_SECRET_FILE:-data/google_client_secret.json}"
 BUCKET="${BUCKET:-sales0-files}"   # outreach attachments (deck PDFs), SALES0_ATTACHMENTS_BUCKET (bucket exists)
 # Zer0 identity (docs/zer0-identity.md): "Sign in with Google" via Zer0 is the ONLY login and every MCP tools/call needs
@@ -126,6 +128,7 @@ step_deploy() {
   local llm_env=",SALES0_LLM_BASE_URL=$LLM_BASE_URL"
   note "AI provider: router0 at $LLM_BASE_URL, key from $LLM_SECRET (no Anthropic key in the hosted service)"
   note "Zer0 sign-in (issuer $ZER0_ISSUER, tenant $ZER0_TENANT, client $ZER0_CLIENT_ID); $PUBLIC_URL/auth/zer0/callback must be registered in Zer0"
+  note "version $VERSION (GET /health reports it)"
   note "step: deploy (Cloud Build from ./Dockerfile into Artifact Registry repo cloud-run-source-deploy, then Cloud Run)"
   note "Direct VPC egress to the private Cloud SQL IP, same as glitch-api: --network/--subnet default, private-ranges-only"
   run "gcloud run deploy $SERVICE --project $PROJECT --region $REGION --source . \\
@@ -133,14 +136,14 @@ step_deploy() {
     --allow-unauthenticated --no-default-url --port 8080 \\
     --min-instances 0 --max-instances 1 --timeout 900 --concurrency 10 --cpu 1 --memory 1Gi --cpu-boost \\
     --network default --subnet default --vpc-egress private-ranges-only \\
-    --set-env-vars SALES0_MODE=hosted,SALES0_DB_HOST=$DB_HOST,SALES0_DB_NAME=$DB_NAME,SALES0_DB_USER=$DB_USER,SALES0_DB_SSLMODE=require,SALES0_PUBLIC_BASE_URL=$PUBLIC_URL,SALES0_ALLOWED_HOSTS=sales0.smalltech.in,SALES0_GOOGLE_CLIENT_SECRET_PATH=/secrets/google/google_client_secret.json,SALES0_ATTACHMENTS_BUCKET=$BUCKET,SALES0_SHEET_CLIENT_SOURCING_ID=1xUdfMXUKFRNd3RXTq-PAynlbFqyI5sfWUtEHDtlw3ag$zer0_env$llm_env \\
+    --set-env-vars SALES0_MODE=hosted,SALES0_DB_HOST=$DB_HOST,SALES0_DB_NAME=$DB_NAME,SALES0_DB_USER=$DB_USER,SALES0_DB_SSLMODE=require,SALES0_PUBLIC_URL=$PUBLIC_URL,SALES0_VERSION=$VERSION,SALES0_ALLOWED_HOSTS=sales0.smalltech.in,SALES0_GOOGLE_CLIENT_SECRET_PATH=/secrets/google/google_client_secret.json,SALES0_ATTACHMENTS_BUCKET=$BUCKET,SALES0_SHEET_CLIENT_SOURCING_ID=1xUdfMXUKFRNd3RXTq-PAynlbFqyI5sfWUtEHDtlw3ag$zer0_env$llm_env \\
     --set-secrets SALES0_DB_PASSWORD=sales0-db-password:latest,SALES0_SECRET_KEY=sales0-secret-key:latest,SALES0_WORKER_TOKEN=sales0-worker-token:latest,SALES0_MCP_TOKEN=sales0-mcp-token:latest,/secrets/google/google_client_secret.json=sales0-google-client-secret:latest$zer0_secret$prev_secret$llm_secret"
 }
 
 step_verify() {
   note "step: verify (read-only)"
   run "gcloud run services describe $SERVICE --project $PROJECT --region $REGION --format='value(status.url)'"
-  run "curl -fsS $PUBLIC_URL/api/health"
+  run "curl -fsS $PUBLIC_URL/health"
   note "register $PUBLIC_URL/oauth/google/callback as an authorised redirect URI on the Google OAuth web client"
   note "sign in: $PUBLIC_URL/login -> Sign in with Google (via Zer0); roles follow Zer0"
   note "laptop worker: SALES0_WORKER_SERVER_URL=$PUBLIC_URL SALES0_WORKER_TOKEN=\$(gcloud secrets versions access latest --secret sales0-worker-token --project $PROJECT) uv run sales0 worker"

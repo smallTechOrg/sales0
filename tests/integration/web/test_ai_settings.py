@@ -133,8 +133,8 @@ def test_test_button_shows_the_providers_reason(web: TestClient, monkeypatch: py
 def test_a_failing_provider_shows_the_ai_banner_with_the_fix(web: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     _fake_http(monkeypatch, lambda r: httpx.Response(401, json={"error": {"message": "bad key"}}))
     web.post("/settings/ai", data=FORM, follow_redirects=False)
-    assert web.post("/health/ai-check", follow_redirects=False).status_code == 303
-    health_page = web.get("/health").text
+    assert web.post("/status/ai-check", follow_redirects=False).status_code == 303
+    health_page = web.get("/status").text
     assert "AI (OpenAI-compatible (llm.example))" in health_page
     assert "the AI provider rejected the API key" in health_page and "AI settings page" in health_page
 
@@ -145,7 +145,7 @@ def test_members_cannot_open_the_page(web: TestClient) -> None:
         db.add(bob)
         db.flush()
         bob_id = bob.id
-    assert web.post("/team/acting", data={"member_id": bob_id, "next": "/health"}, follow_redirects=False).status_code == 303
+    assert web.post("/team/acting", data={"member_id": bob_id, "next": "/status"}, follow_redirects=False).status_code == 303
     assert web.post("/settings/ai", data=FORM, headers={"Accept": "application/json"}).status_code == 403
     assert web.get("/settings/ai", headers={"Accept": "application/json"}).status_code == 403
-    assert 'href="/settings/ai"' not in web.get("/health").text
+    assert 'href="/settings/ai"' not in web.get("/status").text

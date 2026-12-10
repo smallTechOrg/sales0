@@ -32,7 +32,7 @@ def _seed() -> None:
 
 
 def test_health_page_lists_every_part(client: TestClient) -> None:
-    html = unescape(client.get("/health").text)
+    html = unescape(client.get("/status").text)
     for key in ("replies", "worker", "linkedin", "ai", "runs", "sheet", "database"):
         assert f'id="health-{key}"' in html
     assert 'id="health-summary"' in html and "Schema up to date" in html

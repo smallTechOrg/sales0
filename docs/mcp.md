@@ -32,11 +32,11 @@ Full rules: [zer0-identity.md](zer0-identity.md).
 | Tool | Arguments | Returns |
 |---|---|---|
 | `pipeline_summary` | none | prospects per stage, open leads per stage, won/lost/no-response in 90 days, active/legacy clients, follow-ups due/overdue (`crm.pipeline.summary`) |
-| `list_pipeline` | `kind` (prospects/leads), `stage`, `q`, `priority`, `owner`, `source`, `date_from`, `date_to`, `limit` | board columns with `total` and up to `limit` cards (`crm.pipeline.board`) |
-| `due_follow_ups` | `owner`, `due_from`, `due_to`, `limit` | overdue and due-today follow-ups: who, company, kind, due date, planned channel, assignee, contact name, review status, waiting e-mail draft (id + state), note (`crm.followups.list_due`) |
-| `search_companies` | `q`, `stage`, `priority`, `owner`, `date_from`, `date_to`, `limit` | companies with stage, status, priority, offerings and counts (`crm.companies.list_companies`) |
+| `list_pipeline` | `kind` (prospects/leads), `stage`, `q`, `priority`, `owner`, `source`, `from`, `to`, `limit` | board columns, each with `total`, `shown`, `truncated` and up to `limit` cards; overall `total` / `truncated` (`crm.pipeline.board`) |
+| `due_follow_ups` | `owner`, `from`, `to`, `limit` | overdue and due-today follow-ups: who, company, kind, due date, planned channel, assignee, contact name, review status, waiting e-mail draft (id + state), note (`crm.followups.list_due`) |
+| `search_companies` | `q`, `stage`, `priority`, `owner`, `from`, `to`, `limit` | companies with stage, status, priority, offerings and counts (`crm.companies.list_companies`) |
 | `company_details` | `company_id` or `name`, `include_contact_details`, `limit` | one company: stage, status, owner, priority, tags, notes, people (name, title, role), open lead, last touch, next + open follow-ups, stage history, recent activity, e-mail metadata, enquiries (`crm.companies.get_company`, `crm.lifecycle.life_view` / `person_roles`, `crm.followups.for_prospect` / `for_lead`) |
-| `outreach_status` | `owner`, `date_from`, `date_to`, `include_contact_details`, `limit` | counts and newest-first lists of e-mails `waiting` (draft / edited / approved), `sent`, `replied`, `failed` (`outreach.overview.status_overview`) |
+| `outreach_status` | `owner`, `from`, `to`, `include_contact_details`, `limit` | counts and newest-first lists of e-mails `waiting` (draft / edited / approved), `sent`, `replied`, `failed` (`outreach.overview.status_overview`) |
 
 Every read tool reuses the existing CRM / outreach service queries; nothing writes, sends, or calls a paid API.
 
@@ -65,7 +65,7 @@ Every write tool also declares `asker_slack_id` (Zer0 fills it in) for the audit
   created. The change is made in that member's name (timeline actor, follow-up creator / default assignee, draft owner).
 - **Result.** `changed` (false = it was already so, nothing done), `summary` (one sentence), the record ids, and `url`
   (the company page, person page or `/outreach/messages/{id}` for a draft; plus `company_url`) when
-  `SALES0_PUBLIC_BASE_URL` is set.
+  `SALES0_PUBLIC_URL` is set.
 - **Idempotent where cheap.** Moving a company to the stage it is at, completing a done follow-up, snoozing to the same
   date, a draft request when the asker already has one waiting, and the same note / touch / follow-up by the same person
   within 10 minutes all return `changed: false`.
@@ -85,23 +85,26 @@ Every write tool also declares `asker_slack_id` (Zer0 fills it in) for the audit
 | `priority` | `high` / `medium` / `low` / `none`: the prospect's priority (`prospects.priority`); for a company, its primary prospect's. |
 | `source` | `list_pipeline` only: `enquiry` / `sheet` / `manual` / `import` (`prospects.source`). Companies and follow-ups have no source column, so no filter. |
 | `stage` | `list_pipeline`: a prospect or lead stage. `search_companies`: `prospect` / `lead` / `client` (`companies.stage`). |
-| `date_from`, `date_to` | inclusive days (`YYYY-MM-DD`) in the app's time zone. `list_pipeline`: prospect added (`prospects.created_at`) or lead opened (`leads.opened_at`). `search_companies`: company added (`companies.created_at`). `outreach_status`: draft created for `waiting`, `sent_at` for `sent`, `last_reply_at` for `replied`, last change for `failed`. |
-| `due_from`, `due_to` | `due_follow_ups`: the due date. Only follow-ups already due (today or earlier) are listed, so a future day returns nothing. |
+| `from`, `to` | agent standard (SMA-121): an ISO 8601 date (`YYYY-MM-DD`, midnight in the app's time zone) or date-time (no offset = the app's time zone); `from` inclusive, **`to` exclusive** (for "up to and including 31 Jan" pass `2026-02-01`); `from` must be before `to`. `list_pipeline`: prospect added (`prospects.created_at`) or lead opened (`leads.opened_at`). `search_companies`: company added (`companies.created_at`). `outreach_status`: draft created for `waiting`, `sent_at` for `sent`, `last_reply_at` for `replied`, last change for `failed`. |
+`due_follow_ups`: the due date (a follow-up is due for a whole day; it is kept when that day overlaps `[from, to)`). Only follow-ups already due (today or earlier) are listed, so a future day returns nothing. The old names `date_from` / `date_to` / `due_from` / `due_to` are refused with an error naming the new ones (never silently ignored). |
 
 ### Bounds
 
 `limit` defaults to 20, max 50 (rows per list; in `company_details` it bounds `recent_activity`). Inside `company_details`:
 at most 25 people, 10 open follow-ups, 10 e-mails, 10 enquiries, 20 stage-history rows. List text (follow-up notes,
 subjects, enquiry summaries) is clipped to 200 characters; company notes and activity text in `company_details` to 500.
-Every list comes with its true total (`total`, `people_total`, `open_follow_ups_total`, ...).
+Every list comes with its true total (`total`, `people_total`, `open_follow_ups_total`, ...). The list tools also say
+`truncated: true` when more matched than were returned: `search_companies` and `due_follow_ups` at the top level,
+`list_pipeline` per column and overall (`total` = the sum of the shown columns), `outreach_status` per bucket and overall
+(the buckets overlap, so there is no grand total).
 
 ### Links into the app
 
 Every company, prospect / lead card, person, follow-up, e-mail and enquiry carries an absolute `url`, and each result has
-the `url` of the matching list page. They are built from `SALES0_PUBLIC_BASE_URL` and the real routes:
+the `url` of the matching list page. They are built from `SALES0_PUBLIC_URL` and the real routes:
 `/companies/{id}` (also the target for prospect and lead cards and follow-ups, since the company page is where they
 live), `/contacts/{id}`, `/outreach/messages/{id}`, `/enquiries/{id}`, `/pipeline`, `/pipeline?tab=prospects|leads`,
-`/companies`, `/outreach`. An e-mail row also has `company_url`. **With no `SALES0_PUBLIC_BASE_URL` the `url` fields are
+`/companies`, `/outreach`. An e-mail row also has `company_url`. **With no `SALES0_PUBLIC_URL` the `url` fields are
 omitted** (never a relative or guessed link); a record with no page (a prospect without a company) has none either. The
 links open behind the normal login: a non-admin following a link to someone else's e-mail gets the app's usual 404.
 

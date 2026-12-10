@@ -120,7 +120,7 @@ def test_full_sign_in_creates_own_session(make_client, fake: FakeZer0) -> None: 
     page = c.get("/inbox")
     assert page.status_code == 200 and 'id="logout"' in page.text and 'id="read-only-banner"' not in page.text
     m = member_by_email(PRIYA)
-    assert (m.name, m.role, m.zer0_sub, m.zer0_tenant, m.password_hash) == ("Priya Rao", "member", "u_8f3a01", TENANT, None)
+    assert (m.name, m.role, m.zer0_sub, m.zer0_tenant) == ("Priya Rao", "member", "u_8f3a01", TENANT)
     with session_scope() as db:
         assert db.scalar(select(MemberSession.zer0_role).where(MemberSession.member_id == m.id)) == "editor"
     # logout ends only sales0's session
@@ -226,10 +226,9 @@ def test_offsite_next_is_dropped(make_client, fake: FakeZer0) -> None:  # noqa: 
 
 # ---------------------------------------------------------------------- mapping + Gmail continuity
 def _seed_password_member_with_gmail(email: str) -> int:
-    """A member from the password era (an unused hash still stored) with a Gmail connection."""
+    """A member from the password era (no Zer0 identity yet) with a Gmail connection."""
     with session_scope() as db:
-        m = TeamMember(name="Priya (old)", email=email, role="member", active=True,
-                       password_hash="$argon2id$v=19$m=65536,t=3,p=4$old$old")
+        m = TeamMember(name="Priya (old)", email=email, role="member", active=True)
         db.add(m)
         db.flush()
         token = StoredToken("cid", "csecret", "refresh-token-xyz", list(SCOPES), email=email)

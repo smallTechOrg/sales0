@@ -68,7 +68,7 @@ NAV: tuple[tuple[str, str, int | None], ...] = (
     ("Suggestions", "/suggestions", None),
     ("Costs", "/costs", None),
     ("Schedule", "/schedule", None),
-    ("Health", "/health", None),
+    ("Health", "/status", None),
     ("Users", "/users", None),
     ("AI settings", "/settings/ai", None),
     ("WhatsApp", "/whatsapp", 5),

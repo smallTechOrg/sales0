@@ -62,7 +62,7 @@ A refusal is a tool result with `isError: true` and the reason as text, never a 
    member and starts sales0's own session (`sales0_session`, `SALES0_SESSION_DAYS`). Logout ends only that session.
 
 **Redirect URI.** Built from the host the browser is on, which the Host allow-list has already accepted
-(`SALES0_ALLOWED_HOSTS`, the host of `SALES0_PUBLIC_BASE_URL`, loopback): `https://<host>/auth/zer0/callback` for a public
+(`SALES0_ALLOWED_HOSTS`, the host of `SALES0_PUBLIC_URL`, loopback): `https://<host>/auth/zer0/callback` for a public
 name, the request's own scheme on loopback. Register exactly:
 
 - `https://sales0.smalltech.in/auth/zer0/callback` (the address the team uses)

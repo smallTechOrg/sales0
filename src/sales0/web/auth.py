@@ -30,7 +30,7 @@ log = get_logger("sales0.auth")
 
 COOKIE = "sales0_session"
 SESSION_PURPOSE = "session"
-OPEN_PATHS = ("/login", "/logout", "/api/health", "/static/", "/api/worker/", "/mcp",
+OPEN_PATHS = ("/login", "/logout", "/health", "/api/health", "/static/", "/api/worker/", "/mcp",
               "/auth/zer0/start", "/auth/zer0/callback")  # /mcp: bearer-authenticated in routes/mcp.py; plus "/__fixtures/" in fixture mode
 # SMA-8 public front page (routes/public.py). Matched EXACTLY, never as prefixes ("/" would otherwise open everything).
 # "/" itself only renders the landing for an anonymous visitor; the team is still sent on to the gated /inbox.
@@ -162,7 +162,7 @@ def request_hostname(request: Request) -> str:
 
 def host_allowed(request: Request, settings: Settings, *, auth_enabled: bool) -> bool:
     """DNS-rebinding guard, for every method. Open mode (no login): loopback and SALES0_HOST only. With logins:
-    also the SALES0_PUBLIC_BASE_URL host and SALES0_ALLOWED_HOSTS."""
+    also the SALES0_PUBLIC_URL host and SALES0_ALLOWED_HOSTS."""
     names = settings.allowed_host_names if auth_enabled else settings.open_mode_host_names
     return request_hostname(request) in names
 

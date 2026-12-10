@@ -45,7 +45,7 @@
           <p id="ai-current">router0, from the server settings: model <code>{{ current.server_model }}</code>, key {{ "present" if current.server_key_present else "MISSING (SALES0_LLM_API_KEY)" }}.</p>
         {% endif %}
         {% if current.updated_at and not current.managed_by_deployment %}<p class="muted">Last changed {{ current.updated_at|localdt }}{% if current.updated_by %} by {{ current.updated_by }}{% endif %}.</p>{% endif %}
-        <p class="muted">When the AI does not answer, every page shows a banner saying why, and the work it could not do is listed on the <a href="/health">Health page</a> so you can finish it by hand.</p>
+        <p class="muted">When the AI does not answer, every page shows a banner saying why, and the work it could not do is listed on the <a href="/status">Health page</a> so you can finish it by hand.</p>
       </div>
     </section>
 

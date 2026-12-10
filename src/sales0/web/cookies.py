@@ -2,7 +2,7 @@
 
 ``SALES0_COOKIE_SECURE``: ``true`` / ``false`` force it; ``auto`` (default) sets it when the request itself arrived
 over https, or ``X-Forwarded-Proto: https`` came from a peer listed in ``SALES0_TRUSTED_PROXIES``, or
-``SALES0_PUBLIC_BASE_URL`` is https.
+``SALES0_PUBLIC_URL`` is https.
 
 The decision is bound once per request by the outermost middleware (``bind_request``) so helpers called from
 anywhere in the request (``set_acting_cookie``, ``set_flash``, the session cookie) need no extra argument.
@@ -35,7 +35,7 @@ def cookie_secure(request: Request | None = None, settings: Settings | None = No
     if request is None:
         bound = _bound.get()
         return settings.session_cookie_secure if bound is None else bound
-    if (settings.public_base_url or "").lower().startswith("https://"):
+    if (settings.public_url or "").lower().startswith("https://"):
         return True
     if request.scope.get("scheme") in {"https", "wss"}:
         return True

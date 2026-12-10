@@ -75,7 +75,7 @@ def test_open_mode_accepts_loopback_names_with_any_port(make_client: Callable[..
 
 
 def test_open_mode_ignores_public_url_and_allowed_hosts(make_client: Callable[..., TestClient]) -> None:
-    c = make_client(False, SALES0_PUBLIC_BASE_URL="https://sales.example.com", SALES0_ALLOWED_HOSTS="crm.example.com")
+    c = make_client(False, SALES0_PUBLIC_URL="https://sales.example.com", SALES0_ALLOWED_HOSTS="crm.example.com")
     assert c.get("/team", headers={"Host": "sales.example.com"}).status_code == 400  # no login -> loopback only
 
 
@@ -86,7 +86,7 @@ def test_testserver_host_is_refused_unless_the_test_flag_is_on(make_client: Call
 
 
 def test_login_mode_allowlist_includes_public_url_and_allowed_hosts(make_client: Callable[..., TestClient]) -> None:
-    c = make_client(True, SALES0_PUBLIC_BASE_URL="https://sales.example.com", SALES0_ALLOWED_HOSTS="crm.example.com:8443, other.test")
+    c = make_client(True, SALES0_PUBLIC_URL="https://sales.example.com", SALES0_ALLOWED_HOSTS="crm.example.com:8443, other.test")
     assert c.get("/login", headers={"Host": "evil.example"}).status_code == 400
     assert c.post("/logout", headers={"Host": "evil.example"}).status_code == 400
     for host in ("sales.example.com", "crm.example.com", "other.test:81", "127.0.0.1:8800"):

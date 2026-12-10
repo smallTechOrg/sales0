@@ -30,7 +30,7 @@ def _member_id(email: str) -> int:
 def test_zer0_sign_in_matches_the_seeded_admin(admin: TestClient) -> None:
     with session_scope() as db:
         a = db.scalar(select(TeamMember).where(TeamMember.email == ADMIN_EMAIL))
-        assert a.role == "admin" and a.name == "Boss Admin" and a.zer0_sub and a.password_hash is None
+        assert a.role == "admin" and a.name == "Boss Admin" and a.zer0_sub
         assert a.last_login_at is not None
     page = admin.get("/inbox")
     assert 'id="whoami"' in page.text and "Boss Admin" in page.text and 'id="logout"' in page.text

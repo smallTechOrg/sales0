@@ -34,10 +34,10 @@ The Desktop client above only allows loopback redirects, so it cannot be used wh
 a server. For a hosted install:
 
 1. In step 5 choose Application type **Web application**.
-2. Under **Authorized redirect URIs** add exactly `<SALES0_PUBLIC_BASE_URL>/oauth/google/callback`,
+2. Under **Authorized redirect URIs** add exactly `<SALES0_PUBLIC_URL>/oauth/google/callback`,
    for example `https://sales.example.com/oauth/google/callback` (scheme, host, port and path must match;
    no trailing slash). Download the JSON (it has a `web` block) to `SALES0_GOOGLE_CLIENT_SECRET_PATH`.
-3. Set `SALES0_PUBLIC_BASE_URL=https://sales.example.com` and restart.
+3. Set `SALES0_PUBLIC_URL=https://sales.example.com` and restart.
 4. Each person opens **Team** on that URL and presses **Connect my Gmail**. The Team page shows the exact
    redirect URI to register. If it is not listed in the JSON's `redirect_uris`, or a Desktop client is used with
    a public URL, Connect stops with an error naming the URI.

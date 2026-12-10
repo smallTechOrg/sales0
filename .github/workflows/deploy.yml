@@ -74,10 +74,15 @@ jobs:
       - name: Health check
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         run: |
+          # GET /health answers {"status":"ok","version":"<short sha>"}: wait until the NEW revision serves it.
+          want="$(git rev-parse --short=7 HEAD)"
           for i in 1 2 3 4 5 6; do
-            if curl -fsS -m 60 "$SERVICE_URL/api/health"; then echo; break; fi
-            echo "not healthy yet (attempt $i)"; sleep 10
+            body="$(curl -fsS -m 60 "$SERVICE_URL/health" || true)"
+            echo "$body"
+            if printf %s "$body" | grep -q "\"version\": *\"$want\""; then break; fi
+            echo "not healthy on $want yet (attempt $i)"; sleep 10
             if [ "$i" = 6 ]; then echo "health check failed"; exit 1; fi
           done
+          curl -fsS -m 60 "$SERVICE_URL/api/health"; echo  # the old path stays as an alias
           gcloud run services describe sales0 --region us-central1 --project ai-agent-boilerplate0 \
             --format='value(status.latestReadyRevisionName)' | sed 's/^/serving revision: /'

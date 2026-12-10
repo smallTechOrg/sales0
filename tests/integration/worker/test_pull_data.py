@@ -29,8 +29,8 @@ def seed_hosted() -> None:
     """Connected rows incl. the company model, FK cycles, JSON/date columns, and secrets that must never leave."""
     with session_scope() as db:
         db.execute(insert(T["team_members"]), [
-            {"id": 7, "name": "Real Person", "email": "real.person@example.test", "role": "admin", "active": True, "created_at": WHEN, "password_hash": "$argon2id$HOSTED-SECRET", "must_reset": False},
-            {"id": 8, "name": "Other", "email": "other@example.test", "role": "member", "active": True, "created_at": WHEN, "password_hash": None, "must_reset": False},
+            {"id": 7, "name": "Real Person", "email": "real.person@example.test", "role": "admin", "active": True, "created_at": WHEN, "zer0_tenant": "t", "zer0_sub": "HOSTED-SUB", "must_reset": False},
+            {"id": 8, "name": "Other", "email": "other@example.test", "role": "member", "active": True, "created_at": WHEN, "zer0_tenant": None, "zer0_sub": None, "must_reset": False},
         ])
         db.execute(insert(T["member_sessions"]).values(member_id=7, sid_hash="a" * 64, remember=False, created_at=WHEN, rotated_at=WHEN, expires_at=WHEN))
         db.execute(insert(T["linkedin_profiles"]).values(id=50, slug="in/asha", kind="person", profile_url="https://www.linkedin.com/in/asha"))
@@ -102,9 +102,9 @@ def test_pull_copies_everything_but_secrets(seeded: TestClient, worker_client: W
     # secrets and accounts: nothing came across, ONE local admin exists, actor references point at it
     for table in SECRET_TABLES:
         assert local_rows(out, f'SELECT count(*) FROM "{table}"')[0][0] == 0, table
-    members = local_rows(out, "SELECT id, email, role, active, password_hash FROM team_members")
+    members = local_rows(out, "SELECT id, email, role, active, zer0_sub FROM team_members")
     assert [(m[0], m[1], m[2], m[3]) for m in members] == [(1, ADMIN_EMAIL, "admin", 1)]
-    assert members[0][4] is None and "HOSTED-SECRET" not in str(members)  # no password: the copy runs in open mode
+    assert members[0][4] is None and "HOSTED-SUB" not in str(members)  # no Zer0 identity: the copy runs in open mode
     assert local_rows(out, "SELECT actor_user_id FROM keywords WHERE id=61") == [(1,)]
     assert local_rows(out, "SELECT actor_user_id FROM scrape_runs WHERE id=60") == [(1,)]
     assert result.fk_violations == 0
@@ -134,13 +134,13 @@ def test_the_pulled_file_boots_the_app_without_outbound_ability(seeded: TestClie
     out = tmp_path / "pulled" / "sales0.db"
     pull(worker_client, out, out=lambda _l: None)
     for key, value in {
-        "SALES0_MODE": "local", "SALES0_WORKER_TOKEN": "", "SALES0_PUBLIC_BASE_URL": "", "SALES0_DATABASE_URL": f"sqlite:///{out}",
+        "SALES0_MODE": "local", "SALES0_WORKER_TOKEN": "", "SALES0_PUBLIC_URL": "", "SALES0_DATABASE_URL": f"sqlite:///{out}",
         "SALES0_DATA_DIR": str(out.parent), "SALES0_SCHEDULER_ENABLED": "false", "SALES0_LINKEDIN_MODE": "fixture", "SALES0_GMAIL_DAILY_SEND_CAP": "0",
         "SALES0_REPLY_POLL_MINUTES": "0", "SALES0_SHEET_SYNC_MINUTES": "0",
     }.items():
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("SALES0_WORKER_TOKEN")
-    monkeypatch.delenv("SALES0_PUBLIC_BASE_URL")
+    monkeypatch.delenv("SALES0_PUBLIC_URL")
     for key in ("SALES0_ZER0_ISSUER", "SALES0_ZER0_TENANT", "SALES0_ZER0_CLIENT_ID", "SALES0_ZER0_CLIENT_SECRET"):
         monkeypatch.delenv(key, raising=False)
     reset_settings()

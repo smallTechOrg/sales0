@@ -29,7 +29,7 @@ and scraping happens on a laptop running `sales0 worker`.
   member's Gmail every `SALES0_WORKER_REPLY_CHECK_MINUTES` (default 10) via `POST /api/worker/replies/check` (worker
   token; throttled server-side; bounded to 90 s). No new credentials: it uses the existing worker token and each
   member's Gmail connection. While the worker is off, the header says "Replies: waiting for the worker" and
-  `/health` says what to do; "Check now" on `/replies` still works.
+  the Health page (`/status`) says what to do; "Check now" on `/replies` still works.
 * A manual action that could outlive a request is chunked: the reply check stops starting new work after
   `SALES0_HOSTED_ACTION_BUDGET_S` (default 240 s) and shows "More conversations remain - click Check now again".
   Discovery is not a request at all: it is a queued row the worker drives with many short requests.
@@ -76,10 +76,11 @@ export GOOGLE_CLIENT_SECRET_FILE=path/to/google_client_secret.json   # a *Web ap
    `--step deploy`, `--step verify`. Every command is guarded ("create only if missing"), so re-running never rotates a secret or
    re-creates the role, and a failed run can simply be repeated.
 3. The service is reached only at `https://sales0.smalltech.in` (Cloud Run domain mapping; deploys pass `--no-default-url`,
-   so there is no `run.app` URL). The script sets `SALES0_PUBLIC_BASE_URL` to it (Gmail redirect URI, secure cookies,
+   so there is no `run.app` URL). The script sets `SALES0_PUBLIC_URL` to it (Gmail redirect URI, secure cookies,
    allowed Host). Another domain: `PUBLIC_URL=https://your.domain deploy/deploy.sh --apply --step deploy`.
-4. First boot takes a little longer (database creation + 19 migrations). `curl <url>/api/health` should answer
-   `{"ok":true,"data":{"status":"ok"}}`.
+4. First boot takes a little longer (database creation + all migrations). `curl <url>/health` should answer
+   `{"status":"ok","version":"<short commit>"}` (agent standard; 503 with `"status":"error"` when the database is down).
+   The older `curl <url>/api/health` (`{"ok":true,"data":{"status":"ok"}}`) still works.
 
 If the first boot logs `database bootstrap failed`, see "Troubleshooting".
 
@@ -95,7 +96,8 @@ Set by the image / `deploy.sh` (nothing to do by hand):
 | `SALES0_ATTACHMENTS_BUCKET=sales0-files` | env (`deploy.sh`) | **where deck PDFs (email attachments) live**: object `decks/<sha256>.pdf`, read with the runtime service account's (`sales0-run@`) Application Default Credentials (no key file). Required in hosted mode: without it deck upload / approve / send refuse with `attachments_not_configured` instead of silently writing to `/tmp` |
 | `SALES0_AUTO_MIGRATE=true` | image | create database + `alembic upgrade head` at boot |
 | `SALES0_DB_HOST=10.110.112.7`, `SALES0_DB_NAME=sales0`, `SALES0_DB_USER=sales0_app`, `SALES0_DB_SSLMODE=require` | env | PostgreSQL connection (pool 2 + 2 overflow, recycled every 5 min) |
-| `SALES0_PUBLIC_BASE_URL` | env | https URL of the service |
+| `SALES0_PUBLIC_URL` | env | https URL of the service (the old name `SALES0_PUBLIC_BASE_URL` is still read as a fallback for one release) |
+| `SALES0_VERSION` | env (`deploy.sh`: the checked-out commit, `git rev-parse --short=7 HEAD`; override with `VERSION=`) | reported by `GET /health` |
 | `SALES0_GOOGLE_CLIENT_SECRET_PATH=/secrets/google/google_client_secret.json` | env | where the secret is mounted |
 | `SALES0_DB_PASSWORD` | secret `sales0-db-password` | role password |
 | `SALES0_SECRET_KEY` | secret `sales0-secret-key` | encrypts Gmail tokens, signs cookies. **Back it up**; losing it makes stored Gmail tokens unreadable |
@@ -113,7 +115,7 @@ Optional: `SALES0_ADMIN_EMAIL` / `SALES0_ADMIN_NAME` (first admin; default `admi
 `SALES0_SHEET_CLIENT_SOURCING_ID` / `SALES0_SHEET_METRICS_ID` to enable the read-only sheet sync. The full table is in the README.
 
 The app **refuses to boot** in hosted mode (clear message, exit code 2) unless: the database is PostgreSQL, a secret key
-is set, `SALES0_PUBLIC_BASE_URL` is https, a worker token is set, `SALES0_LINKEDIN_MODE` is `live`, and all four
+is set, `SALES0_PUBLIC_URL` is https, a worker token is set, `SALES0_LINKEDIN_MODE` is `live`, and all four
 `SALES0_ZER0_ISSUER` / `_TENANT` / `_CLIENT_ID` / `_CLIENT_SECRET` are set ("Sign in with Google" via Zer0 is the only
 login; there is no password login and no fallback). Open mode is impossible.
 
@@ -296,7 +298,7 @@ console for the project that owns the OAuth consent screen:
 
 1. Credentials -> Create credentials -> OAuth client ID -> **Web application**.
 2. Authorised redirect URI, exactly: `https://sales0.smalltech.in/oauth/google/callback`
-   (it must equal `SALES0_PUBLIC_BASE_URL` + `/oauth/google/callback`; no trailing slash).
+   (it must equal `SALES0_PUBLIC_URL` + `/oauth/google/callback`; no trailing slash).
 3. Download the JSON to `data/google_client_secret.json` (gitignored) and make it the secret:
    `deploy/deploy.sh --apply --step secrets` (creates `sales0-google-client-secret` if missing). To replace it later:
    `gcloud secrets versions add sales0-google-client-secret --data-file=... --project ai-agent-boilerplate0`, then

@@ -139,7 +139,7 @@ BODY = "SECRET-BODY-TEXT do not leak"
 @pytest.fixture
 def linked(monkeypatch: pytest.MonkeyPatch, db_url: str):  # noqa: ANN001, ARG001
     monkeypatch.setenv("SALES0_MCP_TOKEN", TOKEN)
-    monkeypatch.setenv("SALES0_PUBLIC_BASE_URL", BASE + "/")
+    monkeypatch.setenv("SALES0_PUBLIC_URL", BASE + "/")
     _with_zer0(monkeypatch)
     reset_settings()
     from sales0.web.app import create_app
@@ -230,7 +230,7 @@ def test_every_record_links_into_the_app_and_the_pages_exist(linked: TestClient)
         assert linked.get(url.removeprefix(BASE)).status_code == 200, url
 
 
-def test_no_url_field_without_a_public_base_url(mcp: TestClient) -> None:
+def test_no_url_field_without_a_public_url(mcp: TestClient) -> None:
     ids = seed()
     for name, args in (("pipeline_summary", {}), ("list_pipeline", {}), ("due_follow_ups", {}), ("search_companies", {}),
                        ("company_details", {"company_id": ids["acme"]}), ("outreach_status", {})):
@@ -299,10 +299,13 @@ def test_list_pipeline_filters(linked: TestClient) -> None:
     assert names(ok(linked, "list_pipeline", {"priority": "none"})) == {"Bela Shah"}
     assert names(ok(linked, "list_pipeline", {"source": "import"})) == {"Bela Shah"}
     today = date.today()
-    recent = {"date_from": (today - timedelta(days=2)).isoformat(), "date_to": (today + timedelta(days=2)).isoformat()}
+    recent = {"from": (today - timedelta(days=2)).isoformat(), "to": (today + timedelta(days=2)).isoformat()}
     assert names(ok(linked, "list_pipeline", recent)) == both
-    assert names(ok(linked, "list_pipeline", {"date_to": (today - timedelta(days=3)).isoformat()})) == set()
-    assert names(ok(linked, "list_pipeline", {"date_from": (today + timedelta(days=3)).isoformat()})) == set()
+    assert names(ok(linked, "list_pipeline", {"to": (today - timedelta(days=3)).isoformat()})) == set()
+    assert names(ok(linked, "list_pipeline", {"to": today.isoformat()})) == set()  # `to` is exclusive: today is out
+    assert names(ok(linked, "list_pipeline", {"to": (today + timedelta(days=1)).isoformat()})) == both
+    assert names(ok(linked, "list_pipeline", {"from": (today + timedelta(days=3)).isoformat()})) == set()
+    assert names(ok(linked, "list_pipeline", {"from": f"{today - timedelta(days=1)}T00:00:00Z"})) == both  # a date-time works too
     assert ok(linked, "list_pipeline", {"kind": "leads", "owner": "priya", "priority": "high", **recent})["kind"] == "leads"
     card = next(c for col in ok(linked, "list_pipeline", {"q": "bela"})["columns"] for c in col["cards"])
     assert card["source"] == "import" and card["added_on"]
@@ -321,8 +324,8 @@ def test_search_companies_filters(linked: TestClient) -> None:
     assert found({"priority": "high"}) == {"Acme Ltd"} and found({"priority": "none"}) == {"Globex"}
     assert found({"stage": "prospect"}) == {"Acme Ltd", "Globex"} and found({"stage": "client"}) == set()
     today = date.today()
-    assert found({"date_from": (today - timedelta(days=2)).isoformat()}) == {"Acme Ltd", "Globex"}
-    assert found({"date_to": (today - timedelta(days=3)).isoformat()}) == set()
+    assert found({"from": (today - timedelta(days=2)).isoformat()}) == {"Acme Ltd", "Globex"}
+    assert found({"to": (today - timedelta(days=3)).isoformat()}) == set()
 
 
 def test_due_follow_ups_filters(linked: TestClient) -> None:
@@ -332,8 +335,8 @@ def test_due_follow_ups_filters(linked: TestClient) -> None:
     assert ok(linked, "due_follow_ups", {"owner": "priya"})["overdue_total"] == 1
     assert ok(linked, "due_follow_ups", {"owner": "ravi"})["overdue_total"] == 0  # assigned to Priya, not Ravi
     today = date.today()
-    assert ok(linked, "due_follow_ups", {"due_from": (today - timedelta(days=4)).isoformat()})["overdue_total"] == 1
-    gone = ok(linked, "due_follow_ups", {"due_to": (today - timedelta(days=5)).isoformat()})
+    assert ok(linked, "due_follow_ups", {"from": (today - timedelta(days=4)).isoformat()})["overdue_total"] == 1
+    gone = ok(linked, "due_follow_ups", {"to": (today - timedelta(days=5)).isoformat()})
     assert gone["overdue_total"] == 0 and gone["overdue"] == []
     row = ok(linked, "due_follow_ups")["overdue"][0]
     assert row["assignee"] == "Priya Nair" and row["note"] == "Send the deck" and row["overdue"] is True
@@ -356,7 +359,7 @@ def test_outreach_status_metadata_only(linked: TestClient) -> None:
     assert ok(linked, "outreach_status", {"include_contact_details": True})["waiting"]["emails"][0]["to"] == "asha@acme.example"
     mine = ok(linked, "outreach_status", {"owner": "priya"})
     assert (mine["waiting"]["total"], mine["sent"]["total"]) == (1, 0)
-    old = ok(linked, "outreach_status", {"date_to": (date.today() - timedelta(days=3)).isoformat()})
+    old = ok(linked, "outreach_status", {"to": (date.today() - timedelta(days=3)).isoformat()})
     assert (old["waiting"]["total"], old["sent"]["total"], old["replied"]["total"]) == (0, 0, 0)
     assert ok(linked, "outreach_status", {"limit": 1})["sent"]["shown"] == 1
 
@@ -368,8 +371,30 @@ def test_new_filter_errors_are_tool_errors(linked: TestClient) -> None:
     assert "priority must be one of" in err(linked, "list_pipeline", {"priority": "urgent"})
     assert "source must be one of" in err(linked, "list_pipeline", {"source": "fax"})
     assert "stage must be one of" in err(linked, "search_companies", {"stage": "deal"})
-    assert "date like" in err(linked, "search_companies", {"date_from": "last week"})
-    assert "must not be after" in err(linked, "outreach_status", {"date_from": "2026-02-01", "date_to": "2026-01-01"})
-    assert "due_from must be a date" in err(linked, "due_follow_ups", {"due_from": "soon"})
+    assert "from must be an ISO 8601 date" in err(linked, "search_companies", {"from": "last week"})
+    assert "from must be before to" in err(linked, "outreach_status", {"from": "2026-02-01", "to": "2026-01-01"})
+    assert "from must be before to" in err(linked, "outreach_status", {"from": "2026-02-01", "to": "2026-02-01"})
+    assert "to must be an ISO 8601 date" in err(linked, "due_follow_ups", {"to": "soon"})
+    # the old names are refused with the new ones, never silently ignored
+    assert "date_from -> from" in err(linked, "search_companies", {"date_from": "2026-01-01"})
+    assert "due_to -> to" in err(linked, "due_follow_ups", {"due_to": "2026-01-01"})
     assert "owner" in err(linked, "outreach_status", {"owner": "nobody"})
     assert "true or false" in err(linked, "outreach_status", {"include_contact_details": 1})
+
+
+def test_list_tools_say_total_and_truncated(linked: TestClient) -> None:
+    """Agent standard: every list result has `total` (all matches) and `truncated` (more matched than returned)."""
+    seed()
+    one = ok(linked, "search_companies", {"limit": 1})
+    assert (one["total"], len(one["companies"]), one["truncated"]) == (2, 1, True)
+    every = ok(linked, "search_companies")
+    assert (every["total"], every["truncated"]) == (2, False)
+    board = ok(linked, "list_pipeline", {"limit": 1})
+    assert board["total"] == 2 and board["total"] == sum(c["total"] for c in board["columns"])
+    assert board["truncated"] is any(c["total"] > len(c["cards"]) for c in board["columns"])
+    assert all(c["truncated"] is (c["total"] > c["shown"]) for c in board["columns"])
+    assert ok(linked, "list_pipeline")["truncated"] is False
+    due = ok(linked, "due_follow_ups")
+    assert due["total"] == due["overdue_total"] + due["due_today_total"] and due["truncated"] is False
+    out = ok(linked, "outreach_status", {"limit": 1})
+    assert out["truncated"] is False and all(out[k]["truncated"] is False for k in ("waiting", "sent", "replied", "failed"))
