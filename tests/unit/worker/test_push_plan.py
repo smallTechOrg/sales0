@@ -7,7 +7,7 @@ from sales0.db.base import Base
 from sales0.services import data_import as plan
 from sales0.worker.push_data import batches
 
-SECRET_TABLES = {"gmail_connections", "member_sessions", "password_tokens", "linkedin_session", "team_members"}
+SECRET_TABLES = {"gmail_connections", "member_sessions", "linkedin_session", "team_members"}
 
 
 def test_every_table_is_planned_or_skipped_on_purpose() -> None:
