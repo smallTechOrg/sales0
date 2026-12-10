@@ -1,7 +1,7 @@
 """q38: drop the last password-login leftovers, the unused ``password_tokens`` table and
 ``team_members.must_reset``. Sign-in is Zer0-only (docs/zer0-identity.md); nothing has read or written either since q34.
 
-Revision ID: q38_drop_password_leftovers_7e3a9c52
+Revision ID: q38_drop_pw_leftovers_7e3a9c52
 Revises: q37_drop_passwords_2d6b8f41
 Create Date: 2026-12-10
 """
@@ -13,7 +13,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "q38_drop_password_leftovers_7e3a9c52"
+revision: str = "q38_drop_pw_leftovers_7e3a9c52"
 down_revision: str | Sequence[str] | None = "q37_drop_passwords_2d6b8f41"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
