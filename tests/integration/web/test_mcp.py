@@ -288,7 +288,7 @@ def names(board: dict[str, Any]) -> set[str]:
 
 
 def test_list_pipeline_filters(linked: TestClient) -> None:
-    from datetime import date, timedelta
+    from datetime import timedelta
 
     seed()
     both = {"Asha Rao", "Bela Shah"}
@@ -298,7 +298,10 @@ def test_list_pipeline_filters(linked: TestClient) -> None:
     assert names(ok(linked, "list_pipeline", {"priority": "high"})) == {"Asha Rao"}
     assert names(ok(linked, "list_pipeline", {"priority": "none"})) == {"Bela Shah"}
     assert names(ok(linked, "list_pipeline", {"source": "import"})) == {"Bela Shah"}
-    today = date.today()
+    from sales0.clock import local_today
+    from sales0.config import get_settings
+
+    today = local_today(get_settings().tz)  # the app's day, not the machine's (they differ just after midnight)
     recent = {"from": (today - timedelta(days=2)).isoformat(), "to": (today + timedelta(days=2)).isoformat()}
     assert names(ok(linked, "list_pipeline", recent)) == both
     assert names(ok(linked, "list_pipeline", {"to": (today - timedelta(days=3)).isoformat()})) == set()

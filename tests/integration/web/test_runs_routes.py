@@ -59,7 +59,9 @@ def test_daily_run_cap_disables_run_now_with_the_count(client: TestClient, monke
     reset_settings()
     set_session("connected")
     client.post("/setup/keywords", data={"text": "ai workshop"}, headers=HX)
-    make_run("succeeded", posts_seen=4)
+    from sales0.clock import utcnow
+
+    make_run("succeeded", posts_seen=4, started_at=utcnow())  # not 5 minutes ago: just after midnight that is yesterday
     panel = unescape(_panel(client.get("/runs").text))
     assert "Daily run limit reached (1/1)." in panel and _run_now_disabled(panel)
     assert "Today: 1/1 runs · 4/2000 posts scanned" in panel
