@@ -164,10 +164,24 @@ def canonical_post_url(copied: object, base: str) -> tuple[str | None, str | Non
     return None, None
 
 
+SHORT_LINK_HOSTS = frozenset({"lnkd.in", "www.lnkd.in"})
+
+
+def is_short_link(url: str | None) -> bool:
+    """SMA-192: a LinkedIn short link (``https://lnkd.in/abc123``) - accepted as the post link."""
+    try:
+        parts = urlsplit((url or "").strip())
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and (parts.hostname or "").lower() in SHORT_LINK_HOSTS and len(parts.path) > 1
+
+
 def link_kind_of(url: str | None) -> LinkKind | None:
     """What a card link points at: ``post`` | ``profile`` | ``search`` | ``other``; None for empty."""
     if not isinstance(url, str) or not url.strip():
         return None
+    if is_short_link(url):  # SMA-192: a shortened LinkedIn link (lnkd.in/...) opens the post
+        return "post"
     path = _path_of(url.strip())
     if path is None:
         return "other"

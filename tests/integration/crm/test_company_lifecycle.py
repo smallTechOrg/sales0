@@ -111,7 +111,7 @@ def test_mark_client_directly_for_a_company_without_enquiry(db) -> None:
     assert co.stage == "client"
 
 
-def test_off_ramps_and_reopen_return_to_prospects_as_new(db) -> None:
+def test_off_ramps_and_reopen_return_to_where_they_were_closed_from(db) -> None:
     _, v, co = _accepted(db)
     prospects.move_stage(db, v.id, "follow_up")
     lifecycle.go_off_ramp(db, co.id, "dormant", actor=Actor("Ana", None))
@@ -119,7 +119,8 @@ def test_off_ramps_and_reopen_return_to_prospects_as_new(db) -> None:
     assert (co.off_ramp, co.stage, co.sub_status, co.resume_sub_status) == ("dormant", "prospect", "follow_up", "follow_up")
     lifecycle.reopen(db, co.id)
     db.refresh(co)
-    assert (co.off_ramp, co.stage, co.sub_status) == (None, "prospect", "new")  # q24: reopen = Prospects / New
+    # SMA-193: a recovered enquiry company goes back to the Enquiries board at the stage it was closed from
+    assert (co.off_ramp, co.stage, co.sub_status, co.pipeline_path or "enquiry") == (None, "prospect", "follow_up", "enquiry")
     lifecycle.mark_lead(db, co.id)
     lifecycle.go_off_ramp(db, co.id, "not_interested", reason="budget")
     db.refresh(co)
@@ -180,3 +181,16 @@ def test_reply_only_suggests_a_lead(db, installed) -> None:
     assert co.stage == "prospect"  # not moved
     assert lifecycle.active_suggestion(co) is not None
     assert db.scalar(select(Prospect.status).where(Prospect.id == v.id)) == "open"
+
+
+def test_a_recovered_enquiry_is_back_on_the_enquiries_board(db) -> None:
+    """SMA-193: closing and recovering an enquiry company never sends it to the outreach (Prospects) board."""
+    from sales0.services.crm.company_pipeline import board_of
+
+    _, v, co = _accepted(db)
+    prospects.move_stage(db, v.id, "contacted")
+    lifecycle.go_off_ramp(db, co.id, "not_interested", reason="no budget")
+    lifecycle.reopen(db, co.id)
+    db.refresh(co)
+    assert (co.off_ramp, co.sub_status) == (None, "contacted")
+    assert board_of(co.stage, co.sub_status, co.off_ramp, True, co.pipeline_path) == "enquiries"
