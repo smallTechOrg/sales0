@@ -64,6 +64,10 @@ def edit(
     if unknown:
         raise DomainError("enquiry_invalid", f"Unknown field: {sorted(unknown)[0]}.", 400)
     clean = {k: _clean(k, v) for k, v in fields.items()}
+    if clean.get("source_url"):  # SMA-192: a shortened LinkedIn link is expanded to the full post link when possible
+        from sales0.services import short_links
+
+        clean["source_url"] = short_links.normalise(clean["source_url"])
     if "source_url" in fields and clean["source_url"] != e.source_url:
         from sales0.scraper.urls import link_kind_of
         from sales0.services.importer.paste import POST_LINK_NOT_POST, POST_LINK_REQUIRED

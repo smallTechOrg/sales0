@@ -264,8 +264,10 @@ def go_off_ramp(db: Session, company_id: int, off_ramp: str, *, reason: str | No
 
 
 def reopen(db: Session, company_id: int, *, actor: Actor = TEAM, is_admin: bool = False, now: datetime | None = None) -> Company:
-    """Reopen a closed company: it goes back to the Prospects board as New (q24; a lost client is won back as a client).
-    Do not contact needs an admin."""
+    """Reopen (recover) a closed company: it returns to the pipeline and the stage it was closed from (SMA-193) - an
+    enquiry company to the Enquiries board, an outreach one to the Prospects board, at the stage its prospect had; a
+    company closed as a lead gets that lead back at the stage before Lost / No response; a lost client is won back as a
+    client. Do not contact needs an admin."""
     co = company_row(db, company_id)
     stamp = now_or(now)
     off = co.off_ramp
@@ -288,14 +290,38 @@ def reopen(db: Session, company_id: int, *, actor: Actor = TEAM, is_admin: bool 
         db.refresh(co)
         if off == "lost_client" or co.stage == "client":
             return co
-    co.pipeline_path = "outreach"  # SMA-33: reopened = back to Prospects: New
-    _restart_as_new(db, co, actor=actor, now=stamp)
+    if _closed_as_lead(db, co):
+        # SMA-166: a company closed while it was a lead restarts as a prospect (Prospects: New); its lead stays closed
+        co.pipeline_path = "outreach"
+        _restart_as_new(db, co, actor=actor, now=stamp)
+        where = "back to Prospects as New"
+    else:
+        # SMA-193: a company closed as a prospect goes back where it was closed from - the same pipeline (an enquiry
+        # company to the Enquiries board) and the stage its prospect had
+        _restart_as_new(db, co, actor=actor, now=stamp, keep_stage=True)
+        p = primary_prospect(db, co.id)
+        board = "Enquiries" if (co.pipeline_path or "enquiry") == "enquiry" and _has_accepted_enquiry(db, co.id) else "Prospects"
+        where = f"back to {board}: {stage_label(p.stage) if p else 'New'}"
     _refresh(db, co)
     if off not in COMPANY_ONLY_OFF_RAMPS:
         timeline.add_event(db, subject_type="company", subject_id=company_id, kind="stage_change", company_id=company_id,
-                           body=f"Reopened (was {OFF_RAMP_LABELS.get(off, off)}): back to Prospects as New",
+                           body=f"Reopened (was {OFF_RAMP_LABELS.get(off, off)}): {where}",
                            data={"reopened": off}, actor=actor, occurred_at=stamp)
     return co
+
+
+def _has_accepted_enquiry(db: Session, company_id: int) -> bool:
+    from sales0.db.models import Enquiry
+
+    return db.scalar(select(Enquiry.id).where(Enquiry.company_id == company_id, Enquiry.review_status == "accepted").limit(1)) is not None
+
+
+def _closed_as_lead(db: Session, co: Company) -> bool:
+    """The company was a lead when it was closed (its current close came from / with a lead's Lost or No response)."""
+    if _revivable_lead(db, co.id, co.off_ramp_at) is not None:
+        return True
+    open_or_closed_prospects = [p for p in ledger_prospects(db, co.id) if p.status in ("open", "closed")]
+    return not open_or_closed_prospects and _last_closed_lead(db, co.id) is not None
 
 
 def _last_closed_lead(db: Session, company_id: int) -> Lead | None:
@@ -318,7 +344,7 @@ def _revivable_lead(db: Session, company_id: int, close_start: datetime | None) 
     return last
 
 
-def _restart_as_new(db: Session, co: Company, *, actor: Actor, now: datetime) -> None:
+def _restart_as_new(db: Session, co: Company, *, actor: Actor, now: datetime, keep_stage: bool = False) -> None:
     """Make the company an open prospect at New: reopen its latest closed prospect row (back to New), or start a fresh
     prospect row when the earlier one became a lead (that lead stays closed in the history)."""
     rows = ledger_prospects(db, co.id)
@@ -357,7 +383,7 @@ def _restart_as_new(db: Session, co: Company, *, actor: Actor, now: datetime) ->
             if last is not None:
                 followups.restore_cancelled(db, lead_id=last.id, reasons=followups.LEAD_CLOSE_REASONS, since=last.closed_at,
                                             move_to_prospect_id=target.id, actor=actor, now=now)
-    if target.stage != "new":
+    if target.stage != "new" and not keep_stage:  # SMA-193: a recovered prospect keeps the stage it was closed from
         prospects.move_stage(db, target.id, "new", actor=actor, note="Reopened", now=now)
 
 

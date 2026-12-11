@@ -42,9 +42,9 @@ INVALID_TEXT = "Paste at least 40 characters of the post."
 INVALID_LINK = "That link does not look like a web address (start it with https://)."
 
 
-POST_LINK_REQUIRED = "Add the link to the LinkedIn post (linkedin.com/posts/... or linkedin.com/feed/update/...)."
+POST_LINK_REQUIRED = "Add the link to the LinkedIn post (linkedin.com/posts/..., linkedin.com/feed/update/... or a lnkd.in short link)."
 POST_LINK_NOT_POST = ("That link is not a LinkedIn post - it looks like a profile or another page. Open the post and copy its "
-                      "link (linkedin.com/posts/... or linkedin.com/feed/update/...).")
+                      "link (linkedin.com/posts/..., linkedin.com/feed/update/... or a lnkd.in short link).")
 
 def _clean_link(link: str | None) -> str | None:
     value = (link or "").strip()
@@ -101,6 +101,10 @@ def paste_post(
         raise DomainError("paste_invalid", INVALID_TEXT, 400)
     body = body[:MAX_TEXT_CHARS]
     url = _clean_link(link)
+    if url:  # SMA-192: a shortened LinkedIn link (lnkd.in/...) is expanded to the full post link when possible
+        from sales0.services import short_links
+
+        url = short_links.normalise(url)
     # SMA-133: every enquiry added by hand carries the link to its LinkedIn post (not the author's profile)
     if not url:
         raise DomainError("paste_invalid", POST_LINK_REQUIRED, 400)
