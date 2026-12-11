@@ -89,7 +89,7 @@ def test_new_sdui_post_stores_ck_ref_and_the_profile_link_never_the_search_url(d
     assert kind == "new"
     e = db.get(Enquiry, eid)
     assert e is not None
-    assert e.source_url == "https://www.linkedin.com/in/priya-menon-fx/"
+    assert e.source_url is None  # SMA-197: no permalink yet -> no post link (never the profile)
     assert e.author_profile_url == "https://www.linkedin.com/in/priya-menon-fx/"
     src = db.scalars(select(EnquirySource).where(EnquirySource.enquiry_id == eid)).one()
     # inbox feedback A2: post -> profile -> (only if neither) search; the author profile is known here
@@ -144,7 +144,7 @@ def test_fingerprint_candidate_query_escapes_like_wildcards_in_the_slug(db: Sess
 def test_later_permalink_upgrades_a_profile_link_and_adds_the_urn_source_row(db: Session) -> None:
     run1, run2, run3 = make_run(), make_run(), make_run()
     _, eid = upsert_post(db, sdui_post("KEYP2", LONG), run1, None, "corporate ai training")
-    assert db.get(Enquiry, eid).source_url.endswith("/in/priya-menon-fx/")  # type: ignore[union-attr]
+    assert db.get(Enquiry, eid).source_url is None  # type: ignore[union-attr]  # SMA-197: not the profile
     # Run 2: "Copy link to post" yielded the URN -> ref is the URN, not seen before -> content match.
     kind, again = upsert_post(db, sdui_post("KEYP2", LONG, urn=P2_URN), run2, None, "corporate ai training")
     assert (kind, again) == ("dupe_content", eid)
@@ -184,4 +184,5 @@ def test_empty_text_sdui_posts_never_merge_with_each_other(db: Session) -> None:
 
 def test_post_without_author_or_permalink_links_to_the_search_url(db: Session) -> None:
     _, eid = upsert_post(db, sdui_post("KEYS", LONG, slug=""), make_run(), None, "ai workshop")
-    assert db.get(Enquiry, eid).source_url == SEARCH_URL  # type: ignore[union-attr]
+    assert db.get(Enquiry, eid).source_url is None  # type: ignore[union-attr]  # SMA-197: a search page is not the post
+    assert db.scalar(select(EnquirySource.source_url).where(EnquirySource.enquiry_id == eid)) == SEARCH_URL  # where it was seen

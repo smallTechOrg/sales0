@@ -152,7 +152,7 @@ def test_genuine_creates_the_enquiry_and_moves_the_text(db: Session) -> None:
     assert (e.seen_post_id, e.author_profile_id, e.posted_relative, e.prompt_version) == (
         row.id, s.profile_id, "2d", "triage-v4")
     assert e.company == "Acme Logistics" and e.content_hash == row.content_hash and e.date_posted is not None
-    assert e.source_url == "https://www.linkedin.com/in/priya-menon-fx/"  # no permalink yet: the profile
+    assert e.source_url is None  # SMA-197: no permalink yet -> no post link (the profile is in author_profile_url)
     assert [x.source_ref for x in e.sources] == ["ck:k1"] and [h.keyword_text for h in e.keyword_hits] == [KW]
     assert db.scalar(select(LinkedinProfile.relevant_count).where(LinkedinProfile.id == s.profile_id)) == 1
     call = db.scalars(select(LlmCall).where(LlmCall.seen_post_id == row.id)).one()

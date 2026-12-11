@@ -40,6 +40,9 @@ def startup_backfill(db: Session) -> None:
     from sales0.services.crm import company_contacts
 
     company_contacts.move_company_only_people(db)  # SMA-124: once per database
+    from sales0.services import seen_posts
+
+    seen_posts.repair_post_links(db)  # SMA-197: once per database
     if db.get(AppMeta, BACKFILL_KEY) is not None:
         return
     flags.recompute_all(db)

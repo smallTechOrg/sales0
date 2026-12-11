@@ -101,6 +101,24 @@ def _hash_for(post: ScrapedPost) -> str:
     return content_hash(post.text)
 
 
+LINKEDIN_BASE = "https://www.linkedin.com"
+
+
+def post_permalink(url: str | None, *refs: str | None) -> str | None:
+    """SMA-197: the enquiry's post link - the captured post link, else the permalink rebuilt from the post's activity id
+    (in a URN / URL we saw), else None. Never the author's profile or a search page (those have their own fields)."""
+    from sales0.scraper.urls import link_kind_of
+
+    if url and link_kind_of(url) == "post":
+        return url
+    for ref in refs:
+        m = ACTIVITY_RE.search(ref or "")
+        if m:
+            kind = {"activity": "activity", "ugcpost": "ugcPost", "share": "share"}[m.group(0).split(m.group(1))[0][:-1].lower()]
+            return f"{LINKEDIN_BASE}/feed/update/urn:li:{kind}:{m.group(1)}/"
+    return None
+
+
 def _source_url(post: ScrapedPost) -> str | None:
     """enquiry_sources.source_url: the permalink when known, else the author's profile, else (only if neither)
     the search page it was seen on (inbox feedback A2: never a search page when a profile is known)."""
@@ -241,7 +259,7 @@ def upsert_post(
         author_name=clip(post.author_name, 200),
         author_headline=clip(post.author_headline, 500),
         author_profile_url=post.author_profile_url,
-        source_url=post.url,
+        source_url=post_permalink(post.url, post.urn, post.url, post.source_ref),  # SMA-197: the post, never the profile
         activity_id=activity_id_of(post.urn, post.url, post.source_ref),
         date_posted=post.posted_date,
         date_added=now,

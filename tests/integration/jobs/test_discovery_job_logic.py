@@ -525,7 +525,8 @@ def test_sdui_run_dedupes_changed_keys_and_upgrades_links_across_runs(db_url: st
         p1 = db.scalar(select(EnquirySource.enquiry_id).where(EnquirySource.source_ref == "ck:P1-cat"))
         assert db.scalar(select(EnquirySource.enquiry_id).where(EnquirySource.source_ref == "ck:P1-aw")) == p1
         p2 = db.scalar(select(EnquirySource.enquiry_id).where(EnquirySource.source_ref == "ck:P2"))
-        assert db.get(Enquiry, p2).source_url == "https://www.linkedin.com/in/rahul-fx/"  # type: ignore[union-attr]
+        e2 = db.get(Enquiry, p2)  # SMA-197: no permalink -> no post link; the profile stays in its own field
+        assert (e2.source_url, e2.author_profile_url) == (None, "https://www.linkedin.com/in/rahul-fx/")  # type: ignore[union-attr]
 
     urn = "urn:li:activity:7300000000000000002"
     run2 = FakeSearcher({

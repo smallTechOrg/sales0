@@ -31,6 +31,7 @@ from sales0.db.models import (
 )
 from sales0.errors import DomainError
 from sales0.llm import LLMAuthError, LLMClient, LLMModelNotFound
+from sales0.llm.provider import active_model
 from sales0.logging import get_logger
 from sales0.scraper.relative_time import parse_relative
 from sales0.scraper.types import ScrapedPost
@@ -44,10 +45,10 @@ from sales0.services.dedupe import (
     _hash_for,
     _merge,
     normalize_text,
+    post_permalink,
     strip_ellipsis,
 )
 from sales0.services.views import EnquiryCardView, SkippedPage, SkippedPostView
-from sales0.llm.provider import active_model
 
 log = get_logger("sales0.services.seen_posts")
 
@@ -409,7 +410,7 @@ def _create_enquiry(
         author_name=row.author_name,
         author_headline=row.author_headline,
         author_profile_url=profile_url,
-        source_url=row.post_url or profile_url or searched,
+        source_url=post_permalink(row.post_url, row.source_ref, row.post_url),  # SMA-197: the post, never the profile
         date_posted=_estimated_date(row),
         date_added=now,
         review_status="pending_review",
@@ -821,3 +822,38 @@ __all__ = [
     "snippet_of",
     "triage_inputs",
 ]
+
+
+# ---------------------------------------------------------------------- SMA-197: repair stored post links
+POST_LINKS_KEY = "post_links_repaired_v1"
+
+
+def repair_post_links(db: Session, *, force: bool = False) -> int:
+    """Once per database: an enquiry whose "post" link is really the author's profile (or a search page) gets the
+    post's permalink rebuilt from its activity id when we have one, else no post link (the profile is kept in its own
+    field). Returns how many enquiries changed."""
+    from sales0.db.models import AppMeta
+    from sales0.scraper.urls import link_kind_of
+
+    if not force and db.get(AppMeta, POST_LINKS_KEY) is not None:
+        return 0
+    changed = 0
+    for e in db.scalars(select(Enquiry).where(Enquiry.source_url.is_not(None))):
+        if link_kind_of(e.source_url) == "post":
+            continue
+        refs = [e.activity_id and f"urn:li:activity:{e.activity_id}", e.source_url,
+                *db.scalars(select(EnquirySource.source_ref).where(EnquirySource.enquiry_id == e.id)),
+                *db.scalars(select(EnquirySource.source_url).where(EnquirySource.enquiry_id == e.id))]
+        fixed = post_permalink(None, *refs)
+        if link_kind_of(e.source_url) == "profile" and not e.author_profile_url:
+            e.author_profile_url = e.source_url
+        if e.origin == "manual" and fixed is None and link_kind_of(e.source_url) == "other":
+            continue  # a hand-added enquiry's own link that is not LinkedIn: left for a person
+        e.source_url = fixed
+        changed += 1
+    if not force:
+        db.add(AppMeta(key=POST_LINKS_KEY, value=str(changed)))
+    db.flush()
+    if changed:
+        log.info("post_links_repaired", changed=changed)
+    return changed

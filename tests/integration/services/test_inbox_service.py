@@ -197,6 +197,9 @@ def test_card_link_kind_is_derived_from_the_source_url_shape(db_url: str) -> Non
         _, other_id = dedupe.upsert_post(db, sdui_post("K4", "D" * 150), run_id, None, "ai workshop")
         _, none_id = dedupe.upsert_post(db, sdui_post("K5", "E" * 150), run_id, None, "ai workshop")
         db.get(Enquiry, other_id).source_url = "https://example.invalid/somewhere"  # type: ignore[union-attr]
+        # SMA-197: runs no longer store a profile / search page as the post link; older rows may still hold one
+        db.get(Enquiry, profile_id).source_url = "https://www.linkedin.com/in/priya-menon-fx/"  # type: ignore[union-attr]
+        db.get(Enquiry, search_id).source_url = SEARCH_URL  # type: ignore[union-attr]
         db.get(Enquiry, none_id).source_url = None  # type: ignore[union-attr]
     with session_scope() as db:
         kinds = {eid: inbox.get_card(db, eid).link_kind
