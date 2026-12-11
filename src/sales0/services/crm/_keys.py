@@ -26,6 +26,24 @@ def name_key(text: str | None) -> str:
     return collapse(text).lower()
 
 
+_LEGAL_WORDS = frozenset({
+    "pvt", "private", "ltd", "limited", "llp", "llc", "inc", "incorporated", "corp", "corporation", "co", "company",
+    "plc", "gmbh", "the", "and", "opc",
+})
+
+
+def company_core(text: str | None) -> str:
+    """SMA-196: a company name reduced to what identifies it - Unicode-normalised, case-folded, invisible characters,
+    punctuation and legal words (Pvt Ltd, LLP, Inc, The...) removed: "Acme Pvt. Ltd." == "ACME private limited"."""
+    import unicodedata
+
+    t = unicodedata.normalize("NFKC", text or "").casefold()
+    t = re.sub(r"[\u200b-\u200f\u2060\ufeff]", "", t)
+    t = re.sub(r"&", " and ", t)
+    words = [w for w in re.split(r"[^\w]+", t) if w and w not in _LEGAL_WORDS]
+    return " ".join(words)
+
+
 def phone_digits(phone: str | None) -> str:
     """The last 10 digits of a phone number (the matching key of ``contact_phones.digits``)."""
     return re.sub(r"\D", "", phone or "")[-10:]

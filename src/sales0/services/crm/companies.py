@@ -453,20 +453,29 @@ def merge(db: Session, keep_id: int, drop_id: int, *, actor: Actor = TEAM, now: 
 
 
 def duplicate_candidates(db: Session, company_id: int, *, limit: int = 10) -> list[CompanyView]:
-    """Other companies that look like the same one (same domain / LinkedIn page, or a name that starts the same)."""
+    """Other companies that look like the same one, best first (SMA-196): the same name once case, punctuation, invisible
+    characters and legal words (Pvt Ltd, LLP...) are ignored; the same website domain or LinkedIn page; then names that
+    start the same. Every company is scored, so a true duplicate is never cut off by alphabetical order."""
     c = _get(db, company_id)
-    conds = []
-    if c.domain_key:
-        conds.append(Company.domain_key == c.domain_key)
-    if c.linkedin_key:
-        conds.append(Company.linkedin_key == c.linkedin_key)
-    first = (c.name_key.split(" ") or [""])[0]
-    if len(first) >= 3:
-        conds.append(Company.name_key.like(f"{_keys.like_escape(first)}%", escape="\\"))
-    if not conds:
-        return []
-    rows = db.scalars(select(Company).where(Company.id != c.id, or_(*conds)).order_by(Company.name_key).limit(limit))
-    return [_view(r) for r in rows]
+    core = _keys.company_core(c.name)
+    first = core.split(" ")[0] if core else ""
+    scored: list[tuple[int, str, int]] = []
+    for oid, name, dom, li in db.execute(select(Company.id, Company.name, Company.domain_key, Company.linkedin_key).where(Company.id != c.id)):
+        other = _keys.company_core(name)
+        score = 0
+        if core and other == core:
+            score = 100
+        elif (c.domain_key and dom == c.domain_key) or (c.linkedin_key and li == c.linkedin_key):
+            score = 90
+        elif core and other and (other.startswith(core + " ") or core.startswith(other + " ")):
+            score = 60
+        elif len(first) >= 3 and other.split(" ")[0] == first:
+            score = 30
+        if score:
+            scored.append((-score, other, oid))
+    ids = [oid for _s, _n, oid in sorted(scored)[:limit]]
+    rows = {r.id: r for r in db.scalars(select(Company).where(Company.id.in_(ids)))} if ids else {}
+    return [_view(rows[i]) for i in ids if i in rows]
 
 
 def merge_candidates(db: Session, company_id: int, q: str | None = None, *, limit: int = 20) -> list[CompanyView]:
@@ -482,8 +491,19 @@ def merge_candidates(db: Session, company_id: int, q: str | None = None, *, limi
         like = f"%{_keys.like_escape(token)}%"
         stmt = stmt.where(or_(Company.name_key.like(like, escape="\\"), func.lower(func.coalesce(Company.website, "")).like(like, escape="\\"),
                               func.lower(func.coalesce(Company.linkedin_url, "")).like(like, escape="\\")))
-    rows = db.scalars(stmt.order_by(Company.name_key, Company.id).limit(limit))
-    return [_view(r) for r in rows]
+    found = {r.id: r for r in db.scalars(stmt.order_by(Company.name_key, Company.id).limit(limit))}
+    # SMA-196: also match the cleaned name ("Acme Pvt Ltd" finds "ACME Private Limited", invisible characters ignored)
+    words = _keys.company_core(q).split(" ")
+    if words and words[0] and len(found) < limit:
+        for oid, name in db.execute(select(Company.id, Company.name).where(Company.id != company_id)):
+            if oid not in found and all(w in _keys.company_core(name).split(" ") for w in words):
+                found[oid] = None  # type: ignore[assignment]
+                if len(found) >= limit:
+                    break
+        missing = [i for i, r in found.items() if r is None]
+        for r in db.scalars(select(Company).where(Company.id.in_(missing))):
+            found[r.id] = r
+    return [_view(r) for r in sorted((r for r in found.values() if r is not None), key=lambda r: (r.name_key, r.id))]
 
 
 __all__ = [
