@@ -385,13 +385,17 @@ def _header_ctx(db: Session, p: Any, member: TeamMember | None = None) -> dict[s
 def _prospect_parts(db: Session, prospect_id: PathId, member: TeamMember | None = None) -> tuple[Any, list[tuple[str, dict[str, Any]]]]:
     p = prospects_service.get_prospect(db, prospect_id)
     base = f"/pipeline/prospects/{p.id}"
-    no_fu = any(f.kind == "no_follow_up" for f in p.flags)
     tl = timeline_service.list_timeline(db, company_id=p.company_id) if p.company_id else p.timeline
     parts = [
         ("pipeline/_prospect_header.html", _header_ctx(db, p, member)),
         ("pipeline/_timeline.html", {"timeline": tl, "base": base}),
-        ("pipeline/_followups.html", _followups_ctx(p, base, no_fu, db, member)),
     ]
+    if p.company_id:  # SMA-203: the follow-up section (lead-aware) re-renders with the rest
+        from sales0.web.routes import followup_section
+
+        target, can_act = followup_section.target_for_company(db, p.company_id)
+        if target is not None:
+            parts.append(("pipeline/_followups.html", followup_section.section_ctx(db, target, member, can_act=can_act)))
     return p, parts
 
 

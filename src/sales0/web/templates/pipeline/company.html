@@ -99,11 +99,7 @@
           </div>
         </section>
 
-        {% if life.open_lead_id %}
-          {% with follow_ups=lead_follow_ups, base="/pipeline/leads/%d" % life.open_lead_id, can_act=True %}{% include "pipeline/_followups.html" %}{% endwith %}
-        {% elif p %}
-          {% with follow_ups=p.follow_ups, base="/pipeline/prospects/%d" % p.id, can_act=(p.status == "open" and not life.off_ramp and life.stage == "prospect"), no_follow_up=(p.flags|selectattr("kind", "equalto", "no_follow_up")|list|length > 0) %}{% include "pipeline/_followups.html" %}{% endwith %}
-        {% endif %}
+        {% if fs is defined and fs %}{% include "pipeline/_followups.html" %}{% endif %}{# SMA-203 #}
 
         {% include "pipeline/_meetings.html" %}
 

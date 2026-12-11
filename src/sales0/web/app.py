@@ -184,6 +184,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from sales0.web.routes import prospect_research
 
     app.include_router(prospect_research.router)  # q15: prospect research, account summary, our notes
+    from sales0.web.routes import followup_section
+
+    app.include_router(followup_section.router)  # SMA-203: the company page's follow-up section
     from sales0.web import offering_filter
 
     app.include_router(offering_filter.router)  # SMA-32: the header's global offering filter (cookie)

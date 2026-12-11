@@ -1,5 +1,5 @@
-"""Prospect page follow-ups: planned dates + "Log contact" (channel dropdown) on a new prospect, then the three live
-follow-ups with inline date edit and "Mark done" with channel + note; the timeline shows the channel."""
+"""Logging the first contact (with a channel) schedules the three follow-ups; they show in the follow-up section
+(SMA-203) with inline date edit and "Mark done" with channel + note; the timeline shows the channel."""
 
 from __future__ import annotations
 
@@ -42,11 +42,9 @@ def test_new_prospect_shows_planned_dates_and_log_contact_schedules_them(web: Te
     pid = _prospect()
     today = local_today(get_settings().tz)
     page = web.get(f"/pipeline/prospects/{pid}").text
-    assert 'id="log-contact-form"' in page and 'id="fu-planned-note"' in page
+    assert 'id="fs-new-form"' in page and "Nothing waiting." in page
     for label in ("WhatsApp", "LinkedIn", "Email", "Call"):
-        assert f">{label}</option>" in page
-    assert f'name="due_follow_up_1" value="{(today + timedelta(days=3)).isoformat()}"' in page
-    assert f'name="due_final_follow_up" value="{(today + timedelta(days=14)).isoformat()}"' in page
+        assert f"<span>{label}</span>" in page
 
     custom = (today + timedelta(days=5)).isoformat()
     resp = web.post(f"/pipeline/prospects/{pid}/contact", headers=HX, data={
@@ -54,12 +52,12 @@ def test_new_prospect_shows_planned_dates_and_log_contact_schedules_them(web: Te
         "due_follow_up_1": custom, "due_follow_up_2": "", "due_final_follow_up": (today + timedelta(days=14)).isoformat(),
     })  # fmt: skip
     assert resp.status_code == 200 and "Contact via LinkedIn logged" in resp.text
-    assert 'hx-swap-oob="outerHTML:#follow-ups"' in resp.text and 'id="log-contact-form"' not in resp.text
+    assert 'hx-swap-oob="outerHTML:#follow-ups"' in resp.text
     rows = _rows(pid)
     assert rows["follow_up_1"].due_on.isoformat() == custom and rows["follow_up_2"].due_on == today + timedelta(days=7)
     page = web.get(f"/pipeline/prospects/{pid}").text
     assert ">Contacted<" in page and 'data-channel="linkedin"' in page and "Connected and sent a note" in page
-    assert len(re.findall(r'id="fu-done-\d+"', page)) == 3 and len(re.findall(r'id="fu-date-\d+"', page)) == 3
+    assert len(re.findall(r'id="fu-\d+"', page)) == 3 and len(re.findall(r'action="/followups/\d+/complete"', page)) == 3
 
 
 def test_mark_done_with_channel_and_inline_date_edit(web: TestClient) -> None:
@@ -72,7 +70,8 @@ def test_mark_done_with_channel_and_inline_date_edit(web: TestClient) -> None:
 
     done = web.post(f"/pipeline/followups/{rows['follow_up_1'].id}/done", headers=HX, data={"channel": "whatsapp", "note": "Pinged on WhatsApp"})
     assert done.status_code == 200 and "Follow-up done via WhatsApp." in done.text
-    assert "Done via WhatsApp" in done.text and ">Follow-up 1<" in done.text  # the header + list fragments are swapped in
+    fid = rows["follow_up_1"].id  # the header + section fragments are swapped in; it is in History now
+    assert f'id="fu-{fid}"' not in done.text and f'id="fu-done-{fid}"' in done.text and "Finished task: Pinged on WhatsApp" in done.text
     page = web.get(f"/pipeline/prospects/{pid}").text
     assert 'id="sub-status-badge"' in page and ">New</span>" in page  # q25: the reminder is done, the stage is not moved
     assert 'data-channel="whatsapp"' in page and "Pinged on WhatsApp" in page

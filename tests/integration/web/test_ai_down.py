@@ -118,7 +118,7 @@ def test_form_with_how_saves_as_filled_in_without_the_ai(keyed: None) -> None:
     remind = TODAY() + timedelta(days=4)
     with _app(llm) as c:
         page = unescape(c.get(f"/companies/{company_id}").text)
-        for el in ('id="fu-how"', 'id="fu-when"', 'id="fu-who"', 'id="fu-remind-on"', 'id="fu-remind-note"', ">WhatsApp<", ">Priya Menon<"):
+        for el in ('id="fs-new-form"', 'name="happened_on"', 'name="contact"', 'name="mediums"', 'name="next_text"', ">WhatsApp<", ">Priya Menon<"):
             assert el in page
         r = c.post(f"/pipeline/prospects/{pid}/followup-notes", headers=HX, data={
             "how": "whatsapp", "happened_on": when.isoformat(), "contact_id": str(contact_id), "text": "Sent the deck on WhatsApp",

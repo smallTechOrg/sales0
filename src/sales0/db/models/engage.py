@@ -41,6 +41,10 @@ class FollowUpNote(Base):
     contact_name: Mapped[str | None] = mapped_column(String(200))
     # SMA-96: the follow-up this log entry set for the next step (reminders were folded into follow-ups)
     follow_up_id: Mapped[int | None] = mapped_column(ForeignKey("follow_ups.id", ondelete="SET NULL"))
+    # SMA-203: every medium it went through ("linkedin,email"), what "Other" was, and the follow-up this entry finished
+    mediums: Mapped[str | None] = mapped_column(String(120))
+    other_medium: Mapped[str | None] = mapped_column(String(100))
+    done_follow_up_id: Mapped[int | None] = mapped_column(ForeignKey("follow_ups.id", ondelete="SET NULL", name="fk_follow_up_notes_done_fu"))
     structured_by: Mapped[str] = mapped_column(String(10), nullable=False, default="ai", server_default="ai")  # ai | fallback
     actor: Mapped[str] = mapped_column(String(80), nullable=False, default="team", server_default="team")
     actor_member_id: Mapped[int | None] = mapped_column(ForeignKey("team_members.id", ondelete="SET NULL"))

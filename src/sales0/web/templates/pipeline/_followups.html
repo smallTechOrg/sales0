@@ -1,237 +1,163 @@
-{# Needs: follow_ups (list[FollowUpView]), base ("/pipeline/prospects/3"), today, can_act; oob optional.
-   Prospect pages also pass channels [(key, label)], needs_contact and fu_plan [(kind, label, date)]. #}
-{% set channels = channels if channels is defined and channels else [("whatsapp", "WhatsApp"), ("linkedin", "LinkedIn"), ("email", "Email"), ("call", "Call")] %}
-{% set open_fus = follow_ups|rejectattr("done")|list %}
-{% set done_fus = follow_ups|selectattr("done")|list %}
-<section class="card" id="follow-ups" aria-labelledby="fu-title"{% if oob %} hx-swap-oob="outerHTML:#follow-ups"{% endif %}>
+{# SMA-203: the follow-up section of the company page - + New follow-up, Next up, History.
+   Needs: fs (web/routes/followup_section.section_ctx); oob optional. Works without JavaScript (every part is a plain
+   form); static/js/followups.js adds the prototype's behaviour (prefill, chips, live checks, filters). #}
+{% macro medium_chips(name, idp, picked, mediums) -%}
+  <div class="fs-chips" role="group" aria-label="Medium">
+    {% for key, label in mediums %}<label class="fs-chip"><input type="checkbox" name="{{ name }}" value="{{ key }}" data-medium="{{ key }}"{% if key in picked %} checked{% endif %}><span>{{ label }}</span></label>{% endfor %}
+  </div>
+  <input class="input fs-other" type="text" name="other" maxlength="100" placeholder="Which medium? (optional)" aria-label="Which other medium" data-other>
+{%- endmacro %}
+{% macro person_select(name, idp, selected, people, nobody, required=True) -%}
+  <select class="select" id="{{ idp }}" name="{{ name }}" data-person{% if required %} data-required{% endif %}>
+    <option value="">Select person</option>
+    {% for cid, pname in people %}<option value="{{ cid }}"{% if selected == cid|string %} selected{% endif %}>{{ pname }}</option>{% endfor %}
+    <option value="{{ nobody }}"{% if selected == nobody %} selected{% endif %}>Nobody in particular</option>
+  </select>
+{%- endmacro %}
+{% macro member_chips(name, idp, team, me, selected, data_attr, with_none=False) -%}
+  <div class="fs-chips" role="radiogroup" id="{{ idp }}">
+    {% if with_none %}<label class="fs-chip"><input type="radio" name="{{ name }}" value=""{% if not selected %} checked{% endif %}><span>No review</span></label>{% endif %}
+    {% for mid, mname in team %}<label class="fs-chip" {{ data_attr }}="{{ mid }}"><input type="radio" name="{{ name }}" value="{{ mid }}"{% if selected == mid %} checked{% endif %}><span>{{ "Me" if mid == me else mname }}</span></label>{% endfor %}
+  </div>
+{%- endmacro %}
+<section class="card fs" id="follow-ups" aria-labelledby="fu-title" data-me="{{ fs.me or '' }}" data-per-person='{{ fs.per_person_json }}'{% if oob %} hx-swap-oob="outerHTML:#follow-ups"{% endif %}>
   <div class="card__header"><h2 id="fu-title">Follow-ups</h2></div>
-  <div class="card__body">
-    {% set _pid = prospect_id if prospect_id is defined else None %}
-    {% if _pid %}
-      <form class="stack stack--tight" id="fu-note-form" method="post" action="/pipeline/prospects/{{ _pid }}/followup-notes"
-            hx-post="/pipeline/prospects/{{ _pid }}/followup-notes" hx-swap="none" hx-disabled-elt="find button" hx-indicator="#fu-note-indicator" data-reset-on-success>
-        <h3 id="fu-note-title">Log a follow-up</h3>
-        {% set _ai_down = ai_down if ai_down is defined else False %}
-        {% if _ai_down %}<p class="banner banner--warn" id="fu-ai-down">The AI is down right now: pick How and fill in the fields yourself - the note is saved as you write it.</p>{% endif %}
-        <div class="grid-2">
-          <div class="field"><label class="field__label" for="fu-how">How</label>
-            <select class="select" id="fu-how" name="how"{% if _ai_down %} required{% endif %}>
-              <option value="">{% if _ai_down %}Choose...{% else %}Let the AI read it from the note{% endif %}</option>
-              {% for key, label in (fu_hows if fu_hows is defined and fu_hows else [("whatsapp", "WhatsApp"), ("email", "Email"), ("linkedin", "LinkedIn"), ("call", "Call"), ("meeting", "Meeting"), ("other", "Other")]) %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
-            </select></div>
-          <div class="field"><label class="field__label" for="fu-when">When</label>
-            <input class="input input--date" id="fu-when" type="date" name="happened_on" max="{{ today.isoformat() }}" value="{{ today.isoformat() }}"></div>
-          <div class="field"><label class="field__label" for="fu-who">Who</label>
-            <select class="select" id="fu-who" name="contact_id">
-              <option value="">{% if _ai_down %}(nobody in particular){% else %}From the note / nobody in particular{% endif %}</option>
-              {% for cid, name in (fu_people if fu_people is defined else []) %}<option value="{{ cid }}">{{ name }}</option>{% endfor %}
-            </select></div>
-        </div>
-        <div class="field"><label class="field__label" for="fu-note-text">Notes</label>
-        <textarea class="input" id="fu-note-text" name="text" rows="3" maxlength="2000" required
-                  placeholder="e.g. Sent the deck on WhatsApp; she needs CFO approval. Call again next Tuesday."></textarea></div>
-        {% set _team = team if team is defined else [] %}
-        {% set _next = next_default if next_default is defined else today %}
-        <fieldset class="fu-next" id="fu-next">
-          <label class="accept-options__item"><input type="checkbox" name="next_followup" value="1" id="fu-next-on" checked> Create the next follow-up</label>
-          <div class="grid-2">
-            <div class="field"><label class="field__label" for="fu-remind-on">On</label>
-              <input class="input input--date" id="fu-remind-on" type="date" name="remind_on" min="{{ today.isoformat() }}" value="{{ _next.isoformat() }}">
-              <input type="hidden" name="remind_on_default" value="{{ _next.isoformat() }}"></div>
-            <div class="field"><label class="field__label" for="fu-next-assignee">For</label>
-              <select class="select" id="fu-next-assignee" name="next_assignee">
-                {% for mid, name in _team %}<option value="{{ mid }}"{% if mid == me_id %} selected{% endif %}>{{ name }}{% if mid == me_id %} (me){% endif %}</option>{% endfor %}
-              </select></div>
+  <div class="card__body stack">
+    {% if fs.can_act %}
+    <details class="fs-new" id="fs-new">
+      <summary class="btn btn--primary btn--sm" id="fs-open">+ New follow-up</summary>
+      <form class="fs-form" id="fs-new-form" method="post" action="{{ fs.new_url }}" hx-post="{{ fs.new_url }}" hx-swap="none" data-fs-form="new">
+        <div class="fs-form__head"><h3>New follow-up</h3><button type="button" class="link-btn" data-fs-close>Cancel</button></div>
+        <fieldset class="fs-part">
+          <legend>What happened <span class="muted">· optional</span></legend>
+          <textarea class="input" name="note" rows="3" maxlength="2000" aria-label="What happened" placeholder="e.g. Spoke to Arjun on a call. Needs approval first." data-note></textarea>
+          <div class="fs-pair">
+            <label class="fs-row"><span class="fs-k">With</span>{{ person_select("contact", "fs-person", fs.last_person, fs.people, fs.nobody) }}</label>
+            <span class="fs-row fs-date"><span class="fs-k">Date</span>
+              <button type="button" class="link-btn" data-fs-date-toggle hidden>Today · change</button>
+              <input class="input input--date" type="date" name="happened_on" value="{{ fs.today.isoformat() }}" max="{{ fs.today.isoformat() }}" aria-label="Date it happened" data-fs-date></span>
           </div>
-          <div class="field"><label class="field__label" for="fu-remind-note">Next step (optional)</label>
-            <input class="input" id="fu-remind-note" name="remind_note" maxlength="300" placeholder="e.g. Call Priya about CFO approval"></div>
-          <p class="hint">A date the note mentions ("call again next Tuesday") is used instead of the default two days; a date you pick here wins.</p>
+          <div class="fs-row"><span class="fs-k">Medium</span>{{ medium_chips("mediums", "fs-m", fs.last_media, fs.mediums) }}</div>
+          {% if fs.last_person %}<p class="hint" data-fs-filled>Person and medium filled from the last entry. Change if needed.</p>{% endif %}
         </fieldset>
-        <div class="row"><button class="btn btn--primary btn--sm" id="btn-fu-note" type="submit">Add to log</button>
-          <span class="htmx-indicator" id="fu-note-indicator" role="status"><span class="spinner" aria-hidden="true"></span>&nbsp;Saving...</span>
-          <span class="hint">{% if _ai_down %}Saved exactly as you fill it in.{% else %}Pick How to save it exactly as filled in; leave How blank and the AI reads how, when, who and any next date from the note.{% endif %}</span></div>
+        <fieldset class="fs-part">
+          <label class="fs-check"><input type="checkbox" name="next_on" value="1" data-fs-next> <strong>Next follow-up</strong></label>
+          <div class="fs-next" data-fs-next-box>
+            <input class="input" type="text" name="next_text" maxlength="300" placeholder="What to do next, e.g. Send pricing" aria-label="What to do next" data-next-text>
+            <div class="fs-row"><span class="fs-k">When</span>
+              <div class="fs-chips" role="radiogroup">
+                <label class="fs-chip"><input type="radio" name="next_when" value="{{ fs.next_default.isoformat() }}" checked><span>{{ fs.next_default.strftime("%a %d %b") }}</span></label>
+                <label class="fs-chip"><input type="radio" name="next_when" value="pick" data-fs-pick><span>Pick date</span></label>
+              </div></div>
+            <input class="input input--date" type="date" name="next_date" min="{{ fs.today.isoformat() }}" aria-label="Pick a date" data-fs-pick-date>
+            <div class="fs-row"><span class="fs-k">For</span>{{ member_chips("for_member", "fs-for", fs.team, fs.me, fs.me, "data-for") }}</div>
+            <div class="fs-row"><span class="fs-k">Review</span>{{ member_chips("reviewer", "fs-rv", fs.team, fs.me, none, "data-reviewer", with_none=True) }}</div>
+          </div>
+        </fieldset>
+        <div class="fs-foot"><p class="hint" data-fs-summary aria-live="polite"></p><button class="btn btn--primary" type="submit" data-fs-save>Save</button></div>
       </form>
-      <details class="inline-edit" id="fu-assign"><summary>Assign a follow-up</summary>
-        <form class="stack stack--tight" id="fu-assign-form" method="post" action="/pipeline/prospects/{{ _pid }}/followups" hx-post="/pipeline/prospects/{{ _pid }}/followups" hx-swap="none">
-          <div class="grid-2">
-            <div class="field"><label class="field__label" for="fa-assignee">Assign to</label>
-              <select class="select" id="fa-assignee" name="assignee">
-                {% for mid, name in _team %}<option value="{{ mid }}"{% if mid == me_id %} selected{% endif %}>{{ name }}{% if mid == me_id %} (me){% endif %}</option>{% endfor %}
-              </select></div>
-            <div class="field"><label class="field__label" for="fa-due">Due</label>
-              <input class="input input--date" id="fa-due" type="date" name="due_on" required min="{{ today.isoformat() }}" value="{{ _next.isoformat() }}"></div>
-            <div class="field"><label class="field__label" for="fa-contact">With</label>
-              <select class="select" id="fa-contact" name="contact_id"><option value="">(nobody in particular)</option>
-                {% for cid, name in (fu_people if fu_people is defined else []) %}<option value="{{ cid }}">{{ name }}</option>{% endfor %}
-              </select></div>
-            <div class="field"><label class="field__label" for="fa-channel">How</label>
-              <select class="select" id="fa-channel" name="channel">{% for key, label in channels %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></div>
-          </div>
-          <div class="field"><label class="field__label" for="fa-note">Notes</label>
-            <input class="input" id="fa-note" name="note" maxlength="300" placeholder="What to do / say"></div>
-          <div class="grid-2">
-            <div class="field"><label class="field__label" for="fa-reviewer">Review first by (optional)</label>
-              <select class="select" id="fa-reviewer" name="reviewer"><option value="">No review</option>
-                {% for mid, name in _team %}<option value="{{ mid }}">{{ name }}</option>{% endfor %}
-              </select></div>
-            <div class="field"><label class="field__label" for="fa-review">What to review</label>
-              <input class="input" id="fa-review" name="review_request" maxlength="1000" placeholder="e.g. Approve this message / send me the live URL"></div>
-          </div>
-          <div><button class="btn btn--sm btn--primary" type="submit" id="btn-fu-assign">Assign follow-up</button></div>
-        </form></details>
-      {% set _notes = fu_notes if fu_notes is defined else [] %}
-      <div class="stack stack--tight" id="fu-log"><h3>Follow-up log ({{ _notes|length }})</h3>
-        {% for n in _notes %}
-          <div class="fu-log__entry" id="fu-note-{{ n.id }}" data-how="{{ n.how }}">
-            <div><strong>{{ n.happened_on.strftime("%d %b %Y") }}</strong> · <span class="chip chip--channel">{{ n.how_label }}</span>{% if n.contact_name %} · {{ n.contact_name }}{% endif %}
-              {% if n.next_on %} · <span class="muted">next follow-up {{ n.next_on.strftime("%d %b") }}</span>{% endif %}</div>
-            <div>{{ n.notes }}</div>
-            <details class="muted"><summary>As typed{% if n.structured_by == "fallback" %} (not structured){% endif %} · {{ n.actor }}</summary><p>{{ n.raw_text }}</p></details>
-          </div>
-        {% else %}
-          <p class="muted" id="fu-log-empty">No follow-ups logged yet.</p>
-        {% endfor %}
-      </div>
-      {% if open_fus %}<h3>Scheduled follow-ups</h3>{% endif %}
-    {% endif %}
-    {% if can_act and prospect_id is defined and prospect_id and (draft_info or {}) %}
-      {% from "outreach/_followup_drafts.html" import draft_due_form %}
-      {{ draft_due_form(draft_due_ready|default(0), base, prospect_id, id="draft-due-prospect-form") }}
-    {% endif %}
-    {% if needs_contact is defined and needs_contact %}
-      {# Not contacted yet: the three follow-ups are planned from the contact day; they become live when the contact is logged. #}
-      <form class="stack" id="log-contact-form" method="post" action="{{ base }}/contact" hx-post="{{ base }}/contact" hx-swap="none">
-        <p class="muted" id="fu-planned-note">Not contacted yet. Log the first contact (or send an email from sales0) and these three follow-ups start. Adjust the dates now if you like.</p>
-        <div class="grid-2">
-          <div class="field"><label class="field__label" for="lc-channel">How did you contact them?</label>
-            <select class="select" id="lc-channel" name="channel" required>
-              <option value="">Choose...</option>
-              {% for key, label in channels %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
-            </select></div>
-          <div class="field"><label class="field__label" for="lc-date">Contact date</label>
-            <input class="input input--date" id="lc-date" type="date" name="contacted_on" max="{{ today.isoformat() }}" value="{{ today.isoformat() }}"></div>
-        </div>
-        <div class="field"><label class="field__label" for="lc-note">Note (optional)</label>
-          <input class="input" id="lc-note" name="note" maxlength="300" placeholder="What you sent / what they said"></div>
-        <div class="grid-2" id="fu-plan">
-          {% for kind, label, due in fu_plan %}
-            <div class="field"><label class="field__label" for="lc-{{ kind }}">{{ label }} (planned)</label>
-              <input class="input input--date" id="lc-{{ kind }}" type="date" name="due_{{ kind }}" value="{{ due.isoformat() }}" data-planned="{{ kind }}">
-              <label class="visually-hidden" for="lc-ch-{{ kind }}">How {{ label }} will be done</label>
-              <select class="select" id="lc-ch-{{ kind }}" name="channel_{{ kind }}" data-planned-channel="{{ kind }}">
-                {% for key, ch_label in channels %}<option value="{{ key }}"{% if key == "email" %} selected{% endif %}>{{ ch_label }}</option>{% endfor %}
-              </select></div>
-          {% endfor %}
-        </div>
-        <div><button class="btn btn--primary" id="btn-log-contact" type="submit">Log contact</button></div>
-      </form>
+    </details>
     {% endif %}
 
-    {% for f in open_fus %}
-      <div class="due-row{% if f.overdue %} due-row--overdue{% endif %}" id="fu-{{ f.id }}">
-        <div class="due-row__main"><strong>{{ f.kind_label }}</strong> <span class="due-date">{{ f.due_on.strftime("%d %b %Y") }}{% if f.overdue %} (overdue){% endif %}</span>
-          <span class="chip chip--channel" data-planned-channel="{{ f.planned_channel }}" title="Planned channel">{{ f.planned_channel_label }}</span>
-          {% if f.assignee_name %}<span class="badge" data-assignee="{{ f.assignee_member_id }}" title="Assigned to">{{ f.assignee_name }}</span>{% endif %}
-          {% if f.contact_name %}<span class="muted">with {{ f.contact_name }}</span>{% endif %}
-          {% if f.review_status == "requested" %}<span class="badge badge--warn" data-review="requested">Waiting for {{ f.reviewer_name or "review" }}</span>
-          {% elif f.review_status == "approved" %}<span class="badge badge--genuine" data-review="approved">Approved by {{ f.reviewer_name or "reviewer" }}</span>
-          {% elif f.review_status == "changes" %}<span class="badge badge--low" data-review="changes">Changes asked by {{ f.reviewer_name or "reviewer" }}</span>{% endif %}
-          {% if f.note %}<div class="muted">{{ f.note }}</div>{% endif %}
-          {% if f.review_request %}<div class="fu-review"><strong>Review:</strong> {{ f.review_request }}</div>{% endif %}
-          {% if f.review_note %}<div class="fu-review"><strong>{{ "Approved" if f.review_status == "approved" else "Reviewer" }}:</strong> {{ f.review_note }}</div>{% endif %}</div>
-        {% if can_act and f.review_status == "requested" %}
-        <div class="due-row__actions" id="fu-review-{{ f.id }}">
-          <form class="stack stack--tight" method="post" action="/pipeline/followups/{{ f.id }}/review" hx-post="/pipeline/followups/{{ f.id }}/review" hx-swap="none">
-            <label class="visually-hidden" for="fu-rv-note-{{ f.id }}">Your answer</label>
-            <textarea class="input" id="fu-rv-note-{{ f.id }}" name="note" rows="2" maxlength="1000" placeholder="The approved message / the information asked for / what to change"></textarea>
-            <div class="row"><button class="btn btn--sm btn--primary" type="submit" name="decision" value="approve">Approve</button>
-              <button class="btn btn--sm" type="submit" name="decision" value="changes">Send back</button></div>
-          </form>
-        </div>
-        {% elif can_act and f.review_status == "approved" %}
-        <div class="due-row__actions">
-          <form class="inline-form" method="post" action="/pipeline/followups/{{ f.id }}/done" hx-post="/pipeline/followups/{{ f.id }}/done" hx-swap="none" id="fu-done-{{ f.id }}">
-            <label class="field__label" for="fu-sent-{{ f.id }}">Sent on</label>
-            <input class="input input--date" id="fu-sent-{{ f.id }}" type="date" name="done_on" max="{{ today.isoformat() }}" value="{{ today.isoformat() }}" required>
-            <button class="btn btn--sm btn--primary" type="submit">Mark sent</button></form>
-        </div>
-        {% elif can_act %}
-        <div class="due-row__actions">
-          <form class="inline-form" method="post" action="/pipeline/followups/{{ f.id }}/done" hx-post="/pipeline/followups/{{ f.id }}/done" hx-swap="none" id="fu-done-{{ f.id }}">
-            <label class="visually-hidden" for="fu-ch-{{ f.id }}">How was {{ f.kind_label }} done</label>
-            <select class="select" id="fu-ch-{{ f.id }}" name="channel" required>
-              <option value="">How?</option>
-              {% for key, label in channels %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
-            </select>
-            <label class="visually-hidden" for="fu-note-{{ f.id }}">Note</label>
-            <input class="input" id="fu-note-{{ f.id }}" name="note" maxlength="300" placeholder="Note (optional)">
-            <button class="btn btn--sm btn--primary" type="submit">Mark done</button></form>
-          {% if f.kind != "custom" %}
-          <form class="inline-form" method="post" action="/pipeline/followups/{{ f.id }}/channel" hx-post="/pipeline/followups/{{ f.id }}/channel" hx-swap="none" id="fu-channel-{{ f.id }}">
-            <label class="visually-hidden" for="fu-plan-ch-{{ f.id }}">Planned channel of {{ f.kind_label }}</label>
-            <select class="select" id="fu-plan-ch-{{ f.id }}" name="channel" data-autosubmit="request" title="How this follow-up will be done; only Email ones are AI-drafted">
-              {% for key, label in channels %}<option value="{{ key }}"{% if key == f.planned_channel %} selected{% endif %}>{{ label }}</option>{% endfor %}
-            </select>
-            <noscript><button class="btn btn--sm" type="submit">Set channel</button></noscript></form>
-          {% endif %}
-          <form class="inline-form" method="post" action="/pipeline/followups/{{ f.id }}/snooze" hx-post="/pipeline/followups/{{ f.id }}/snooze" hx-swap="none" id="fu-date-{{ f.id }}">
-            <label class="visually-hidden" for="fu-snooze-{{ f.id }}">Due date of {{ f.kind_label }}</label>
-            <input class="input input--date" id="fu-snooze-{{ f.id }}" type="date" name="due_on" required value="{{ f.due_on.isoformat() }}">
-            <button class="btn btn--sm" type="submit">Change date</button></form>
-          {% if _team is defined and _team %}
-          <form class="inline-form" method="post" action="/pipeline/followups/{{ f.id }}/assign" hx-post="/pipeline/followups/{{ f.id }}/assign" hx-swap="none" id="fu-assign-{{ f.id }}">
-            <label class="visually-hidden" for="fu-as-{{ f.id }}">Assign {{ f.kind_label }} to</label>
-            <select class="select" id="fu-as-{{ f.id }}" name="assignee" data-autosubmit="request" title="Who does it">
-              <option value="">Assign to...</option>
-              {% for mid, name in _team %}<option value="{{ mid }}"{% if mid == f.assignee_member_id %} selected{% endif %}>{{ name }}</option>{% endfor %}
-            </select><noscript><button class="btn btn--sm" type="submit">Assign</button></noscript></form>
-          <details class="inline-edit" id="fu-ask-review-{{ f.id }}"><summary>Ask for review</summary>
-            <form class="inline-form" method="post" action="/pipeline/followups/{{ f.id }}/review-request" hx-post="/pipeline/followups/{{ f.id }}/review-request" hx-swap="none">
-              <label class="visually-hidden" for="fu-rv-who-{{ f.id }}">Reviewer</label>
-              <select class="select" id="fu-rv-who-{{ f.id }}" name="reviewer" required><option value="">Who reviews?</option>
-                {% for mid, name in _team %}<option value="{{ mid }}">{{ name }}</option>{% endfor %}</select>
-              <label class="visually-hidden" for="fu-rv-what-{{ f.id }}">What to review</label>
-              <input class="input" id="fu-rv-what-{{ f.id }}" name="review_request" maxlength="1000" required placeholder="Approve this message / send me the live URL">
-              <button class="btn btn--sm" type="submit">Ask</button></form></details>
-          {% endif %}
-        </div>
-          {% if f.kind != "custom" and prospect_id is defined and prospect_id %}
-            {% set el = (draft_info or {}).get(f.id) %}
-            <div class="due-row__draft" id="fu-draft-{{ f.id }}">
-              {% if f.draft_message_id and f.draft_state in ("draft", "edited", "approved", "failed", "sending") %}
-                <a class="btn btn--sm" href="/outreach/messages/{{ f.draft_message_id }}">Review the email draft</a>
-              {% elif el and el.ok %}
-                <form class="inline-form" method="post" action="/pipeline/followups/{{ f.id }}/draft" hx-post="/pipeline/followups/{{ f.id }}/draft" hx-swap="none" hx-disabled-elt="find button" hx-indicator="find .htmx-indicator">
-                  <button class="btn btn--sm" type="submit">Draft email</button>
-                  <span class="htmx-indicator" role="status"><span class="spinner" aria-hidden="true"></span> Writing...</span>
-                  <span class="hint">AI draft for you to approve; never sent automatically.</span>
-                </form>
-              {% elif el %}<span class="muted" id="fu-draft-why-{{ f.id }}">No email draft: {{ el.reason }}.</span>{% endif %}
-            </div>
-          {% endif %}
-        {% endif %}
-      </div>
-    {% endfor %}
-    {% if not open_fus and not (needs_contact is defined and needs_contact) %}
-      <p class="muted" id="fu-empty">No open follow-ups.{% if no_follow_up %} This prospect is marked Do not follow up.{% endif %}</p>
-    {% endif %}
-    {% if done_fus %}
-      <div class="stack" id="fu-done-list">
-        {% for f in done_fus %}
-          <div class="due-row due-row--done" id="fu-{{ f.id }}">
-            <div class="due-row__main"><strong>{{ f.kind_label }}</strong> <span class="badge">Done{% if f.channel_label %} via {{ f.channel_label }}{% endif %}</span>
-              <span class="muted">{{ f.done_at|localdt("%d %b %Y") if f.done_at else "" }}</span>
-              {% if f.note %}<div class="muted">{{ f.note }}</div>{% endif %}</div>
+    <div class="fs-list" id="fs-next-up">
+      <div class="fs-head"><h3>Next up <span class="muted">· {{ fs.rows|length }}</span></h3>
+        <div class="fs-chips" role="group" aria-label="Show">
+          <button type="button" class="fs-chip fs-chip--btn" data-fs-mine="0" aria-pressed="true">Everyone</button>
+          <button type="button" class="fs-chip fs-chip--btn" data-fs-mine="1" aria-pressed="false">Mine</button>
+        </div></div>
+      {% for gkey, glabel, rows in fs.groups if rows %}
+        <div class="fs-group{% if gkey == 'overdue' %} fs-group--over{% endif %}" id="fs-group-{{ gkey }}">{{ glabel }} · {{ rows|length }}</div>
+        {% for r in rows %}
+        <div class="fs-task{% if r.in_review %} fs-task--review{% endif %}" id="fu-{{ r.id }}" data-mine="{{ 1 if r.mine(fs.me) else 0 }}">
+          <div class="fs-task__main">
+            <div class="fs-title">{% if r.in_review %}<span class="tag tag--wait">Review</span> {% endif %}{{ r.text }}</div>
+            <div class="fs-meta">{{ r.due_on.strftime("%d %b") }}{% if r.contact_name %} · With {{ r.contact_name }}{% endif %} ·
+              {% if r.in_review %}{{ r.reviewer_name }} to review · from {{ r.owner_name or "nobody yet" }}{% elif r.owner_id == fs.me and fs.me %}Yours{% elif r.owner_name %}Assigned to {{ r.owner_name }}{% else %}Not assigned{% endif %}</div>
+            {% if r.review_note %}<div class="fs-rnote">Review from {{ r.reviewed_by }}: {{ r.review_note }}</div>{% endif %}
           </div>
+          {% if fs.can_act %}
+          <div class="fs-acts">
+            {% if r.in_review %}
+              {% if r.reviewer_id == fs.me and fs.me %}
+              <details class="fs-pop" data-fs-panel><summary class="btn btn--sm">Add review</summary>
+                <form class="fs-panel" method="post" action="/followups/{{ r.id }}/add-review" hx-post="/followups/{{ r.id }}/add-review" hx-swap="none" data-fs-form="review">
+                  <textarea class="input" name="notes" rows="3" maxlength="1000" placeholder="Your review notes" aria-label="Review notes" data-note required></textarea>
+                  <div class="fs-foot"><p class="hint" data-fs-summary></p><button class="btn btn--primary btn--sm" type="submit" data-fs-save>Send back to {{ r.owner_name or "them" }}</button></div>
+                </form></details>
+              {% endif %}
+            {% else %}
+              <details class="fs-pop" data-fs-panel><summary class="btn btn--sm">Done</summary>
+                <form class="fs-panel" method="post" action="/followups/{{ r.id }}/complete" hx-post="/followups/{{ r.id }}/complete" hx-swap="none" data-fs-form="done">
+                  <textarea class="input" name="note" rows="3" maxlength="2000" placeholder="What happened?" aria-label="What happened" data-note required></textarea>
+                  {% set row_person = (r.contact_id|string) if r.contact_id else fs.last_person %}
+                  <label class="fs-row"><span class="fs-k">With</span>{{ person_select("contact", "fs-dp-%d" % r.id, row_person, fs.people, fs.nobody) }}</label>
+                  {% set row_media = [r.planned_channel] if r.planned_channel and r.planned_channel in fs.mediums|map("first")|list else fs.last_media %}
+                  <div class="fs-row"><span class="fs-k">Medium</span>{{ medium_chips("mediums", "fs-dm-%d" % r.id, row_media, fs.mediums) }}</div>
+                  <label class="fs-check"><input type="checkbox" name="next_on" value="1" data-fs-next> Also set the next follow-up</label>
+                  <div class="fs-next" data-fs-next-box>
+                    <div class="fs-two"><input class="input" type="text" name="next_text" maxlength="300" placeholder="What next?" aria-label="Next follow-up" data-next-text>
+                      <input class="input input--date" type="date" name="next_date" min="{{ fs.today.isoformat() }}" value="{{ fs.next_default.isoformat() }}" aria-label="Next follow-up date" data-next-date></div>
+                    <div class="fs-row"><span class="fs-k">For</span>{{ member_chips("for_member", "fs-dfor-%d" % r.id, fs.team, fs.me, fs.me, "data-for") }}</div>
+                  </div>
+                  <div class="fs-foot"><p class="hint" data-fs-summary></p><span class="fs-acts"><button type="button" class="btn btn--sm" data-fs-cancel>Cancel</button><button class="btn btn--primary btn--sm" type="submit" data-fs-save>Mark done</button></span></div>
+                </form></details>
+              <details class="fs-pop" data-fs-panel><summary class="btn btn--sm btn--ghost">Review</summary>
+                <form class="fs-panel" method="post" action="/followups/{{ r.id }}/send-review" hx-post="/followups/{{ r.id }}/send-review" hx-swap="none">
+                  <div class="fs-row"><span class="fs-k">Send to</span><div class="fs-chips">
+                    {% for mid, mname in fs.team if mid != r.owner_id %}<button class="fs-chip fs-chip--btn" type="submit" name="reviewer" value="{{ mid }}">{{ "Me" if mid == fs.me else mname }}</button>{% else %}<span class="muted">No one else on the team.</span>{% endfor %}
+                  </div></div>
+                  <div class="fs-foot"><p class="hint">One click sends it. It comes back after review.</p><button type="button" class="btn btn--sm" data-fs-cancel>Cancel</button></div>
+                </form></details>
+              <details class="fs-pop" data-fs-panel><summary class="btn btn--sm btn--ghost" aria-label="More options">⋯</summary>
+                <div class="fs-panel">
+                  <form class="stack stack--tight" method="post" action="/followups/{{ r.id }}/edit" hx-post="/followups/{{ r.id }}/edit" hx-swap="none">
+                    <div class="fs-row"><span class="fs-k">Assign to</span>{{ member_chips("assignee", "fs-as-%d" % r.id, fs.team, fs.me, r.owner_id, "data-for") }}</div>
+                    <label class="fs-row"><span class="fs-k">Move to</span><input class="input input--date" type="date" name="due_on" value="{{ r.due_on.isoformat() }}"></label>
+                    <div class="fs-foot"><span></span><span class="fs-acts"><button type="button" class="btn btn--sm" data-fs-cancel>Cancel</button><button class="btn btn--primary btn--sm" type="submit">Save</button></span></div>
+                  </form>
+                  {% set dr = fs.drafts.get(r.id) %}
+                  {% if dr and dr.message_id %}<a class="btn btn--sm" href="/outreach/messages/{{ dr.message_id }}" id="fu-draft-{{ r.id }}">Review the email draft</a>
+                  {% elif dr and dr.can_draft %}
+                  <form class="inline-form" id="fu-draft-{{ r.id }}" method="post" action="/pipeline/followups/{{ r.id }}/draft" hx-post="/pipeline/followups/{{ r.id }}/draft" hx-swap="none" hx-disabled-elt="find button" hx-indicator="find .htmx-indicator">
+                    <button class="btn btn--sm" type="submit">Draft email</button>
+                    <span class="htmx-indicator" role="status"><span class="spinner" aria-hidden="true"></span> Writing...</span>
+                    <span class="hint">AI draft for you to approve; never sent automatically.</span></form>
+                  {% endif %}
+                  <form method="post" action="/followups/{{ r.id }}/remove" hx-post="/followups/{{ r.id }}/remove" hx-swap="none" hx-confirm="Remove this follow-up?">
+                    <button class="link-btn link-btn--danger" type="submit">Remove</button></form>
+                </div></details>
+            {% endif %}
+          </div>
+          {% endif %}
+        </div>
         {% endfor %}
-      </div>
-    {% endif %}
-    {% if can_act %}
-    <form class="inline-form" method="post" action="{{ base }}/followup" hx-post="{{ base }}/followup" hx-swap="none" data-reset-on-success>
-      <div class="field"><label class="field__label" for="fu-due">Add follow-up</label><input class="input" id="fu-due" type="date" name="due_on" required min="{{ today.isoformat() }}"></div>
-      <div class="field"><label class="field__label" for="fu-note">Note (optional)</label><input class="input" id="fu-note" name="note" maxlength="500"></div>
-      <button class="btn" type="submit">Add follow-up</button>
-    </form>
-    {% endif %}
+      {% else %}
+        <p class="muted fs-empty" id="fs-next-empty">Nothing waiting.{% if fs.no_follow_up %} This prospect is marked Do not follow up.{% endif %}</p>
+      {% endfor %}
+      <p class="muted fs-empty" data-fs-mine-empty hidden>Nothing waiting for you.</p>
+    </div>
+
+    <div class="fs-list" id="fs-history">
+      <div class="fs-head"><h3>History</h3>
+        <div class="fs-filters">
+          <select class="select" aria-label="Filter by person" data-fs-filter="person"><option value="">All people</option>
+            {% for p in fs.entry_people %}<option value="{{ p }}">{{ p }}</option>{% endfor %}</select>
+          <select class="select" aria-label="Filter by medium" data-fs-filter="medium"><option value="">All mediums</option>
+            {% for key, label in fs.entry_media %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
+        </div></div>
+      {% for e in fs.entries %}
+        <div class="fs-log{% if loop.index > fs.shown %} fs-log--more{% endif %}" id="{{ 'fu-note-%d' % e.id if e.id > 0 else 'fu-done-%d' % -e.id }}" data-person="{{ e.person }}" data-media="{{ e.mediums|join(',') }}">
+          <span class="fs-d">{{ e.happened_on.strftime("%d %b") }}</span>
+          <div><div class="fs-top">{% if e.person %}<span class="fs-who">{{ e.person }}</span>{% endif %}
+              {% for m in e.medium_labels %}<span class="tag tag--{{ e.mediums[loop.index0] }}">{{ m }}</span>{% endfor %}</div>
+            <div>{{ e.note }}</div>
+            <div class="fs-meta">{% if e.finished %}Finished task: {{ e.finished }} · {% endif %}by {{ e.by }}</div></div>
+        </div>
+      {% else %}
+        <p class="muted fs-empty" id="fu-log-empty">No follow-ups logged yet.</p>
+      {% endfor %}
+      <p class="muted fs-empty" data-fs-history-empty hidden>No logs match.</p>
+      {% if fs.entries|length > fs.shown %}<button type="button" class="link-btn" data-fs-show-all data-total="{{ fs.entries|length }}" hidden>Show all {{ fs.entries|length }}</button>{% endif %}
+    </div>
   </div>
 </section>

@@ -76,8 +76,14 @@ def _channel(how: str | None) -> str | None:
 
 def gather(db: Session) -> Iterable[Note]:
     for n in db.scalars(select(FollowUpNote).order_by(FollowUpNote.id)):
+        if n.how == "review":  # SMA-203: a reviewer's notes are not something that happened with the company
+            continue
+        media = [m for m in (n.mediums or "").split(",") if m] or [n.how]
+        # SMA-203: an entry over several mediums is an outbound touch on each (analytics count every one, "Other" too)
+        known = [{"channel": _channel(m) or "other", "direction": "outbound", "event_type": "follow_up", "confidence": 0.9}
+                 for m in media] if len(media) > 1 else []
         yield Note("follow_up_note", n.id, n.raw_text or n.notes or "", n.happened_on, n.prospect_id, n.company_id, n.contact_id,
-                   n.contact_name, _channel(n.how))
+                   n.contact_name, _channel(media[0]), known=known)
     for n in db.scalars(select(ProspectNote).order_by(ProspectNote.id)):
         yield Note("prospect_note", n.id, n.body or "", _local_date(n.created_at), n.prospect_id)
     for f in db.scalars(select(FollowUp).where(FollowUp.done_at.is_not(None)).order_by(FollowUp.id)):
@@ -271,13 +277,14 @@ def _parse_date(text: str, default: date) -> date:
 def _store(db: Session, note: Note, events: list[dict[str, Any]], read_by: str, error: str | None, company_of: dict[int, int | None]) -> int:
     company_id = note.company_id or (company_of.get(note.prospect_id) if note.prospect_id else None)
     db.execute(delete(ActivityEvent).where(ActivityEvent.source == note.source, ActivityEvent.source_id == note.source_id))
-    seen: set[str] = set()
+    seen: set[object] = set()
     n = 0
     for e in [*note.known, *events]:
         etype = e.get("event_type")
-        if etype not in ACTIVITY_TYPES or etype in seen:
+        key = (etype, e.get("channel")) if e in note.known else etype  # SMA-203: one known touch per medium
+        if etype not in ACTIVITY_TYPES or key in seen or (e not in note.known and any(k == etype or (isinstance(k, tuple) and k[0] == etype) for k in seen)):
             continue
-        seen.add(etype)
+        seen.add(key)
         db.add(ActivityEvent(
             source=note.source, source_id=note.source_id, company_id=company_id, prospect_id=note.prospect_id,
             contact_id=note.contact_id, contact_name=(e.get("contact") or note.contact_name or None),

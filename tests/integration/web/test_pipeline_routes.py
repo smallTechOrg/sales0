@@ -223,7 +223,8 @@ def test_status_move_to_contacted_schedules_three_followups_and_updates_the_comp
     plain = _post(web, f"/companies/{cid}/status", {"sub_status": "follow_up"})
     assert plain.status_code == 303 and plain.headers["location"] == f"/companies/{cid}"
     page = web.get(f"/companies/{cid}").text
-    assert len(re.findall(r'id="fu-\d+"', page)) == 3 and "Follow-up 1" in page and "Final follow-up" in page
+    # SMA-203: two open in Next up; Follow-up 1 (done by the move) is carried over into History
+    assert len(re.findall(r'id="fu-\d+"', page)) == 2 and 'id="fu-done-' in page and "Follow-up 1" in page and "Final follow-up" in page
     assert re.search(r'<option value="follow_up" selected>', page)
     # the prospect's moves (Contacted, then Follow-up 1) carry its open enquiry along
     assert 'data-deal-status="follow_up"' in page
@@ -399,7 +400,7 @@ def test_flag_tracked_and_close_reopen(web: TestClient) -> None:
     flag = _post(web, f"/pipeline/prospects/{pid}/flag", {"kind": "no_follow_up", "on": "true"}, hx=True)
     assert "flag--no_follow_up" in flag.text and "open follow-ups cancelled" in flag.text
     page = web.get(f"/companies/{cid}").text
-    assert "Allow follow-ups again" in page and "No open follow-ups." in page
+    assert "Allow follow-ups again" in page and "This prospect is marked Do not follow up." in page
     assert "flag--no_follow_up" in web.get("/pipeline?tab=prospects").text or "flag--no_follow_up" in page
     cleared = _post(web, f"/pipeline/prospects/{pid}/flag", {"kind": "no_follow_up", "on": "false"}, hx=True)
     assert "flag--no_follow_up" not in cleared.text.split('id="company-header"', 1)[1].split("</section>", 1)[0]

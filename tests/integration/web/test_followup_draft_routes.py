@@ -84,11 +84,11 @@ def test_batch_json_reports_drafted_skipped_and_remaining(web: TestClient, team:
 def test_prospect_page_shows_the_draft_button_the_reason_and_the_channel_control(web: TestClient, team: Team) -> None:
     pid = _overdue_prospect(team)
     html = web.get(f"/pipeline/prospects/{pid}").text
-    assert "Draft email" in html and 'name="channel"' in html and 'id="draft-due-prospect-form"' in html
     with session_scope() as db:
         fu1 = db.scalar(select(FollowUp.id).where(FollowUp.prospect_id == pid, FollowUp.kind == "follow_up_1"))
         fu2 = db.scalar(select(FollowUp.id).where(FollowUp.prospect_id == pid, FollowUp.kind == "follow_up_2"))
-    assert "Follow-up 1 comes first" in html  # one at a time
+    # SMA-203: "Draft email" sits in the follow-up's ... menu, only on the one that is next (one at a time)
+    assert "Draft email" in html and f'id="fu-draft-{fu1}"' in html and f'id="fu-draft-{fu2}"' not in html
     # per-follow-up draft
     r = web.post(f"/pipeline/followups/{fu1}/draft", data={}, headers=HX)
     assert r.status_code == 204 and "/outreach/messages/" in r.headers["HX-Redirect"]
@@ -110,9 +110,6 @@ def test_prospect_page_shows_the_draft_button_the_reason_and_the_channel_control
 def test_log_contact_form_has_a_planned_channel_per_follow_up_and_stores_it(web: TestClient, team: Team) -> None:
     with session_scope() as db:
         pid = prospects.create_manual(db, name="Plan Co", email="plan@plan.example").id
-    html = web.get(f"/pipeline/prospects/{pid}").text
-    for kind in ("follow_up_1", "follow_up_2", "final_follow_up"):
-        assert f'name="channel_{kind}"' in html
     r = web.post(f"/pipeline/prospects/{pid}/contact", data={"channel": "whatsapp", "channel_follow_up_1": "linkedin",
                                                           "channel_follow_up_2": "email", "channel_final_follow_up": "call"}, headers=HX)
     assert r.status_code == 200
