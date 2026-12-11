@@ -115,14 +115,15 @@ def test_fixture_run_dedupes_the_corpus_with_a_real_browser_and_fake_llm(connect
     # P2's URN comes from "Copy link to post" (added next to its ck: row); P7 (same text) adds its own ck: row.
     assert set(source_refs(p2.id)) == {f"ck:{fixture_post(2).key_for('corporate ai training')}", URN.format(2),
                                        f"ck:{fixture_post(7).key_for('ai workshop')}"}
-    # Links: P5 copy link -> clean permalink; P1/P6 menus copy nothing -> author profile.
+    # Links: P5 copy link -> clean permalink; P1/P6 menus copy nothing -> no post link (the profile has its own field).
     assert p5.source_url == f"{base}/feed/update/{URN.format(5)}/" and URN.format(5) in source_refs(p5.id)
-    # Phase 1.4: a profile fallback link is the canonical live-shaped profile URL, even in fixture mode.
-    assert p1.source_url == f"https://www.linkedin.com/in/{fp1.profile_slug}/"
-    assert p6.source_url == f"https://www.linkedin.com/in/{fixture_post(6).profile_slug}/"
+    # SMA-197: no permalink captured -> no post link; the author's profile stays in its own field
+    assert (p1.source_url, p1.author_profile_url) == (None, f"https://www.linkedin.com/in/{fp1.profile_slug}/")
+    assert (p6.source_url, p6.author_profile_url) == (None, f"https://www.linkedin.com/in/{fixture_post(6).profile_slug}/")
     with session_scope() as db:
         cards = {n: inbox.get_card(db, e.id) for n, e in ((1, p1), (5, p5), (6, p6))}
-    assert {n: c.link_kind for n, c in cards.items()} == {1: "profile", 5: "post", 6: "profile"}
+    assert {n: c.link_kind for n, c in cards.items()} == {1: None, 5: "post", 6: None}  # SMA-197: the card links the profile itself
+    assert cards[1].author_profile_url and cards[6].author_profile_url
     assert all("utm_" not in (c.source_url or "") and "rcm=" not in (c.source_url or "") for c in cards.values())
 
 
