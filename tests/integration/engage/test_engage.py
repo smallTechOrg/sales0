@@ -217,8 +217,8 @@ def test_free_text_follow_up_is_structured_logged_and_sets_the_next_follow_up(we
         assert p.next_follow_up_on == fu.due_on  # visible on the pipeline card
         fid = fu.id
     page = unescape(web.get(f"/companies/{cid}").text)
-    assert 'id="fu-note-form"' in page and "Priya liked the proposal; needs CFO approval." in page and f'id="fu-{fid}"' in page
-    assert 'id="fu-next-on" checked' in page and "reminder" not in page.lower()
+    assert 'id="fs-new-form"' in page and "Priya liked the proposal; needs CFO approval." in page and f'id="fu-{fid}"' in page
+    assert "Call Priya about CFO approval" in page and "reminder" not in page.lower()
     assert 'id="log-contact-form"' not in page  # the old structured Log contact form is gone (auto-schedule off)
 
 

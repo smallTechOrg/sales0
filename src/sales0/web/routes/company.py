@@ -121,6 +121,7 @@ def company_context(request: Request, db: Session, company_id: int, member: Team
         "lead_follow_ups": followups_service.for_lead(db, life.open_lead_id) if life.open_lead_id else [],
         "offering_options": pl._offering_options(db),  # noqa: SLF001
         "company_offering_ids": company_offerings.ids_for(db, company_id),
+        **_followup_section(db, company_id, member),  # SMA-203: + New follow-up, Next up, History
         "meetings": _meetings(db, company_id),  # SMA-100
         "meeting_kinds": _meeting_kinds(),
     }
@@ -130,6 +131,13 @@ def company_context(request: Request, db: Session, company_id: int, member: Team
         ctx.update({k: fu[k] for k in ("channels", "fu_plan", "needs_contact", "draft_info", "prospect_id", "draft_due_ready", "fu_notes", "team", "me_id", "next_default", "fu_people", "fu_hows", "ai_down")})
         ctx.update(research_ctx(db, p.id, member))
     return ctx
+
+
+def _followup_section(db: Session, company_id: int, member: TeamMember | None) -> dict[str, Any]:
+    from sales0.web.routes import followup_section
+
+    target, can_act = followup_section.target_for_company(db, company_id)
+    return followup_section.section_ctx(db, target, member, can_act=can_act) if target is not None else {"fs": None}
 
 
 def _meetings(db: Session, company_id: int) -> list[Any]:

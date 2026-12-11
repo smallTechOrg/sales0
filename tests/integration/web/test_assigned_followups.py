@@ -53,7 +53,7 @@ def test_assign_a_follow_up_to_someone_else(client: TestClient, team: dict[str, 
         assert followups.list_due(db, today=TODAY() + timedelta(days=1), member_id=team["Gunjan"]).due_today == []
         fid = f.id
     page = unescape(client.get(f"/companies/{team['cid']}").text)
-    assert f'id="fu-{fid}"' in page and f'data-assignee="{team["Bhavya"]}"' in page and 'id="fu-assign-form"' in page
+    assert f'id="fu-{fid}"' in page and "Assigned to Bhavya" in page  # SMA-203: Next up row
     r = client.post(f"/pipeline/followups/{fid}/assign", headers=HX, data={"assignee": str(team["Gunjan"])})
     assert "assigned to Gunjan" in unescape(r.text)
 
@@ -81,7 +81,7 @@ def test_review_then_only_the_sent_date_is_logged(client: TestClient, team: dict
                     data={"decision": "approve", "note": "Hi Priya, as discussed: 10% off this quarter."})
     assert "only the sent date is left" in unescape(r.text)
     page = unescape(client.get(f"/companies/{team['cid']}").text)
-    assert f'id="fu-sent-{fid}"' in page and 'data-review="approved"' in page
+    assert f'id="fu-{fid}"' in page and "Review from Sai: Hi Priya, as discussed: 10% off this quarter." in page  # SMA-203
     sent = (TODAY() - timedelta(days=1)).isoformat()
     r = client.post(f"/pipeline/followups/{fid}/done", headers=HX, data={"done_on": sent})
     assert "Follow-up done via Email" in unescape(r.text)
