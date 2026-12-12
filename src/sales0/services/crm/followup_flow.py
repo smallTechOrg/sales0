@@ -398,3 +398,37 @@ def section(db: Session, t: Target) -> Section:
 __all__ = ["HISTORY_SHOWN", "MEDIUMS", "MEDIUM_LABELS", "NOBODY", "Section", "Target", "add_review", "edit", "history",
            "last_mediums", "mark_done", "next_up", "remove", "save_new", "section", "send_for_review", "target_of",
            "working_days_ahead"]
+
+
+# ------------------------------------------------------------------------------------------------ SMA-207 summary line
+@dataclass
+class Summary:
+    medium: str  # how we last reached them ("LinkedIn, Email"), or ""
+    last_contacted: date | None
+    next_on: date | None
+    next_task: str
+    overdue: bool
+
+
+def summary(db: Session, t: Target | None, *, contacted_at: datetime | None = None) -> Summary:
+    """Medium of contact, last contacted and the next follow-up, for the one-line summary in the company header."""
+    tz = get_settings().tz
+    last = None if t is None else db.scalars(
+        select(FollowUpNote).where(FollowUpNote.prospect_id == t.prospect_id, FollowUpNote.how != "review")
+        .order_by(FollowUpNote.happened_on.desc(), FollowUpNote.id.desc()).limit(1)).first()
+    medium, last_on = "", None
+    if last is not None:
+        meds = [m for m in (last.mediums or last.how or "").split(",") if m]
+        medium = ", ".join(MEDIUM_LABELS.get(m, m.title()) for m in meds)
+        last_on = last.happened_on
+    if t is not None and not medium:  # no log yet: the channel of the last follow-up done, if any
+        where = FollowUp.lead_id == t.lead_id if t.lead_id else FollowUp.prospect_id == t.prospect_id
+        ch = db.scalars(select(FollowUp.channel).where(where, FollowUp.done_at.is_not(None), FollowUp.channel.is_not(None))
+                        .order_by(FollowUp.done_at.desc()).limit(1)).first()
+        medium = MEDIUM_LABELS.get(ch or "", (ch or "").title())
+    if contacted_at is not None:
+        c = contacted_at.astimezone(tz).date() if contacted_at.tzinfo else contacted_at.date()
+        last_on = max(last_on, c) if last_on else c
+    rows = next_up(db, t) if t is not None else []
+    nxt = rows[0] if rows else None
+    return Summary(medium, last_on, nxt.due_on if nxt else None, nxt.text if nxt else "", bool(nxt and nxt.group == "overdue"))

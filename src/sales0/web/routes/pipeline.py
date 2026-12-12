@@ -375,8 +375,10 @@ def board_move(
 
 def _header_ctx(db: Session, p: Any, member: TeamMember | None = None) -> dict[str, Any]:
     from sales0.services.team import members as members_service
+    from sales0.web.routes.followup_section import summary_ctx
 
     return {"p": p, "life": lifecycle_service.life_view(db, p.company_id) if p.company_id else None,
+            **summary_ctx(db, p.company_id, p.contacted_at if not p.contacted_estimated else None),
             "co": companies_service.get_company(db, p.company_id) if p.company_id else None,
             "characteristic_options": _trait_options(db), "is_admin": bool(member is not None and member.role == "admin"),
             "team_members": members_service.list_members(db, include_inactive=False)}

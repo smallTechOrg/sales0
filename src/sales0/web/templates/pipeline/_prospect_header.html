@@ -30,6 +30,14 @@
       </div>
     {% endif %}
 
+    {% if co_summary is defined and co_summary %}{% set s = co_summary %}
+    <p class="summary-line" id="company-summary-line">
+      <span><span class="summary-line__k">Medium</span> {{ s.medium or "—" }}</span>
+      <span><span class="summary-line__k">Stage</span> {{ life.stage_label }}{% if life.sub_label %} · {{ life.sub_label }}{% endif %}{% if life.off_ramp %} · Closed{% endif %}</span>
+      <span><span class="summary-line__k">Last contacted</span> {{ s.last_contacted.strftime("%d %b %Y") if s.last_contacted else "not yet" }}</span>
+      <span><span class="summary-line__k">Next follow-up</span> {% if s.next_on %}<span class="{{ 'is-overdue' if s.overdue else '' }}">{{ s.next_on.strftime("%d %b %Y") }}</span>{% if s.next_task %} · {{ s.next_task }}{% endif %}{% else %}none{% endif %}</span>
+    </p>
+    {% endif %}
     <div class="pcard__meta">
       {% if co.city %}{{ co.city }}{% endif %}
       {% if co.website and co.website.startswith(("http://", "https://")) %} · <a href="{{ co.website }}" rel="noopener noreferrer" target="_blank">{{ co.website }}</a>{% elif co.website %} · {{ co.website }}{% endif %}
@@ -39,9 +47,9 @@
       · owner: {{ life.owner_name or "none" }}
       {% if p and p.linkedin_url and p.linkedin_url.startswith(("http://", "https://")) %} · <a href="{{ p.linkedin_url }}" rel="noopener noreferrer" target="_blank">LinkedIn profile</a>{% endif %}
       {% if p %}
-        {% if p.contacted_at %} · contacted {{ p.contacted_at|ago }}{% if p.contacted_estimated %} (date estimated){% endif %}{% else %} · not contacted yet{% endif %}
+        {% if co_summary is not defined or not co_summary %}{% if p.contacted_at %} · contacted {{ p.contacted_at|ago }}{% if p.contacted_estimated %} (date estimated){% endif %}{% else %} · not contacted yet{% endif %}{% endif %}
+        {% if p.contacted_at and p.contacted_estimated %} · contact date estimated{% endif %}
         {% if p.responded_at %} · replied {{ p.responded_at|ago }}{% endif %}
-        {% if p.next_follow_up_on %} · next follow-up <span class="{% if p.next_follow_up_on < today %}is-overdue{% endif %}">{{ p.next_follow_up_on.strftime("%d %b %Y") }}</span>{% endif %}
       {% endif %}
       {% if life.client_since %} · customer since {{ life.client_since.strftime("%d %b %Y") }}{% endif %}
     </div>

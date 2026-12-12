@@ -104,6 +104,12 @@ def old_client(client_id: PathId, db: Session = Depends(get_db)) -> RedirectResp
 
 
 # ---------------------------------------------------------------------- the page
+def _summary(db: Session, company_id: int, p: Any) -> dict[str, Any]:
+    from sales0.web.routes.followup_section import summary_ctx
+
+    return summary_ctx(db, company_id, p.contacted_at if p is not None and not p.contacted_estimated else None)
+
+
 def company_context(request: Request, db: Session, company_id: int, member: TeamMember | None) -> dict[str, Any]:
     from sales0.web.routes.prospect_research import research_ctx
 
@@ -123,6 +129,7 @@ def company_context(request: Request, db: Session, company_id: int, member: Team
         "company_offering_ids": company_offerings.ids_for(db, company_id),
         **_followup_section(db, company_id, member),  # SMA-203: + New follow-up, Next up, History
         "meetings": _meetings(db, company_id),  # SMA-100
+        **_summary(db, company_id, p),  # SMA-207
         "meeting_kinds": _meeting_kinds(),
     }
     if p is not None:

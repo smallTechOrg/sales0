@@ -1,13 +1,30 @@
-{# Needs: timeline (list[TimelineItemView]); oob optional. subject_type/subject_id for the note form live in the page. #}
+{# Needs: timeline (list[TimelineItemView]), base (where notes are posted); oob optional.
+   SMA-205: the notes people typed have their own section; the timeline keeps the activity history. #}
 {% from "pipeline/_macros.html" import timeline_list %}
-<section class="card" id="timeline-card" aria-labelledby="timeline-title"{% if oob %} hx-swap-oob="outerHTML:#timeline-card"{% endif %}>
-  <div class="card__header"><h2 id="timeline-title">Timeline</h2><span class="muted">newest first</span></div>
+{% set notes = timeline | user_notes %}
+<section class="card" id="notes-card" aria-labelledby="notes-title"{% if oob %} hx-swap-oob="outerHTML:#notes-card"{% endif %}>
+  <div class="card__header"><h2 id="notes-title">Notes</h2><span class="muted">{{ notes|length }} · newest first</span></div>
   <div class="card__body">
     <form id="note-form" method="post" action="{{ base }}/note" hx-post="{{ base }}/note" hx-swap="none" data-reset-on-success>
       <div class="field"><label class="field__label" for="note-body">Add a note</label>
         <textarea class="input" id="note-body" name="body" rows="2" required maxlength="4000" placeholder="Call summary, what they said, what to do next…"></textarea></div>
       <div><button class="btn btn--primary" type="submit">Add note</button></div>
     </form>
-    <div id="timeline" aria-live="polite">{{ timeline_list(timeline) }}</div>
+    {% if notes %}
+    <ol class="notes-list" id="notes" aria-label="Notes">
+      {% for t in notes %}
+      <li class="notes-item" id="note-{{ t.id }}">
+        <div class="notes-item__meta"><strong>{{ t.actor }}</strong> · <time datetime="{{ t.occurred_at.isoformat() }}" title="{{ t.occurred_at|localdt }}">{{ t.occurred_at|localdt }}</time></div>
+        <div class="notes-item__body">{{ t.body }}</div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}<p class="muted" id="notes-empty">No notes yet.</p>{% endif %}
+  </div>
+</section>
+<section class="card" id="timeline-card" aria-labelledby="timeline-title"{% if oob %} hx-swap-oob="outerHTML:#timeline-card"{% endif %}>
+  <div class="card__header"><h2 id="timeline-title">Timeline</h2><span class="muted">newest first</span></div>
+  <div class="card__body">
+    <div id="timeline" aria-live="polite">{{ timeline_list(timeline | activity_only) }}</div>
   </div>
 </section>
