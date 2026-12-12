@@ -82,6 +82,12 @@ def _no_follow_up(db: Session, t: flow.Target) -> bool:
                                            Flag.cleared_at.is_(None)).limit(1)) is not None
 
 
+def summary_ctx(db: Session, company_id: int | None, contacted_at: Any = None) -> dict[str, Any]:
+    """SMA-207: the company header's one-line summary (medium, last contacted, next follow-up)."""
+    t = target_for_company(db, company_id)[0] if company_id else None
+    return {"co_summary": flow.summary(db, t, contacted_at=contacted_at)}
+
+
 def target_for_company(db: Session, company_id: int) -> tuple[flow.Target | None, bool]:
     """The company's follow-up target (its open lead, else its primary prospect) and whether it can be acted on."""
     from sales0.services.crm import lifecycle

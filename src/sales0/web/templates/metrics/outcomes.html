@@ -9,7 +9,7 @@
   <div class="page__header">
     <div>
       <h1 id="metrics-title">Metrics</h1>
-      <p id="oc-period-label">{{ o.period_label }}, compared with {{ o.compare_label }}.
+      <p id="oc-period-label"><strong id="oc-range">Showing {{ o.period_label }}</strong>, compared with {{ o.compare_label }}.
         Click any number to see the companies and people behind it.
         <a href="/metrics" id="link-weekly">Weekly figures (team sheet)</a> · <a href="/metrics/analytics" id="link-analytics">Analytics and AI read</a></p>
     </div>
@@ -42,6 +42,7 @@
         <div><dt>Lead</dt><dd>They reply and show interest, get on a call, or start a chat.</dd></div>
         <div><dt>Closed</dt><dd>We stop pursuing it, for any reason. For leads this is Lost.</dd></div>
         <div><dt>Won</dt><dd>A lead that becomes a customer.</dd></div>
+        <div><dt>Counted once</dt><dd>Enquiries count companies; prospect outreach counts people. Each is counted once, however many stage moves, follow-ups or notes show it.</dd></div>
       </dl>
       {% for group in groups %}
       <h3 class="oc-group">{{ group }}</h3>
@@ -50,7 +51,7 @@
         <div class="oc-tile" id="oc-tile-{{ t.key }}">
           <span class="oc-label">{{ t.label }}</span>
           {{ drill_link(t.key, t.events, t.label) }}
-          <span class="oc-sub">{{ t.companies }} {{ "company" if t.companies == 1 else "companies" }}</span>
+          <span class="oc-sub">{% if t.unit == "people" %}{{ "person" if t.events == 1 else "people" }} at {{ t.companies }} {{ "company" if t.companies == 1 else "companies" }}{% else %}{{ "company" if t.events == 1 else "companies" }}{% endif %}{% if t.records != t.events %} · {{ t.records }} records{% endif %}</span>
           <span class="oc-delta oc-delta--{{ t.direction }}">{{ "%+d" % t.delta }} vs the period before ({{ t.prev_events }})</span>
           <span class="oc-src">From: {{ t.source }}</span>
         </div>
@@ -176,6 +177,7 @@
         <noscript><button class="btn btn--sm" type="submit">Show</button></noscript>
       </form></div>
     <div class="card__body">
+      {% if sec.weeks %}<p id="oc-sec-range"><strong>Showing {{ sec.weeks[0].monday.strftime("%-d %b %Y") }} to {{ sec.weeks[-1].sunday.strftime("%-d %b %Y") }}</strong> ({{ sec.weeks|length }} weeks)</p>{% endif %}
       <p class="hint">The work that drives the results, week by week (Monday to Sunday), each against its weekly target. Counted from records sales0 already keeps; nothing to type twice.</p>
       <div class="table-wrap"><table class="table oc-sec-table" id="oc-secondary-table">
         <thead><tr><th scope="col">Metric</th>

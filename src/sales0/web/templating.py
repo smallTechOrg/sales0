@@ -67,7 +67,11 @@ def verdict_label(verdict: str | None) -> str:
 @lru_cache(maxsize=1)
 def get_templates() -> Jinja2Templates:
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    from sales0.services.crm.timeline import is_user_note
+
     templates.env.filters.update(
-        usd=usd, tokens=tokens, localdt=localdt, ago=ago, verdict_label=verdict_label
+        usd=usd, tokens=tokens, localdt=localdt, ago=ago, verdict_label=verdict_label,
+        user_notes=lambda items: [t for t in items or [] if is_user_note(t)],  # SMA-205
+        activity_only=lambda items: [t for t in items or [] if not is_user_note(t)],
     )
     return templates

@@ -10,6 +10,7 @@
   <div class="page__header">
     <div>
       <h1 id="metrics-title">Metrics</h1>
+      {% if d.weeks %}<p id="metrics-range"><strong>Showing {{ d.weeks[0].monday.strftime("%-d %b %Y") }} to {{ d.weeks[-1].sunday.strftime("%-d %b %Y") }}</strong> ({{ d.weeks|length }} weeks)</p>{% endif %}
       <p>Your Weekly and Secondary sheets, computed per ISO week (Monday to Sunday, {{ d.tz.key }}) from the CRM, with the sheet's history as the baseline.
         <a href="/metrics/outcomes" id="link-outcomes">← Outcomes: funnel, conversions, breakdowns and targets</a> ·
         <a href="/metrics/analytics" id="link-analytics">Analytics: funnel, time in stage, close reasons, outreach activity and what worked →</a></p>

@@ -49,7 +49,9 @@ class Def:
 DEFS: tuple[Def, ...] = (
     Def("enq_linkedin_scraping", "Enquiries added", "LinkedIn scraping", 15, "Relevant enquiries found by LinkedIn runs"),
     Def("enq_linkedin_outreach", "Enquiries added", "LinkedIn outreach", 5, "Enquiries added by hand (from our LinkedIn outreach)"),
-    Def("first_contact", "Enquiries contacted", "First contact", 25, "Companies contacted for the first time (stage history)"),
+    # SMA-210: "Enquiries contacted" lives here: companies we reached out to, each once (not only once they replied)
+    Def("first_contact", "Enquiries contacted", "Enquiries contacted", 25,
+        "Companies we reached out to, each once: first contacts, follow-up logs, emails sent, notes (not prospect outreach)"),
     Def("first_follow_up", "Enquiries contacted", "First follow-up", 20, "Companies moved to Follow-up (stage history)"),
     Def("final_or_closed", "Enquiries contacted", "Final follow-up or closure", None,
         "Companies moved to Final follow-up, or closed (stage history)"),
@@ -158,6 +160,12 @@ def _first_contacts(db: Session, lo: datetime, hi: datetime, channel: str | None
     return out
 
 
+def _enquiry_firsts(db: Session, lo: datetime, hi: datetime) -> list[tuple[object, datetime]]:
+    from sales0.services.activity import touches
+
+    return [(k, t.at) for k, t in touches.by_path(db)["enquiries_contacted"].items() if lo <= t.at < hi]
+
+
 def _counters(db: Session, lo: datetime, hi: datetime) -> dict[str, Callable[[], Iterable[tuple[object, datetime]]]]:
     def enquiries(origin: str) -> Iterable[tuple[object, datetime]]:
         return [(eid, ensure_utc(at)) for eid, at in db.execute(
@@ -207,7 +215,7 @@ def _counters(db: Session, lo: datetime, hi: datetime) -> dict[str, Callable[[],
     return {
         "enq_linkedin_scraping": lambda: enquiries("discovery"),
         "enq_linkedin_outreach": lambda: enquiries("manual"),
-        "first_contact": lambda: _first_contacts(db, lo, hi),
+        "first_contact": lambda: _enquiry_firsts(db, lo, hi),
         "first_follow_up": lambda: stages("prospect", ("follow_up",)),
         "final_or_closed": lambda: stages("*", ("final_follow_up", "closed", "discarded", "lost", "no_response")),
         "whatsapp_sent": lambda: _activity(db, lo, hi, channel="whatsapp", direction="outbound")

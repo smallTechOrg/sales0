@@ -153,8 +153,33 @@ def add_note(
     if subject_type not in TIMELINE_SUBJECTS:
         raise ValueError(f"unknown timeline subject {subject_type!r}")
     _assert_subject_exists(db, subject_type, subject_id)
-    row = add_event(db, subject_type=subject_type, subject_id=subject_id, kind="note", body=text, actor=actor, occurred_at=now)
+    row = add_event(db, subject_type=subject_type, subject_id=subject_id, kind="note", body=text, actor=actor, occurred_at=now,
+                    data={USER_NOTE: True})
     return _item(row)
+
+
+# SMA-205: notes a person typed get their own section; the timeline keeps the activity. Notes written before the
+# ``user_note`` mark are told apart from the app's own "note" entries (edits, tags, merges ...) by their wording.
+USER_NOTE = "user_note"
+_SYSTEM_NOTE_STARTS = (
+    "Details edited:", "Details added:", "Lead details edited:", "Edited:", "Enquiry edited:", "Characteristics:", "Tag added:",
+    "Tag removed:", "Follow-up sent to ", "Review sent back:", "Meeting edited:", "Meeting removed:", "Merged duplicate company",
+    "Moved to ", "Company set to ", "Category:", "Linked to ", "Filed in Competitors:", "Competitor deleted:", "Group deleted:",
+    "Accepted", "Discarded", "Accept repeated", "Discard repeated", "Suggested: Lead", "CRM update failed", "Company contact details kept",
+    "The consistency check", "Prospect created by the consistency check", "Reply recorded but no lead", "New requirement from tracked profile",
+    "An email was sent for this enquiry", "Follow-up (",
+)
+
+
+def is_user_note(item: TimelineItemView) -> bool:
+    if item.kind != "note":
+        return False
+    data = item.data or {}
+    if data.get(USER_NOTE):
+        return True
+    if data or item.actor in ("system", "System", ""):
+        return False
+    return not (item.body or "").startswith(_SYSTEM_NOTE_STARTS)
 
 
 def _assert_subject_exists(db: Session, subject_type: str, subject_id: int) -> None:
