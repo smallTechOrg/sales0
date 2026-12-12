@@ -1,7 +1,8 @@
 """SMA-210 / 211 / 214: who we reached out to and who answered, counted once.
 
 Every record that shows contact (a first-contact stage move, the contact date on a prospect, a follow-up log, a follow-up
-marked done, an email sent from sales0, an outbound message read from a note) is a *contact touch*; every record that
+marked done, an email sent from sales0, an outbound message read from a note, an email read from a
+team member's Gmail) is a *contact touch*; every record that
 shows they answered (the response date on a prospect, a human reply to our email, an inbound reply / interest read from
 a note, a lead opened, a meeting held) is a *response touch*. Auto-replies and bounces are never responses.
 
@@ -125,6 +126,7 @@ def contacts(db: Session, people: _People | None = None) -> list[Touch]:
             continue
         out.append(p.touch("contact", _day(on), prospect_id=pid, company_id=cid, contact_id=contact, person=name or "", channel=ch,
                            source="Read from a follow-up or note"))
+    out += _mail(db, p, "outbound")
     return out
 
 
@@ -152,7 +154,17 @@ def responses(db: Session, people: _People | None = None) -> list[Touch]:
         out.append(p.touch("response", at, prospect_id=pid, source="A lead was opened"))
     for cid, at in db.execute(select(Meeting.company_id, Meeting.held_at).where(Meeting.company_id.is_not(None))):
         out.append(p.touch("response", at, prospect_id=None, company_id=cid, source="Meeting held"))
+    out += _mail(db, p, "inbound")
     return out
+
+
+def _mail(db: Session, p: _People, direction: str) -> list[Touch]:
+    """Emails read from team members' Gmail that are counted (exact contact, or confirmed by a person)."""
+    from sales0.services.activity.mail_scan import counted
+
+    kind, source = ("contact", "Email (Gmail)") if direction == "outbound" else ("response", "Email reply (Gmail)")
+    return [p.touch(kind, at, prospect_id=pid, company_id=cid, contact_id=contact, channel="email", source=source)
+            for d, pid, cid, contact, at in counted(db) if d == direction]
 
 
 def firsts(touches: Iterable[Touch], *, by: str) -> dict[str, Touch]:

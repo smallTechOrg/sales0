@@ -945,3 +945,12 @@ a[href*="linkedin.com/"]:not(.btn)::before, a[href*="lnkd.in/"]:not(.btn)::befor
 /* SMA-207: the company's one-line summary */
 .summary-line { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: 0; font-size: 0.9375rem; }
 .summary-line__k { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--color-muted); margin-right: 0.25rem; }
+
+/* SMA-214: "Connected on LinkedIn" per person, and a suggestion to confirm */
+.li-connected { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-1); font-size: 0.875rem; }
+.li-connected__label { display: inline-flex; align-items: center; gap: var(--space-1); cursor: pointer; }
+.li-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-1); font-size: 0.875rem; }
+.mail-confirm { list-style: none; margin: 0; padding: 0; }
+.mail-confirm__item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-top: 1px solid var(--color-border); }
+.mail-confirm__item:first-child { border-top: 0; }
+.mail-confirm__what { flex: 1 1 18rem; min-width: 0; }

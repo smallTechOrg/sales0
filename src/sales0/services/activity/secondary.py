@@ -63,7 +63,8 @@ DEFS: tuple[Def, ...] = (
     Def("runs", "Community", "Number of runs", 20, "Discovery and profile-watch runs started"),
     Def("prospects_found", "Research", "Prospects found", 40, "Companies added to approach (not from an enquiry)"),
     Def("contacts_found", "Research", "Contacts from prospects found", 30, "People added at those companies"),
-    Def("li_connections_added", "LinkedIn", "Connections added", 30, "LinkedIn connection requests sent (follow-ups, notes, first contacts)"),
+    Def("li_connections_added", "LinkedIn", "Connections added", 30,
+        "People ticked \"Connected on LinkedIn\" on the company page, by the day it was ticked (a request or InMail alone does not count)"),
     Def("li_messaged", "LinkedIn", "Connections messaged", 15, "LinkedIn messages sent after connecting"),
     Def("li_said_yes", "LinkedIn", "Connections who said yes", 5, "LinkedIn replies showing interest"),
 )
@@ -226,8 +227,9 @@ def _counters(db: Session, lo: datetime, hi: datetime) -> dict[str, Callable[[],
         "runs": runs,
         "prospects_found": outreach_prospects,
         "contacts_found": outreach_contacts,
-        "li_connections_added": lambda: _activity(db, lo, hi, channel="linkedin", direction="outbound", types=("first_outreach",))
-        + _first_contacts(db, lo, hi, "linkedin"),
+        "li_connections_added": lambda: [(cid, ensure_utc(at)) for cid, at in db.execute(
+            select(Contact.id, Contact.linkedin_connected_at).where(Contact.linkedin_connected.is_(True), Contact.merged_into_id.is_(None),
+                                                                    Contact.linkedin_connected_at >= lo, Contact.linkedin_connected_at < hi))],
         "li_messaged": lambda: _activity(db, lo, hi, channel="linkedin", direction="outbound", types=("follow_up",)),
         "li_said_yes": lambda: _activity(db, lo, hi, channel="linkedin", direction="inbound", types=("reply", "interest")),
     }

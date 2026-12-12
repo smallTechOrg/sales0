@@ -8,8 +8,11 @@ from sqlalchemy.orm import Session
 def sync(db: Session) -> int:
     """Derive the stage events not derived yet (cheap, incremental). Notes are read in the background."""
     from sales0.services.activity import stages
+    from sales0.services.crm import linkedin_connect
 
-    return stages.sync(db)
+    n = stages.sync(db)
+    linkedin_connect.suggest(db)  # SMA-214: a logged LinkedIn DM suggests "connected on LinkedIn"; a person confirms
+    return n
 
 
 def install() -> None:

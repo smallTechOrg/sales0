@@ -267,6 +267,7 @@ class Settings(BaseSettings):
     # --- Reply tracking (read-only polling of each member's own Gmail) ---
     reply_poll_minutes: int = Field(10, ge=0)  # 0 disables the background poller
     reply_lookback_days: int = Field(60, ge=1)  # only sent messages younger than this are polled
+    mail_scan_enabled: bool = True  # SMA-214: after the reply poll, read connected mailboxes for mail about our companies
     reply_max_threads_per_poll: int = Field(300, ge=1)  # per member per cycle
     # Extra addresses that are "us" (Send-As aliases), comma separated; never counted as replies.
     reply_own_aliases: str = ""

@@ -110,3 +110,30 @@ def test_every_analytics_view_shows_its_dates(client: TestClient) -> None:
     assert "all time, up to" in unescape(client.get("/metrics/analytics?period=all").text) or 'id="an-range"' in an
     weekly = unescape(client.get("/metrics").text)
     assert 'id="metrics-range"' in weekly or "No data yet" in weekly
+
+
+def test_emails_to_confirm_card_counts_or_ignores(client: TestClient) -> None:
+    from sales0.db.models import MailTouch
+
+    with session_scope() as db:
+        pid = _enquiry_prospect(db, "Domain Co")
+        cid = db.get(Prospect, pid).company_id
+        member = TeamMember(name="Sai", email="sai@team.example", role="admin")
+        db.add(member)
+        db.flush()
+        rows = [MailTouch(member_id=member.id, gmail_message_id=f"gm{i}", direction="inbound", address=f"x{i}@domain.example",
+                          company_id=cid, prospect_id=pid, subject="Pricing?", happened_at=utcnow() - timedelta(hours=i + 1),
+                          status="pending", reason="the company's email domain, not a known contact") for i in range(2)]
+        db.add_all(rows)
+        db.flush()
+        a, b = rows[0].id, rows[1].id
+    page = unescape(client.get("/metrics/outcomes").text)
+    assert 'id="oc-mail-confirm"' in page and "x0@domain.example" in page and "Domain Co" in page
+    assert client.get("/metrics/outcomes/drill/enquiries_responded").text.count("Domain Co") == 0  # not counted yet
+    assert client.post(f"/metrics/mail/{a}/count", follow_redirects=False).status_code == 303
+    assert client.post(f"/metrics/mail/{b}/ignore", follow_redirects=False).status_code == 303
+    page = unescape(client.get("/metrics/outcomes").text)
+    assert 'id="oc-mail-confirm"' not in page
+    assert "Domain Co" in unescape(client.get("/metrics/outcomes/drill/enquiries_responded").text)
+    with session_scope() as db:
+        assert {m.status for m in db.query(MailTouch)} == {"counted", "dismissed"}

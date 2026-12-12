@@ -340,6 +340,14 @@ def poll_all(
             results.append(poll_member(mid, llm=llm, now=now, settings=settings, force=force, deadline=deadline))
         except Exception:  # noqa: BLE001 - never let one member kill the cycle
             log.exception("reply_poll_member_crashed", member_id=mid)
+    if settings.mail_scan_enabled and (deadline is None or time.monotonic() < deadline):
+        # SMA-214: then read the rest of each connected mailbox for mail about our companies (metrics only)
+        from sales0.services.activity import mail_scan
+
+        try:
+            mail_scan.scan_all(llm=llm, now=now, settings=settings, deadline=deadline)
+        except Exception:  # noqa: BLE001
+            log.exception("mail_scan_crashed")
     return results
 
 
