@@ -64,6 +64,10 @@ class ActivityWeek:
     replies: int = 0
     meetings: int = 0
 
+    @property
+    def week_end(self) -> date:
+        return self.week_start + timedelta(days=6)
+
 
 @dataclass
 class MemberActivity:
@@ -87,6 +91,17 @@ class Report:
     weeks: list[ActivityWeek]
     members: list[MemberActivity]
     off_keys: list[str] = field(default_factory=lambda: list(OFF_LABELS))
+    since: datetime | None = None  # SMA-209: the dates shown (None = all time)
+    until: datetime | None = None
+
+    @property
+    def range_label(self) -> str:
+        tz = get_settings().tz
+        end = (self.until or datetime.now(UTC)).astimezone(tz).date()
+        if self.since is None:
+            return f"all time, up to {end.day} {end:%b %Y}"
+        first = self.since.astimezone(tz).date()
+        return f"{first.day} {first:%b %Y} to {end.day} {end:%b %Y}"
 
 
 def _since(period: str, now: datetime) -> datetime | None:
@@ -266,7 +281,7 @@ def report(db: Session, *, period: str = "90", offering_id: int | None = None, n
     funnel, times = funnel_and_times(db, ids)
     by_month, by_offering, reasons = close_reasons(db, ids)
     weeks, members = activity(db, now=stamp, ids=_company_ids(db, None, offering_id) if offering_id else None)
-    return Report(period, offering_id, funnel, times, by_month, by_offering, reasons, weeks, members)
+    return Report(period, offering_id, funnel, times, by_month, by_offering, reasons, weeks, members, since=_since(period, stamp), until=stamp)
 
 
 # ---------------------------------------------------------------------------- the AI read: what worked, what did not

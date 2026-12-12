@@ -66,13 +66,10 @@ def compute_counters(db: Session, weeks: list[Week]) -> dict[str, list[int]]:
     out["src_linkedin_keyword"] = b.count(t for t, o in enq if o == "discovery")
     out["src_manual"] = b.count(t for t, o in enq if o == "manual")
 
-    out["enquiries_contacted"] = b.count(
-        db.scalars(
-            select(Prospect.contacted_at).where(
-                Prospect.contacted_at >= lo, Prospect.contacted_at < hi, Prospect.contacted_estimated.is_(False)
-            )
-        )
-    )
+    # SMA-210/211: enquiry companies we reached out to, each once (prospect outreach is counted on its own)
+    from sales0.services.activity import touches
+
+    out["enquiries_contacted"] = b.count(t.at for t in touches.by_path(db)["enquiries_contacted"].values() if lo <= t.at < hi)
 
     stage_rows = db.execute(
         select(TimelineEvent.prospect_id, TimelineEvent.data, TimelineEvent.occurred_at).where(

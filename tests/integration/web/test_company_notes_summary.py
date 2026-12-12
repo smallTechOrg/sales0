@@ -46,9 +46,9 @@ def test_notes_have_their_own_section_and_old_notes_are_carried_over(client: Tes
         timeline.add_event(db, subject_type="prospect", subject_id=ids["pid"], kind="note", body="Moved to Contacted: x", actor=Actor("Sai"),
                            data={"system": True})
     r = client.post(f"/pipeline/prospects/{ids['pid']}/note", headers=HX, data={"body": "Arjun wants a demo next week"})
-    assert r.status_code == 200 and 'hx-swap-oob="outerHTML:#notes-card"' in r.text
+    assert r.status_code == 200 and 'hx-swap-oob="outerHTML:#company-notes"' in r.text
     page = unescape(client.get(f"/companies/{ids['cid']}").text)
-    notes = _section(page, "notes-card")
+    notes = _section(page, "company-notes")
     assert 'id="note-form"' in notes and "Arjun wants a demo next week" in notes and "Old note: CFO is keen" in notes
     assert notes.index("Arjun wants a demo next week") < notes.index("Old note: CFO is keen")  # newest first
     assert "Sai" in notes and "Gunjan" in notes and "Details edited" not in notes and "Moved to Contacted" not in notes

@@ -52,13 +52,14 @@ METRICS: dict[str, tuple[str, str, str]] = {
     # key: (label, group, where the number comes from)
     "enquiries_added": ("Enquiries added", "Enquiries", "Enquiry records: LinkedIn runs and the ones added by hand"),
     "enquiries_qualified": ("Qualified enquiries", "Enquiries", "Enquiry review history: accepted"),
-    "enquiries_contacted": ("Enquiries contacted", "Enquiries", "Stage history: first outreach in any channel"),
+    # SMA-210: a reply came in (each company once); "Enquiries contacted" is a secondary metric (the weekly table)
+    "enquiries_responded": ("Enquiries responded", "Enquiries", "Replies to our emails, responses logged, leads opened and meetings; each company once"),
     "enquiries_closed": ("Enquiries closed", "Enquiries", "Discards, closes and lost / no response, with their reasons"),
     "meetings": ("Meetings held", "Enquiries", "Meetings logged on the company page (a proposed or mentioned meeting does not count)"),
     "custom_profiles": ("Custom profiles asked", "Enquiries", "Follow-ups and notes, read in the background"),
     "pricing": ("Pricing asked", "Enquiries", "Follow-ups and notes, read in the background"),
-    "outreach_started": ("Prospect outreach started", "Prospect outreach", "Stage history: first outreach to a company we approached"),
-    "outreach_contacts_contacted": ("Outreach contacts contacted", "Prospect outreach", "People reached at those companies (stage history, follow-ups, notes)"),
+    # SMA-211: people contacted at companies we approached, each person once (never mixed into the enquiry numbers)
+    "outreach_started": ("Prospect outreach started", "Prospect outreach", "People contacted at companies we approached, each person once: first contacts, follow-up logs, emails, notes"),
     "outreach_contacts_closed": ("Outreach contacts closed", "Prospect outreach", "People who said no or did not respond, or whose prospect closed"),
     "outreach_closed": ("Prospect outreach closed", "Prospect outreach", "Stage history: outreach prospects closed"),
     "converted_lead": ("Converted to lead", "Conversion", "Stage history: a lead was opened"),
@@ -67,6 +68,9 @@ METRICS: dict[str, tuple[str, str, str]] = {
     "lead_lost": ("Lost", "Leads by stage", "Stage history: leads closed as Lost or No response"),
 }
 GROUPS = ("Enquiries", "Prospect outreach", "Conversion", "Leads by stage")
+PEOPLE_METRICS = ("outreach_started", "outreach_contacts_closed")  # SMA-214: prospect outreach counts people; the rest companies
+# counted for the funnel and the drill-downs, shown in the weekly table rather than as a tile
+EXTRA_METRICS = {"enquiries_contacted": ("Enquiries contacted", "Companies we reached out to, each once")}
 # SMA-100: meetings are counted from the logged meetings only, never read from a note or message
 ACTIVITY_METRIC = {"custom_profile_asked": "custom_profiles", "pricing_asked": "pricing"}
 
@@ -86,10 +90,15 @@ class Fact:
     enquiry_id: int | None = None
     channel: str = ""
     category: str = ""
+    unit: str = ""  # SMA-214: what it counts once (a person for prospect outreach); empty = the company
+
+    @property
+    def company_key(self) -> str:
+        return f"c{self.company_id}" if self.company_id else f"e{self.enquiry_id}" if self.enquiry_id else f"p{self.person}"
 
     @property
     def key(self) -> str:
-        return f"c{self.company_id}" if self.company_id else f"e{self.enquiry_id}" if self.enquiry_id else f"p{self.person}"
+        return self.unit or self.company_key
 
 
 @dataclass
@@ -98,10 +107,12 @@ class Tile:
     label: str
     group: str
     source: str
-    events: int
+    events: int  # SMA-214: distinct companies (enquiries) or people (prospect outreach), each once
     companies: int
     prev_events: int
     note: str = ""
+    records: int = 0
+    unit: str = "companies"
 
     @property
     def delta(self) -> int:
@@ -183,6 +194,10 @@ class Outcomes:
         return labels(self.period, self.start, self.end)[1]
 
     @property
+    def range_label(self) -> str:
+        return range_text(self.start, self.end)
+
+    @property
     def start_date(self) -> date:
         return self.start.astimezone(get_settings().tz).date()
 
@@ -251,7 +266,16 @@ def labels(period: str, start: datetime, end: datetime) -> tuple[str, str]:
                 f"the {days} day{'s' if days != 1 else ''} before ({_fmt(before_first)} to {_fmt(before_last)})")
     compare = {"1w": "the 7 days before", "4w": "the 4 weeks before", "8w": "the 8 weeks before", "13w": "the quarter before",
                "month": "the same number of days before"}[period]
-    return PERIODS[period][0], compare
+    before_first, before_last = first - timedelta(days=days), first - timedelta(days=1)
+    # SMA-209: the dates shown, always
+    return (f"{_fmt(first)} to {_fmt(last)} ({PERIODS[period][0].lower()})",
+            f"{compare} ({_fmt(before_first)} to {_fmt(before_last)})")
+
+
+def range_text(start: datetime, end: datetime) -> str:
+    """SMA-209: "1 Dec 2026 to 12 Dec 2026" for a window [start, end)."""
+    tz = get_settings().tz
+    return f"{_fmt(start.astimezone(tz).date())} to {_fmt((end - timedelta(seconds=1)).astimezone(tz).date())}"
 
 
 def _local(at: datetime) -> date:
@@ -275,6 +299,7 @@ class _Ctx:
         self.prospect = {pid: (cid, src, origin, contact) for pid, cid, src, origin, contact in db.execute(
             select(Prospect.id, Prospect.company_id, Prospect.source, Prospect.origin_enquiry_id, Prospect.contact_id))}
         self.contact_names = {i: n or "" for i, n in db.execute(select(Contact.id, Contact.full_name))}
+        self.firsts: dict[str, Any] | None = None  # the first contact / response per unit, over all time (computed once)
 
     def name(self, cid: int | None, fallback: str = "") -> str:
         return self.companies.get(cid, "") if cid else fallback
@@ -344,11 +369,7 @@ def _stage_facts(db: Session, ctx: _Ctx, start: datetime, end: datetime) -> list
             elif ev.to_stage in CLOSED:
                 add("enquiries_closed", category=ev.reason_category or categorize(ev.reason_text))
         elif ev.entity == "prospect":
-            if ev.to_stage == "contacted" and ev.from_stage == "new":
-                add("outreach_started" if outreach else "enquiries_contacted")
-                if outreach and person:
-                    add("outreach_contacts_contacted")
-            elif ev.to_stage == "closed":
+            if ev.to_stage == "closed":  # first contacts and responses come from the touches (SMA-210/211)
                 if (ev.reason_text or "") == "enquiry_discarded":
                     continue  # the enquiry's own discard already counts it
                 add("outreach_closed" if outreach else "enquiries_closed", category=ev.reason_category or categorize(ev.reason_text))
@@ -382,9 +403,7 @@ def _activity_facts(db: Session, ctx: _Ctx, start: datetime, end: datetime) -> l
         if ev.event_type in ACTIVITY_METRIC:
             facts.append(Fact(ACTIVITY_METRIC[ev.event_type], **base))  # type: ignore[arg-type]
         if ctx.outreach(ev.prospect_id, cid) and person:
-            if ev.direction == "outbound" and ev.event_type in ("first_outreach", "follow_up"):
-                facts.append(Fact("outreach_contacts_contacted", **base))  # type: ignore[arg-type]
-            elif ev.event_type in ("rejection", "no_response"):
+            if ev.event_type in ("rejection", "no_response"):
                 facts.append(Fact("outreach_contacts_closed", **{**base, "category": "rejected_by_them" if ev.event_type == "rejection"
                                                                    else "no_response"}))  # type: ignore[arg-type]
     return facts
@@ -401,12 +420,29 @@ def _meeting_facts(db: Session, ctx: _Ctx, start: datetime, end: datetime) -> li
     return out
 
 
+def _touch_facts(db: Session, ctx: _Ctx, start: datetime, end: datetime) -> list[Fact]:
+    """SMA-210/211/214: first contact and first response, once per company (enquiries) or person (prospect outreach)."""
+    from sales0.services.activity import touches
+
+    if ctx.firsts is None:
+        ctx.firsts = touches.by_path(db, ctx.outreach)
+    out = []
+    for metric, firsts in ctx.firsts.items():
+        for key, t in firsts.items():
+            if not start <= t.at < end:
+                continue
+            out.append(Fact(metric, t.at, t.company_id, ctx.name(t.company_id, "—"), t.person,
+                            "", EXTRA_METRICS.get(metric, METRICS.get(metric, ("",)))[0], t.source, "",
+                            _href(t.company_id), None, t.channel, "", key if metric == "outreach_started" else ""))
+    return out
+
+
 def _dedupe_people(facts: list[Fact]) -> list[Fact]:
     """A person counts once per metric (the first time) for the outreach-contact metrics."""
     seen: set[tuple[str, int | None, str]] = set()
     out = []
     for f in sorted(facts, key=lambda f: f.at):
-        if f.metric in ("outreach_contacts_contacted", "outreach_contacts_closed"):
+        if f.metric in ("outreach_contacts_closed",):
             k = (f.metric, f.company_id, f.person.strip().lower())
             if k in seen:
                 continue
@@ -420,7 +456,7 @@ def facts_for(db: Session, start: datetime, end: datetime, *, offering_id: int |
     ctx = ctx or _Ctx(db)
     enq, rows = _enquiry_facts(db, ctx, start, end)
     facts = _dedupe_people(enq + _stage_facts(db, ctx, start, end) + _activity_facts(db, ctx, start, end)
-                           + _meeting_facts(db, ctx, start, end))
+                           + _meeting_facts(db, ctx, start, end) + _touch_facts(db, ctx, start, end))
     allowed = _offering_companies(db, offering_id)
     if allowed is not None:
         offering_enquiries = set(db.scalars(select(Enquiry.id).where(Enquiry.offering_id == offering_id)))
@@ -434,11 +470,14 @@ def _tiles(facts: list[Fact], prev: list[Fact]) -> list[Tile]:
     by: dict[str, list[Fact]] = defaultdict(list)
     for f in facts:
         by[f.metric].append(f)
-    before = Counter(f.metric for f in prev)
+    before: dict[str, set[str]] = defaultdict(set)
+    for f in prev:
+        before[f.metric].add(f.key)
     out = []
     for key, (label, group, source) in METRICS.items():
         rows = by.get(key, [])
-        out.append(Tile(key, label, group, source, len(rows), len({f.key for f in rows}), before.get(key, 0)))
+        out.append(Tile(key, label, group, source, len({f.key for f in rows}), len({f.company_key for f in rows}), len(before.get(key, ())),
+                        records=len(rows), unit="people" if key in PEOPLE_METRICS else "companies"))
     return out
 
 
@@ -449,7 +488,7 @@ def _median_days(pairs: Iterable[tuple[datetime | None, datetime | None]]) -> tu
 
 def _funnel(db: Session, facts: list[Fact], enquiry_rows: list[tuple[Any, ...]]) -> list[FunnelStage]:
     def companies(metric: str) -> set[str]:
-        return {f.key for f in facts if f.metric == metric}
+        return {f.company_key for f in facts if f.metric == metric}
 
     added = {f"c{r.company_id}" if r.company_id else f"e{r.id}" for r in enquiry_rows}
     qualified = companies("enquiries_qualified")
@@ -538,9 +577,9 @@ def _breakdowns(db: Session, ctx: _Ctx, facts: list[Fact], enquiry_rows: list[tu
     sent: dict[str, set[str]] = defaultdict(set)
     events: Counter[str] = Counter()
     for f in facts:
-        if f.metric in ("enquiries_contacted", "outreach_started", "outreach_contacts_contacted") and f.channel:
+        if f.metric in ("enquiries_contacted", "outreach_started") and f.channel:
             ch = "linkedin" if f.channel.startswith("linkedin") else f.channel
-            sent[ch].add(f.key)
+            sent[ch].add(f.company_key)
             events[ch] += 1
     ch_rows = []
     for ch, keys in sorted(sent.items(), key=lambda kv: -events[kv[0]]):
@@ -556,7 +595,7 @@ def _targets(db: Session, facts: list[Fact], start: datetime, end: datetime) -> 
     per = stored_targets(db)
     actual = {
         "enquiries": sum(1 for f in facts if f.metric == "enquiries_added"),
-        "prospects": len({f.key for f in facts if f.metric in ("enquiries_qualified", "outreach_started")}),
+        "prospects": len({f.company_key for f in facts if f.metric in ("enquiries_qualified", "outreach_started")}),
         "won": len({f.key for f in facts if f.metric == "converted_customer"}),
     }
     return [Target(k, TARGET_LABELS[k], per[k], max(1, round(per[k] * weeks)) if per[k] else None, actual[k]) for k in TARGET_KEYS]

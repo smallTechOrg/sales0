@@ -94,7 +94,7 @@ def test_one_week_and_custom_date_ranges(client: TestClient) -> None:
     _seed()
     client.post("/metrics/outcomes/targets", data={"key": "enquiries", "value": "10"})
     page = unescape(client.get("/metrics/outcomes?period=1w").text)
-    assert "Last 7 days, compared with the 7 days before" in page
+    assert "(last 7 days)" in page and "compared with the 7 days before (" in page  # SMA-209: with the dates
     assert 'id="oc-target-enquiries"' in page and "of 10 (" in page  # one week's target
     assert '<option value="custom"' in page and 'id="oc-start"' in page and 'id="oc-end"' in page
 
@@ -102,7 +102,7 @@ def test_one_week_and_custom_date_ranges(client: TestClient) -> None:
     start, end = today - timedelta(days=2), today
     q = f"period=custom&start={start.isoformat()}&end={end.isoformat()}"
     page = unescape(client.get(f"/metrics/outcomes?{q}").text)
-    assert "(3 days), compared with the 3 days before" in page and 'id="oc-range-error"' not in page
+    assert "(3 days)</strong>, compared with the 3 days before" in page and 'id="oc-range-error"' not in page
     assert f'href="/metrics/outcomes/drill/converted_lead?{q}"' in page  # every number keeps the range
     assert "of 4 (" in page  # 10 a week, scaled to 3 days
     drill = unescape(client.get(f"/metrics/outcomes/drill/converted_lead?{q}", headers=HX).text)

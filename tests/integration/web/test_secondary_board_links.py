@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from sales0.db.engine import session_scope
 from sales0.services.activity import notes, secondary
+from sales0.db.models import Prospect
 from sales0.services.crm import followup_log, prospects
 from sales0.services.crm.actor import Actor
 from sales0.web.templating import STATIC_DIR
@@ -23,6 +24,9 @@ def test_secondary_metrics_are_weekly_with_targets(client: TestClient) -> None:
         a = prospects.create_manual(db, name="Northwind Learning")
         prospects.move_stage(db, a.id, "contacted", actor=sai)
         prospects.move_stage(db, a.id, "follow_up", actor=sai)
+        b = prospects.create_manual(db, name="Acme Enquiry")  # SMA-210: "Enquiries contacted" counts enquiry companies only
+        db.get(Prospect, b.id).source = "enquiry"
+        prospects.move_stage(db, b.id, "contacted", actor=sai)
         followup_log.add_note(db, None, a.id, "Pinged them on WhatsApp about the workshop", how="whatsapp")
         followup_log.add_note(db, None, a.id, "Called Priya, she asked for pricing", how="call")
         notes.read_pending(db, llm=None)

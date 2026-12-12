@@ -2,7 +2,7 @@
    SMA-205: the notes people typed have their own section; the timeline keeps the activity history. #}
 {% from "pipeline/_macros.html" import timeline_list %}
 {% set notes = timeline | user_notes %}
-<section class="card" id="notes-card" aria-labelledby="notes-title"{% if oob %} hx-swap-oob="outerHTML:#notes-card"{% endif %}>
+<section class="card" id="company-notes" aria-labelledby="notes-title"{% if oob %} hx-swap-oob="outerHTML:#company-notes"{% endif %}>
   <div class="card__header"><h2 id="notes-title">Notes</h2><span class="muted">{{ notes|length }} · newest first</span></div>
   <div class="card__body">
     <form id="note-form" method="post" action="{{ base }}/note" hx-post="{{ base }}/note" hx-swap="none" data-reset-on-success>
