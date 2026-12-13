@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, exists, func, or_, select, true
 from sqlalchemy.orm import Session
 
-from sales0.db.models import Company, Contact, Enquiry, Flag, Prospect, TeamMember
+from sales0.db.models import Company, Contact, Enquiry, Flag, FollowUp, Lead, Prospect, TeamMember
 from sales0.db.models.enums_crm import COMPANY_STAGES, COMPANY_SUB_STATUSES, ENQUIRY_DEAL_STATUSES, PROSPECT_STAGES
 from sales0.services.crm import _keys, characteristics, companies, deals, lifecycle, priority
 from sales0.services.crm._common import page_params
@@ -45,10 +45,16 @@ class CompanyCard(BaseModel):
     priority_source: str = "derived"
     contacts: list[str] = Field(default_factory=list)  # up to CARD_CONTACTS names, the prospect's main contact first
     contacts_more: int = 0  # how many more people the company has
+    author_id: int | None = None  # SMA-212: the main person (the prospect's contact, else the first person), linked on the card
+    author_name: str | None = None
     offerings: list[str] = Field(default_factory=list)  # q23: the offerings it is a fit for
     characteristics: list[CharacteristicView] = Field(default_factory=list)
     owner: str | None = None
     next_follow_up_on: date | None = None
+
+    @property
+    def owner_initial(self) -> str:
+        return (self.owner or "").strip()[:1].upper()
     suggested_lead: bool = False
     enquiries: int = 0
     categories: list[str] = Field(default_factory=list)
@@ -180,9 +186,46 @@ def _contact_names(db: Session, ids: list[int]) -> dict[int, list[str]]:
     return {cid: list(dict.fromkeys(n for _m, _i, n in sorted(items))) for cid, items in out.items()}
 
 
+def _authors(db: Session, ids: list[int]) -> dict[int, tuple[int, str]]:
+    """Per company: (contact id, name) of its main person - the open prospect's contact, else its first named person."""
+    if not ids:
+        return {}
+    out: dict[int, tuple[int, str]] = {}
+    for cid, contact_id, name in db.execute(
+            select(Prospect.company_id, Contact.id, Contact.full_name).join(Contact, Contact.id == Prospect.contact_id)
+            .where(Prospect.company_id.in_(ids), Contact.merged_into_id.is_(None), Contact.full_name.is_not(None))
+            .order_by((Prospect.status == "open").desc(), Prospect.id.desc())):
+        if cid not in out and (name or "").strip():
+            out[cid] = (contact_id, " ".join(name.split()))
+    for cid, contact_id, name in db.execute(
+            select(Contact.company_id, Contact.id, Contact.full_name).where(Contact.company_id.in_(ids), Contact.merged_into_id.is_(None),
+                                                                           Contact.full_name.is_not(None)).order_by(Contact.id)):
+        if cid not in out and (name or "").strip():
+            out[cid] = (contact_id, " ".join(name.split()))
+    return out
+
+
+def _next_due(db: Session, ids: list[int]) -> dict[int, date]:
+    """Per company: the earliest open follow-up (on its prospects or their leads)."""
+    if not ids:
+        return {}
+    open_fu = and_(FollowUp.done_at.is_(None), FollowUp.cancelled_at.is_(None))
+    out: dict[int, date] = {}
+    q1 = select(Prospect.company_id, func.min(FollowUp.due_on)).join(Prospect, Prospect.id == FollowUp.prospect_id).where(
+        open_fu, Prospect.company_id.in_(ids)).group_by(Prospect.company_id)
+    q2 = select(Prospect.company_id, func.min(FollowUp.due_on)).join(Lead, Lead.id == FollowUp.lead_id).join(
+        Prospect, Prospect.id == Lead.prospect_id).where(open_fu, Prospect.company_id.in_(ids)).group_by(Prospect.company_id)
+    for q in (q1, q2):
+        for cid, due in db.execute(q).all():
+            if due is not None and (cid not in out or due < out[cid]):
+                out[cid] = due
+    return out
+
+
 def cards_for(db: Session, rows: list[Company]) -> list[CompanyCard]:
     ids = [r.id for r in rows]
     people = _contact_names(db, ids)
+    authors = _authors(db, ids)
     from sales0.services.crm import company_offerings
 
     offer_names = company_offerings.names_by_company(db, ids)
@@ -190,11 +233,7 @@ def cards_for(db: Session, rows: list[Company]) -> list[CompanyCard]:
     nxt: dict[int, date] = {}
     best: dict[int, tuple[str | None, str]] = {}
     if ids:
-        for cid, due in db.execute(
-            select(Prospect.company_id, func.min(Prospect.next_follow_up_on)).where(Prospect.company_id.in_(ids)).group_by(Prospect.company_id)
-        ).all():
-            if due is not None:
-                nxt[cid] = due
+        nxt = _next_due(db, ids)  # SMA-212: the open follow-ups themselves (what the company page shows)
         for cid, prio, src in db.execute(
             select(Company.id, priority.of_company(Company.id), priority.source_of_company(Company.id)).where(Company.id.in_(ids))
         ).all():
@@ -221,6 +260,7 @@ def cards_for(db: Session, rows: list[Company]) -> list[CompanyCard]:
             next_follow_up_on=nxt.get(r.id), suggested_lead=lifecycle.active_suggestion(r) is not None,
             enquiries=int(counts.get(r.id, 0)), categories=sorted(cats.get(r.id, set())),
             offerings=offer_names.get(r.id, []), contacts=people.get(r.id, [])[:CARD_CONTACTS], contacts_more=max(len(people.get(r.id, [])) - CARD_CONTACTS, 0),
+            author_id=authors.get(r.id, (None, None))[0], author_name=authors.get(r.id, (None, None))[1],
         ))
     return out
 

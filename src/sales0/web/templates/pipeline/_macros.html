@@ -21,8 +21,21 @@
 {%- endmacro %}
 
 {# q16: the priority chip (high / medium / low); nothing when unset. ``manual`` shows a small marker. #}
-{% macro priority_chip(prio, manual=False) -%}
-  {%- if prio %}<span class="chip-priority" data-priority="{{ prio }}" title="Priority: {{ prio|capitalize }}{% if manual %} (set by hand){% endif %}">{{ prio|capitalize }}</span>{% endif -%}
+{% macro priority_chip(prio, manual=False, short=False) -%}
+  {%- if prio %}<span class="chip-priority" data-priority="{{ prio }}" title="Priority: {{ prio|capitalize }}{% if manual %} (set by hand){% endif %}">{{ ({"medium": "Med"}.get(prio, prio|capitalize)) if short else prio|capitalize }}</span>{% endif -%}
+{%- endmacro %}
+
+{# SMA-212: the slim board card body - company + priority, the main person, the offering, the next follow-up + owner initial. #}
+{% macro slim_card(company_id, name, prio, manual, author_id, author_name, offerings, due, owner, today) -%}
+  <h3 class="pcard__top">{% if company_id %}<a class="pcard__co" href="/companies/{{ company_id }}">{{ name }}</a>{% else %}<span class="pcard__co">{{ name }}</span>{% endif %}{{ priority_chip(prio, manual, short=True) }}</h3>
+  {% if author_name %}{% if author_id %}<a class="pcard__author" href="/contacts/{{ author_id }}">{{ author_name }}</a>{% else %}<span class="pcard__author">{{ author_name }}</span>{% endif %}{% endif %}
+  {% if offerings %}<div class="pcard__offering">{{ offerings|join(", ") }}</div>{% endif %}
+  <div class="pcard__foot">
+    {% if due and due < today %}<span class="pcard__due is-overdue">Overdue · {{ due.strftime("%-d %b") }}</span>
+    {% elif due %}<span class="pcard__due">Next · {{ due.strftime("%-d %b") }}</span>
+    {% else %}<span class="pcard__due pcard__due--none">No follow-up set</span>{% endif %}
+    {% if owner %}<span class="pcard__owner" title="Owner: {{ owner }}" aria-label="Owner: {{ owner }}">{{ owner.strip()[:1]|upper }}</span>{% endif %}
+  </div>
 {%- endmacro %}
 
 {# q16: category chips (only the non-default ones: channel partner / competitor). ``cats`` = list of keys. #}

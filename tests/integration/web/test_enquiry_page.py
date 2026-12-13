@@ -52,7 +52,8 @@ def test_status_and_edit_from_the_page_come_back_to_it(client: TestClient) -> No
 def test_the_lists_link_to_the_page_and_show_the_linkedin_links(client: TestClient) -> None:
     eid, company_id = _accepted()
     board = unescape(client.get("/pipeline?tab=enquiries").text)
-    assert f'href="/enquiries/{eid}"' in board and f'href="{AUTHOR}"' in board and ">LinkedIn post<" in board
+    # SMA-212: the board card is slim (company, person, offering, next follow-up); the enquiry is linked from the company page
+    assert f'href="/companies/{company_id}"' in board and ">LinkedIn post<" not in board
     assert f'href="/enquiries/{eid}"' in client.get(f"/companies/{company_id}").text
     inbox = unescape(client.get("/inbox?tab=accepted").text)
     assert f'href="/enquiries/{eid}"' in inbox and f'class="enquiry__author-link" href="{AUTHOR}"' in inbox
