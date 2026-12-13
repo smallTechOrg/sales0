@@ -1,6 +1,6 @@
 {# Needs: enquiry_board (EnquiryBoard), params. Inbound enquiries nobody has reached out on yet (their company is on no
    other board), grouped by the enquiry status; the company name labels each card. Cards drag onto the move strip. #}
-{% from "pipeline/_macros.html" import category_chips, priority_chip, trait_chips with context %}
+{% from "pipeline/_macros.html" import slim_card with context %}
 {% set any_cards = enquiry_board.columns|sum(attribute="total") %}
 {% if not any_cards and params.owner %}
   <div class="empty-state" id="pipeline-empty"><p>No enquiries match these filters.</p><a class="btn" href="/pipeline?{{ qs(params, owner=None, page=None) }}">Show every owner</a></div>
@@ -9,36 +9,10 @@
 {% else %}
 {% macro ecard(e) %}
         {% set c = e.company_card %}
-        <article class="pcard" id="enquiry-{{ e.id }}" data-status="{{ e.deal_status }}"{% if e.company_id and c and c.stage and not c.off_ramp %} draggable="true" data-company-id="{{ e.company_id }}" data-company-name="{{ e.company_name or 'Company' }}" data-current="{{ c.stage }}:{{ c.sub_status }}"{% endif %}>
-          <h3>
-            {% if e.company_id %}<a href="/companies/{{ e.company_id }}">{{ e.company_name or "Company" }}</a>
-            {% elif e.person_name %}{% if e.contact_id %}<a href="/contacts/{{ e.contact_id }}">{{ e.person_name }}</a>{% else %}{{ e.person_name }}{% endif %}
-            {% else %}(no company or person){% endif %}
-            {{ priority_chip(e.priority) }}
-          </h3>
-          {% if e.person_name and e.company_id %}<div class="pcard__meta">{% if e.contact_id %}<a href="/contacts/{{ e.contact_id }}">{{ e.person_name }}</a>{% else %}{{ e.person_name }}{% endif %}{% if e.person_title %} · {{ e.person_title }}{% endif %}</div>
-          {% elif e.person_name %}<div class="pcard__meta">No company yet{% if e.person_title %} · {{ e.person_title }}{% endif %}</div>{% endif %}
-          <div class="pcard__badges">
-            {% if c and c.stage and c.sub_label %}<span class="badge stage-badge stage-badge--{{ c.stage }}" title="The company's status: nobody has reached out yet. Move it on with Move… or by dragging the card">{{ c.stage_label }}{% if c.stage != "client" %}: {{ c.sub_label }}{% endif %}</span>{% endif %}
-            {% if c and c.off_ramp %}<span class="badge badge--warn">{{ c.off_ramp_label }}</span>{% endif %}
-            {% if c %}{{ trait_chips(c.characteristics) }}{% endif %}
-          </div>
-          <div class="pcard__meta"><a href="/enquiries/{{ e.id }}" class="enquiry-page-link" title="Open the enquiry">{{ e.summary or "(no summary)" }}</a></div>
-          <div class="pcard__meta">
-            {% if c and c.owner %}{{ c.owner }}{% endif %}
-            {% if c and c.owner %} · {% endif %}{% if post_link(e.source_url) %}<a href="{{ e.source_url }}" rel="noopener noreferrer" target="_blank">LinkedIn post</a>{% else %}<span class="muted">Post link missing</span>{% endif %}
-            {% if e.author_profile_url and e.author_profile_url.startswith(("http://", "https://")) and e.author_profile_url != e.source_url %} · <a href="{{ e.author_profile_url }}" rel="noopener noreferrer" target="_blank">Author</a>{% endif %}
-            {% if c and c.next_follow_up_on %}<br>Next follow-up <span class="{% if c.next_follow_up_on < today %}is-overdue{% endif %}">{{ c.next_follow_up_on.strftime("%d %b") }}</span>{% endif %}
-          </div>
-          {% if e.company_id and c and c.stage and not c.off_ramp %}<button class="btn btn--sm pcard__move" type="button" data-move-open aria-label="Move {{ e.company_name or 'the company' }}" title="Move the company (same as dragging the card onto the strip above)">Move company…</button>{% endif %}
-          <form class="inline-form" method="post" action="/pipeline/enquiries/{{ e.id }}/status">
-            <input type="hidden" name="next" value="{{ next }}">
-            <label class="field__label" for="estatus-{{ e.id }}">Status</label>
-            <select class="select" id="estatus-{{ e.id }}" name="status">
-              {% for key, label in deal_options %}<option value="{{ key }}"{% if key == e.deal_status %} selected{% endif %}>{{ label }}</option>{% endfor %}
-            </select>
-            <button class="btn btn--sm" type="submit">Set</button>
-          </form>
+        <article class="pcard" id="enquiry-{{ e.id }}" data-slim data-status="{{ e.deal_status }}"{% if e.company_id and c and c.stage and not c.off_ramp %} draggable="true" data-company-id="{{ e.company_id }}" data-company-name="{{ e.company_name or 'Company' }}" data-current="{{ c.stage }}:{{ c.sub_status }}"{% endif %}>
+          {{ slim_card(e.company_id, e.company_name or e.person_name or "(no company or person)", e.priority, False,
+                       e.contact_id if e.company_id else None, e.person_name if e.company_id else None,
+                       c.offerings if c else [], c.next_follow_up_on if c else None, c.owner if c else None, today) }}
         </article>
 {% endmacro %}
 {# SMA-31: every status is a column, empty or not. SMA-33: dropping a card on a column moves the COMPANY there (the

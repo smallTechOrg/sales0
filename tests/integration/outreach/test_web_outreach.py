@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from datetime import timedelta
+from html import unescape
 
 import pytest
 from fastapi.testclient import TestClient
@@ -302,6 +303,7 @@ def test_draft_failure_from_the_ai_is_a_clear_error(web: TestClient, team: Team)
 
 # ------------------------------------------------------------------------ decks
 def upload(web: TestClient, data: bytes, filename: str = "Deck.pdf", **form: str):  # noqa: ANN201
+    form.setdefault("kind", "standard")  # SMA-215: the type is chosen at the first upload
     return web.post("/outreach/decks", files={"file": (filename, data, "application/pdf")}, data=form, follow_redirects=True)
 
 
@@ -327,7 +329,8 @@ def test_deck_upload_rejections_are_clear_messages(web: TestClient, team: Team, 
     reset_settings()
     big = upload(web, PDF + b"x" * 500, "big.pdf")
     assert "the limit is" in big.text and 'id="deck-table"' not in big.text
-    api = web.post("/outreach/decks", files={"file": ("big.pdf", PDF + b"x" * 500, "application/pdf")}, headers=JSON)
+    api = web.post("/outreach/decks", files={"file": ("big.pdf", PDF + b"x" * 500, "application/pdf")}, data={"kind": "standard"},
+                   headers=JSON)
     assert api.status_code == 413 and api.json()["error"]["code"] == "deck_too_large"
 
 
@@ -366,3 +369,38 @@ def test_template_crud_preview_and_validation(web: TestClient, team: Team, offer
     gone = web.post(f"/outreach/templates/{tid}/delete", follow_redirects=True)
     assert 'id="templates-empty"' in gone.text and "deleted" in gone.text
     assert web.get("/outreach/templates?edit=99999").status_code == 404
+
+
+def test_deck_type_and_date_count_new_profiles_and_proposals_once(web: TestClient, team: Team) -> None:
+    """SMA-215: the type and date of creation are chosen at the first upload; Metrics counts each new custom profile and
+    proposal once, in the period of its date; uploading the same file again changes nothing; the type can be corrected."""
+    from sales0.clock import local_today
+    from sales0.config import get_settings
+    from sales0.db.models import Deck
+    from sales0.services.activity import outcomes
+
+    act_as(web, team.admin)
+    today = local_today(get_settings().tz)
+    refused = upload(web, PDF + b"%a", "Acme profile.pdf", kind="")
+    assert "Choose the deck type" in unescape(refused.text)
+    upload(web, PDF + b"%a", "Acme profile.pdf", kind="custom_profile", made_on=today.isoformat())
+    upload(web, PDF + b"%b", "Acme proposal.pdf", kind="proposal", made_on=(today - timedelta(days=2)).isoformat())
+    upload(web, PDF + b"%c", "Old proposal.pdf", kind="proposal", made_on=(today - timedelta(days=90)).isoformat())  # before the period
+    upload(web, PDF + b"%d", "Company deck.pdf", kind="standard", made_on=today.isoformat())
+    again = upload(web, PDF + b"%a", "Acme profile.pdf", kind="proposal", made_on=(today - timedelta(days=1)).isoformat())
+    assert "already uploaded" in unescape(again.text)
+    with session_scope() as db:
+        d = db.query(Deck).filter(Deck.filename == "Acme profile.pdf").one()
+        assert (d.kind, d.made_on) == ("custom_profile", today)  # the same file again keeps its type and date
+        tiles = {t.key: t for t in outcomes.build(db).tiles}
+        assert tiles["custom_profiles"].events == 1 and tiles["custom_profiles"].unit == "decks"
+        assert tiles["proposals"].events == 1 and tiles["proposals"].label == "New proposals"
+        deck_id = db.query(Deck).filter(Deck.filename == "Company deck.pdf").one().id
+    page_html = unescape(web.get("/outreach/decks").text)
+    assert 'id="deck-kind-%d"' % deck_id in page_html and "Date of creation" in page_html
+    r = web.post(f"/outreach/decks/{deck_id}/kind", data={"kind": "proposal", "made_on": today.isoformat()}, follow_redirects=False)
+    assert r.status_code == 303
+    with session_scope() as db:
+        assert {t.key: t for t in outcomes.build(db).tiles}["proposals"].events == 2
+    outcomes_html = unescape(web.get("/metrics/outcomes").text)
+    assert "New custom profiles" in outcomes_html and "New proposals" in outcomes_html and "Custom profiles asked" not in outcomes_html

@@ -954,3 +954,14 @@ a[href*="linkedin.com/"]:not(.btn)::before, a[href*="lnkd.in/"]:not(.btn)::befor
 .mail-confirm__item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-top: 1px solid var(--color-border); }
 .mail-confirm__item:first-child { border-top: 0; }
 .mail-confirm__what { flex: 1 1 18rem; min-width: 0; }
+
+/* SMA-212: the slim pipeline card */
+.pcard[data-slim] { gap: 2px; padding: var(--space-2) var(--space-3); }
+.pcard__top { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); font-size: var(--font-size-base); }
+.pcard__co { font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+.pcard__author { font-size: var(--font-size-sm); align-self: flex-start; }
+.pcard__offering { font-size: var(--font-size-sm); color: var(--color-muted); }
+.pcard__foot { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); font-size: var(--font-size-sm); color: var(--color-muted); }
+.pcard__due.is-overdue { color: var(--color-danger); font-weight: 600; }
+.pcard__owner { flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%; display: grid; place-items: center; font-size: 0.7rem; font-weight: 700;
+  background: var(--color-primary-soft); color: var(--color-primary-hover); }

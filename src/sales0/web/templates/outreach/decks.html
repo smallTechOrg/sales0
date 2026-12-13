@@ -16,9 +16,13 @@
           <div class="field"><label class="field__label" for="deck-offering">Offering</label>
             <select class="input" id="deck-offering" name="offering_id"><option value="">Any offering (generic)</option>
               {% for o in offerings %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}</select></div>
+          <div class="field"><label class="field__label" for="deck-kind">Type</label>
+            <select class="input" id="deck-kind" name="kind" required><option value="">Choose…</option>
+              {% for key, label in deck_kinds.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></div>
+          <div class="field"><label class="field__label" for="deck-made-on">Date of creation</label><input class="input" id="deck-made-on" name="made_on" type="date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}" required></div>
           <button class="btn btn--primary" type="submit">Upload deck</button>
         </form>
-        <p class="muted">Files larger than {{ max_mb }} MB or that are not real PDFs are refused with a message here. Uploading the same file again does not create a duplicate.</p>
+        <p class="muted">Files larger than {{ max_mb }} MB or that are not real PDFs are refused with a message here. Uploading the same file again does not create a duplicate. New custom profiles and proposals are counted in Metrics once, on their date of creation; sending or attaching them again adds nothing.</p>
       </div>
     </section>
     <section class="card" aria-labelledby="decks-title">
@@ -26,13 +30,22 @@
       <div class="card__body table-wrap">
         {% if decks %}
           <table class="table" id="deck-table">
-            <thead><tr><th>Name</th><th>File</th><th>Size</th><th>Offering</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Name</th><th>File</th><th>Size</th><th>Type and date of creation</th><th>Offering</th><th>Actions</th></tr></thead>
             <tbody>
             {% for d in decks %}
               <tr id="deck-{{ d.id }}">
                 <td>{{ d.name }}</td>
                 <td>{% if d.content_missing %}{{ d.filename }} <span class="badge badge--warn" id="deck-missing-{{ d.id }}">File missing - upload again</span>{% else %}<a href="/outreach/decks/{{ d.id }}/file" target="_blank" rel="noopener">{{ d.filename }}</a>{% endif %}</td>
                 <td>{{ (d.size_bytes / 1024)|round|int }} KB</td>
+                <td>
+                  <form class="inline-form" method="post" action="/outreach/decks/{{ d.id }}/kind" id="deck-kind-{{ d.id }}">
+                    <select class="input" name="kind" aria-label="Type of {{ d.name }}">
+                      {% for key, label in deck_kinds.items() %}<option value="{{ key }}"{% if d.kind == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                    </select>
+                    <input class="input" type="date" name="made_on" value="{{ d.made_on.isoformat() if d.made_on else '' }}" max="{{ today.isoformat() }}" aria-label="Date {{ d.name }} was made">
+                    <button class="btn btn--sm" type="submit">Save</button>
+                  </form>
+                </td>
                 <td>
                   <form class="inline-form" method="post" action="/outreach/decks/{{ d.id }}/offering">
                     <select class="input" name="offering_id" aria-label="Offering for {{ d.name }}">

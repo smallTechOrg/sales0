@@ -120,7 +120,7 @@ def test_accepting_enquiries_of_one_company_puts_one_company_on_the_board(web: T
     _post(web, "/pipeline/move", {"company_id": str(cid), "target": "prospect:new", "next": "/pipeline"}, hx=True)
     html = web.get("/pipeline?tab=prospects").text
     cards = re.findall(r'<article class="pcard" id="company-(\d+)" data-stage="prospect"', html)
-    assert cards == [str(cid)] and "2 enquiries" in html and 'class="count-pill"' in html
+    assert cards == [str(cid)] and 'class="count-pill"' in html
 
 
 def test_inbox_decide_passes_the_acting_member(web: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

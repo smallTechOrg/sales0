@@ -108,6 +108,7 @@ def test_connect_gmail_research_draft_edit_approve_send_once(env: Env, ui: Page,
     page.goto(f"{env.base}/outreach/decks")
     page.set_input_files("#deck-file", str(pdf))
     page.select_option("#deck-offering", label="AI corporate workshops")
+    page.select_option("#deck-kind", "standard")  # SMA-215: the type is chosen at the first upload
     page.get_by_role("button", name="Upload deck").click()
     expect(page.locator(".flash--ok")).to_contain_text("uploaded")
     expect(page.locator("#deck-table")).to_contain_text("Workshops Deck.pdf")

@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from sales0.clock import ensure_utc, utcnow
 from sales0.config import get_settings
 from sales0.db.models import (
-    ActivityEvent, AppMeta, Client, Company, CompanyOffering, Contact, Enquiry, EnquiryKeywordHit, FollowUpNote, Keyword, Lead,
+    ActivityEvent, AppMeta, Client, Company, CompanyOffering, Contact, Deck, Enquiry, EnquiryKeywordHit, FollowUpNote, Keyword, Lead,
     Meeting, MeetingPerson, Prospect, SeenPost, StageEvent, TimelineEvent,
 )
 from sales0.db.models.analytics import ACTIVITY_TYPE_LABELS, CLOSE_CATEGORY_LABELS, MIN_CONFIDENCE
@@ -56,7 +56,9 @@ METRICS: dict[str, tuple[str, str, str]] = {
     "enquiries_responded": ("Enquiries responded", "Enquiries", "Replies to our emails, responses logged, leads opened and meetings; each company once"),
     "enquiries_closed": ("Enquiries closed", "Enquiries", "Discards, closes and lost / no response, with their reasons"),
     "meetings": ("Meetings held", "Enquiries", "Meetings logged on the company page (a proposed or mentioned meeting does not count)"),
-    "custom_profiles": ("Custom profiles asked", "Enquiries", "Follow-ups and notes, read in the background"),
+    # SMA-215: decks uploaded as a custom profile / proposal, each once, in the period of their date of creation
+    "custom_profiles": ("New custom profiles", "Enquiries", "Decks uploaded as a custom profile, by their date of creation; each once"),
+    "proposals": ("New proposals", "Enquiries", "Decks uploaded as a proposal, by their date of creation; each once"),
     "pricing": ("Pricing asked", "Enquiries", "Follow-ups and notes, read in the background"),
     # SMA-211: people contacted at companies we approached, each person once (never mixed into the enquiry numbers)
     "outreach_started": ("Prospect outreach started", "Prospect outreach", "People contacted at companies we approached, each person once: first contacts, follow-up logs, emails, notes"),
@@ -72,7 +74,8 @@ PEOPLE_METRICS = ("outreach_started", "outreach_contacts_closed")  # SMA-214: pr
 # counted for the funnel and the drill-downs, shown in the weekly table rather than as a tile
 EXTRA_METRICS = {"enquiries_contacted": ("Enquiries contacted", "Companies we reached out to, each once")}
 # SMA-100: meetings are counted from the logged meetings only, never read from a note or message
-ACTIVITY_METRIC = {"custom_profile_asked": "custom_profiles", "pricing_asked": "pricing"}
+ACTIVITY_METRIC = {"pricing_asked": "pricing"}
+DECK_METRICS = {"custom_profile": "custom_profiles", "proposal": "proposals"}  # SMA-215: counted from the decks, never from notes
 
 
 @dataclass
@@ -409,6 +412,19 @@ def _activity_facts(db: Session, ctx: _Ctx, start: datetime, end: datetime) -> l
     return facts
 
 
+def _deck_facts(db: Session, ctx: _Ctx, start: datetime, end: datetime) -> list[Fact]:
+    """SMA-215: a new custom profile or proposal = a deck of that type, on its date of creation (sending it again, or an email
+    with an attachment, adds nothing)."""
+    lo, hi = _local(start), _local(end - timedelta(seconds=1))
+    tz = get_settings().tz
+    out = []
+    for d in db.scalars(select(Deck).where(Deck.kind.in_(tuple(DECK_METRICS)), Deck.made_on.is_not(None), Deck.made_on >= lo, Deck.made_on <= hi)):
+        at = datetime.combine(d.made_on, datetime.min.time(), tzinfo=tz).astimezone(UTC)  # type: ignore[arg-type]
+        out.append(Fact(DECK_METRICS[d.kind], at, None, d.name, "", "", "New " + ("custom profile" if d.kind == "custom_profile" else "proposal"),
+                        "Deck upload", d.filename, f"/outreach/decks#deck-{d.id}", unit=f"d{d.id}"))
+    return out
+
+
 def _meeting_facts(db: Session, ctx: _Ctx, start: datetime, end: datetime) -> list[Fact]:
     """SMA-100: a meeting held = one logged on the company page."""
     out = []
@@ -456,7 +472,7 @@ def facts_for(db: Session, start: datetime, end: datetime, *, offering_id: int |
     ctx = ctx or _Ctx(db)
     enq, rows = _enquiry_facts(db, ctx, start, end)
     facts = _dedupe_people(enq + _stage_facts(db, ctx, start, end) + _activity_facts(db, ctx, start, end)
-                           + _meeting_facts(db, ctx, start, end) + _touch_facts(db, ctx, start, end))
+                           + _meeting_facts(db, ctx, start, end) + _touch_facts(db, ctx, start, end) + _deck_facts(db, ctx, start, end))
     allowed = _offering_companies(db, offering_id)
     if allowed is not None:
         offering_enquiries = set(db.scalars(select(Enquiry.id).where(Enquiry.offering_id == offering_id)))
@@ -477,7 +493,7 @@ def _tiles(facts: list[Fact], prev: list[Fact]) -> list[Tile]:
     for key, (label, group, source) in METRICS.items():
         rows = by.get(key, [])
         out.append(Tile(key, label, group, source, len({f.key for f in rows}), len({f.company_key for f in rows}), len(before.get(key, ())),
-                        records=len(rows), unit="people" if key in PEOPLE_METRICS else "companies"))
+                        records=len(rows), unit="people" if key in PEOPLE_METRICS else "decks" if key in DECK_METRICS.values() else "companies"))
     return out
 
 
@@ -638,16 +654,20 @@ def _coverage(db: Session, start: datetime, end: datetime) -> list[Coverage]:
     n_fu = db.scalar(select(func.count(FollowUpNote.id)).where(FollowUpNote.created_at >= start, FollowUpNote.created_at < end)) or 0
     n_tl = db.scalar(select(func.count(TimelineEvent.id)).where(TimelineEvent.occurred_at >= start, TimelineEvent.occurred_at < end)) or 0
     n_st = db.scalar(select(func.count(StageEvent.id)).where(StageEvent.occurred_at >= start, StageEvent.occurred_at < end)) or 0
+    n_dk = db.scalar(select(func.count(Deck.id)).where(Deck.kind.in_(tuple(DECK_METRICS)))) or 0
+    n_undated = db.scalar(select(func.count(Deck.id)).where(Deck.kind.in_(tuple(DECK_METRICS)), Deck.made_on.is_(None))) or 0
     no_channel = db.scalar(select(func.count(ActivityEvent.id)).where(ActivityEvent.channel == "other",
                                                                       ActivityEvent.happened_on >= _local(start))) or 0
     return [
         Coverage("Enquiries", n_enq, "Enquiries added, source, keyword group, qualified, closed", "Complete", True),
         Coverage("Companies and contacts", n_co + n_ct, f"{n_co} companies in the pipeline, {n_ct} people", "Complete", True),
-        Coverage("Follow-ups and notes", total, "Meetings, custom profiles, pricing, outreach by channel, replies",
+        Coverage("Follow-ups and notes", total, "Pricing, outreach by channel, replies",
                  "All read" if read == total else f"{read} of {total} read so far", read == total),
         Coverage("Follow-up log", n_fu, "Outreach by channel, time to reply",
                  "Complete" if not no_channel else f"Channel not said on {no_channel} entries", not no_channel),
         Coverage("Activity timeline", n_tl, "Stage changes, emails sent, board moves", "Complete", True),
+        Coverage("Decks", n_dk, "New custom profiles and proposals (by their date of creation)",
+                 "Complete" if not n_undated else f"Date of creation missing on {n_undated} decks", not n_undated),
         Coverage("Stage history", n_st, "Conversions, time in stage, closed reasons, who moved what",
                  "Old lead stages mapped to the new ones", True),
     ]

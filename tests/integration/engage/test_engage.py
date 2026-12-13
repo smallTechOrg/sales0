@@ -4,6 +4,8 @@ instructions, inbox company links, and the free-text follow-up log (its next ste
 
 from __future__ import annotations
 
+import re
+
 from collections.abc import Iterator
 from datetime import timedelta
 from html import unescape
@@ -122,7 +124,8 @@ def test_company_offerings_editor_and_filters(web: TestClient) -> None:
     assert "Skillmart" in only and "Beta Foods" not in only and 'id="company-offering"' in only
     board = unescape(web.get(f"/pipeline?tab=prospects&offering={prod}").text)
     assert 'id="f-offering"' in board and f'id="company-{cid}"' in board and f'id="company-{other}"' not in board
-    assert '>Products</span>' in board and 'chip--offering' in board
+    offering_line = re.search(r'<div class="pcard__offering">(.*?)</div>', board).group(1)  # type: ignore[union-attr]
+    assert "Products" in offering_line and "AI corporate workshops" in offering_line  # SMA-212: plain text on the slim card
 
 
 def test_setup_offerings_section_groups_rename_merge_and_reorder(web: TestClient) -> None:

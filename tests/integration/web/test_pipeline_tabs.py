@@ -175,9 +175,10 @@ def test_enquiries_board_holds_uncontacted_inbound_with_one_status_control(web: 
     assert 'id="enquiry-' + str(eid) + '"' in _col(html, "open") and 'id="move-strip"' in html
     card = re.search(rf'<article class="pcard" id="enquiry-{eid}".*?</article>', html, re.S).group(0)  # type: ignore[union-attr]
     other_card = re.search(rf'<article class="pcard" id="enquiry-{other}".*?</article>', html, re.S).group(0)  # type: ignore[union-attr]
-    opts = [re.findall(r'<option value="(\w*)"', c) for c in (card, other_card)]
-    assert opts[0] == opts[1] == [k for k in deals_service.SETTABLE if k not in ("qualified", "engaged", "won")]  # SMA-138
-    assert "(auto)" not in card and "disabled" not in card and ">Open<" in card and 'draggable="true"' in card
+    # SMA-212: a slim card - no status dropdown, no stage badge, no post / author links; it still drags
+    for c in (card, other_card):
+        assert "<select" not in c and "<option" not in c and "stage-badge" not in c and "LinkedIn post" not in c
+    assert 'draggable="true"' in card and "No follow-up set" in card
     # q25: an enquiry status never moves the company; a person moves it (here: the board move), then it leaves this board
     r = web.post(f"/pipeline/enquiries/{eid}/status", data={"status": "follow_up", "next": "/pipeline?tab=enquiries"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/pipeline?tab=enquiries"
@@ -212,9 +213,46 @@ def test_company_cards_show_the_people_main_contact_first(web: TestClient) -> No
     board = web.get("/pipeline?tab=prospects").text
     card = board[board.index(f'id="company-{cid}"'):]
     card = card[: card.index("</article>")]
-    people = re.search(r'<div class="pcard__people"[^>]*>(.*?)</div>', card, re.S).group(1)  # type: ignore[union-attr]
-    assert people.startswith("Priya Menon, Aaron Early, Zoe Last") and "+1 more" in people  # main contact first, then 2 more
-    assert "Merged Duplicate" not in card
+    # SMA-212: the card names only the main person (the prospect's contact), linked to their page
+    author = re.search(r'<a class="pcard__author" href="/contacts/(\d+)">(.*?)</a>', card).groups()  # type: ignore[union-attr]
+    assert author == (str(p.contact_id), "Priya Menon") and "Aaron Early" not in card and "Merged Duplicate" not in card
     listing = web.get("/pipeline?tab=prospects&layout=list").text
     row = listing[listing.index(f'<tr id="company-{cid}"'):]
     assert "Priya Menon, Aaron Early, Zoe Last" in row[: row.index("</tr>")]
+
+
+def test_slim_card_shows_next_or_overdue_follow_up_and_owner_initial(web: TestClient) -> None:
+    """SMA-212: company + priority, the person, the offering, "Next · date" / red "Overdue · date" / "No follow-up set", and the
+    owner's initial - nothing else (no stage badge, no Move button, no people list)."""
+    from datetime import timedelta
+
+    from sales0.clock import local_today, utcnow
+    from sales0.config import get_settings
+    from sales0.db.models import Company, FollowUp, TeamMember
+
+    today = local_today(get_settings().tz)
+    with session_scope() as db:
+        late = prospects.create_manual(db, name="Meera Iyer", company="Cedar Analytics", email="meera@cedar.example")
+        soon = prospects.create_manual(db, name="Daniel Cruz", company="Bluepeak Systems", email="dan@bluepeak.example")
+        db.query(FollowUp).delete()
+        db.add(FollowUp(prospect_id=late.id, kind="custom", due_on=today - timedelta(days=5)))
+        db.add(FollowUp(prospect_id=soon.id, kind="custom", due_on=today + timedelta(days=1)))
+        db.add(FollowUp(prospect_id=soon.id, kind="custom", due_on=today - timedelta(days=9), done_at=utcnow()))
+        g = TeamMember(name="Gita Rao", email="gita@team.example", role="member")
+        db.add(g)
+        db.flush()
+        db.get(Company, db.get(Prospect, late.id).company_id).owner_member_id = g.id
+        late_cid, soon_cid = db.get(Prospect, late.id).company_id, db.get(Prospect, soon.id).company_id
+    html = web.get("/pipeline?tab=prospects").text
+
+    def card(cid: int) -> str:
+        return re.search(rf'<article class="pcard" id="company-{cid}".*?</article>', html, re.S).group(0)  # type: ignore[union-attr]
+
+    a, b = card(late_cid), card(soon_cid)
+    assert f'href="/companies/{late_cid}"' in a and ">Meera Iyer</a>" in a
+    assert 'class="pcard__due is-overdue">Overdue · ' + (today - timedelta(days=5)).strftime("%-d %b") in a
+    assert 'class="pcard__owner"' in a and ">G</span>" in a
+    assert '<span class="pcard__due">Next · ' + (today + timedelta(days=1)).strftime("%-d %b") in b  # the done one is ignored
+    assert 'class="pcard__owner"' not in b
+    for c in (a, b):
+        assert "stage-badge" not in c and "Move…" not in c and "pcard__people" not in c and "enquir" not in c
