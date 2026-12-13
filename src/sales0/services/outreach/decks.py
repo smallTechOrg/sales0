@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import hashlib
 import re
+from datetime import date
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from sales0.clock import local_today
 from sales0.config import Settings, get_settings
 from sales0.db.models import Deck
 from sales0.errors import DomainError
@@ -20,6 +22,8 @@ from sales0.services._common import not_found
 from sales0.services.outreach import storage
 
 PDF_MIME = "application/pdf"
+# SMA-215: what a deck is (chosen at the first upload); custom profiles and proposals are counted in Metrics
+DECK_KINDS = {"custom_profile": "Custom profile", "proposal": "Proposal", "standard": "Standard deck"}
 _UNSAFE = re.compile(r"[^A-Za-z0-9._ -]+")
 
 
@@ -39,6 +43,8 @@ def upload_deck(
     name: str | None = None,
     offering_id: int | None = None,
     settings: Settings | None = None,
+    kind: str | None = None,
+    made_on: date | None = None,
 ) -> Deck:
     """Store a PDF as ``decks/<sha256>.pdf`` in the attachment store (once per content) + a metadata row. The same
     bytes uploaded again return the existing row (re-activated if it had been deleted, a lost file restored; its offering is updated when one is given)."""
@@ -53,6 +59,8 @@ def upload_deck(
         )
     if not data.startswith(b"%PDF"):
         raise DomainError("deck_not_pdf", "Only PDF files can be uploaded as decks.", 400)
+    if kind is not None and kind not in DECK_KINDS:
+        raise DomainError("deck_kind_invalid", "Choose the deck type: custom profile, proposal or standard deck.", 400)
     sha = hashlib.sha256(data).hexdigest()
     clean = safe_filename(filename)
     display = " ".join((name or clean[:-4]).split())[:120] or "Deck"
@@ -74,8 +82,21 @@ def upload_deck(
     row = Deck(
         offering_id=offering_id, name=display, filename=clean, stored_path=key, sha256=sha,
         size_bytes=len(data), active=True, storage=backend, content_missing=False,
+        kind=kind or "standard", made_on=made_on or local_today(settings.tz),  # SMA-215: set once, at the first upload
     )  # fmt: skip
     db.add(row)
+    db.flush()
+    return row
+
+
+def set_deck_kind(db: Session, deck_id: int, kind: str, made_on: date | None) -> Deck:
+    """SMA-215: correct a deck's type or date of creation (old decks got a guess)."""
+    if kind not in DECK_KINDS:
+        raise DomainError("deck_kind_invalid", "Choose the deck type: custom profile, proposal or standard deck.", 400)
+    row = get_deck(db, deck_id)
+    row.kind = kind
+    if made_on is not None:
+        row.made_on = made_on
     db.flush()
     return row
 

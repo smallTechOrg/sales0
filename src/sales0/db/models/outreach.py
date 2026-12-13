@@ -8,9 +8,9 @@ Phase 2 (migration p6_crm_5b2e7d14) added the foreign keys on ``outreach_message
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Index, Integer, String, Text, false, true
+from sqlalchemy import BigInteger, Boolean, Date, ForeignKey, Index, Integer, String, Text, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from sales0.db.base import Base
@@ -49,6 +49,10 @@ class Deck(Base):
     storage: Mapped[str] = mapped_column(String(10), nullable=False, default="local", server_default="local")
     # True when the file could not be found (migration q13 / a failed read / push-data): "file missing - upload again".
     content_missing: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    # SMA-215: chosen at the first upload - custom_profile | proposal | standard - and the day it was made (Metrics counts
+    # each new custom profile / proposal once, in that period; sending it again adds nothing)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="standard", server_default="standard")
+    made_on: Mapped[date | None] = mapped_column(Date)
 
 
 class OutreachMessage(Base):

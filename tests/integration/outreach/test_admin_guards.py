@@ -40,6 +40,7 @@ ADMIN_ONLY = {
     # outreach templates / decks (compose, approve, send stay per-member)
     ("POST", "/outreach/templates/save"), ("POST", "/outreach/templates/{template_id}/delete"),
     ("POST", "/outreach/decks"), ("POST", "/outreach/decks/{deck_id}/offering"), ("POST", "/outreach/decks/{deck_id}/delete"),
+    ("POST", "/outreach/decks/{deck_id}/kind"),
     # importer + registries
     ("POST", "/import/csv"), ("POST", "/import/paste"),
     ("POST", "/competitors/competitor"), ("POST", "/competitors/competitor/{competitor_id}"),
@@ -114,7 +115,7 @@ def test_admin_passes_the_guards_and_account_gets_an_owner(web: TestClient, team
     act_as(web, team.admin)
     r = web.post("/outreach/templates/save", data={"name": "T1", "subject": "Hi {first_name}", "body": "Hello {first_name}"}, follow_redirects=False)
     assert r.status_code == 303
-    up = web.post("/outreach/decks", files={"file": ("d.pdf", PDF, "application/pdf")}, data={"name": "Deck"}, follow_redirects=False)
+    up = web.post("/outreach/decks", files={"file": ("d.pdf", PDF, "application/pdf")}, data={"name": "Deck", "kind": "standard"}, follow_redirects=False)
     assert up.status_code == 303
     assert web.post("/setup/linkedin/accounts", data={"label": "Sales A"}, follow_redirects=False).status_code in (200, 303)
     with get_sessionmaker()() as db:

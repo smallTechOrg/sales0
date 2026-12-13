@@ -19,10 +19,11 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sales0.agent.research import SafeFetcher
-from sales0.clock import ensure_utc, utcnow
+from sales0.clock import ensure_utc, local_today, utcnow
 from sales0.config import get_settings
 from sales0.db.engine import get_db
 from sales0.db.models import CompanyBrief, Deck, Enquiry, Offering, OutreachMessage, TeamMember
@@ -41,7 +42,7 @@ from sales0.services.outreach import research as research_service
 from sales0.services.team import connections as connections_service
 from sales0.services.team import members as members_service
 from sales0.web.acting import clear_flash, get_acting_member, pop_flash, require_admin, set_flash
-from sales0.web.context import PathId
+from sales0.web.context import PathId, parse_date
 from sales0.web.context import cost_badge_oob, is_htmx, render_html, render_page, toast_html
 from sales0.web.envelope import wants_json
 
@@ -792,6 +793,7 @@ def decks_page(request: Request, db: Session = Depends(get_db), member: TeamMemb
         {
             "decks": decks_service.list_decks(db), "offerings": offs, "offering_names": {o.id: o.name for o in offs},
             "max_mb": get_settings().deck_max_bytes // (1024 * 1024), "section": "decks",
+            "deck_kinds": decks_service.DECK_KINDS, "today": local_today(get_settings().tz),
         },
     )  # fmt: skip
 
@@ -802,16 +804,24 @@ def upload_deck(
     file: UploadFile = File(...),
     name: str = Form(""),
     offering_id: str = Form(""),
+    kind: str = Form(""),
+    made_on: str = Form(""),
     db: Session = Depends(get_db),
     member: TeamMember = Depends(get_acting_member),
     _admin: TeamMember = Depends(require_admin),
 ) -> Response:
     def act() -> str:
+        if kind not in decks_service.DECK_KINDS:
+            raise DomainError("deck_kind_missing", "Choose the deck type: custom profile, proposal or standard deck.", 400)
+        when = parse_date(made_on, label="date of creation")
         limit = get_settings().deck_max_bytes
         data = file.file.read(limit + 1)  # never buffer more than the cap + 1 byte
+        before = db.scalar(select(func.count(Deck.id)))
         row = decks_service.upload_deck(
-            db, filename=file.filename, data=data, name=name or None, offering_id=_opt_int(offering_id)
+            db, filename=file.filename, data=data, name=name or None, offering_id=_opt_int(offering_id), kind=kind, made_on=when,
         )  # fmt: skip
+        if db.scalar(select(func.count(Deck.id))) == before:  # SMA-215: the same file again keeps its type and date
+            return f"Deck '{row.name}' was already uploaded - its type and date stay as they were."
         return f"Deck '{row.name}' uploaded."
 
     return _guard(request, "/outreach/decks", act)
@@ -829,6 +839,24 @@ def set_deck_offering(
     def act() -> str:
         row = decks_service.set_deck_offering(db, deck_id, _opt_int(offering_id))
         return f"Deck '{row.name}' updated."
+
+    return _guard(request, "/outreach/decks", act)
+
+
+@router.post("/outreach/decks/{deck_id}/kind", response_model=None)
+def set_deck_kind(
+    request: Request,
+    deck_id: PathId,
+    kind: str = Form(""),
+    made_on: str = Form(""),
+    db: Session = Depends(get_db),
+    member: TeamMember = Depends(get_acting_member),
+    _admin: TeamMember = Depends(require_admin),
+) -> Response:
+    """SMA-215: correct a deck's type or date of creation."""
+    def act() -> str:
+        row = decks_service.set_deck_kind(db, deck_id, kind, parse_date(made_on, label="date of creation"))
+        return f"Deck '{row.name}': {decks_service.DECK_KINDS[row.kind]}."
 
     return _guard(request, "/outreach/decks", act)
 
