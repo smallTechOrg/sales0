@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false
+from sqlalchemy import Boolean, Date, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from sales0.db.base import Base
@@ -31,6 +31,12 @@ class Contact(Base):
     origin: Mapped[str] = mapped_column(String(10), nullable=False, default="manual", server_default="manual")
     actor: Mapped[str] = mapped_column(String(80), nullable=False, default="system", server_default="system")
     actor_member_id: Mapped[int | None] = mapped_column(ForeignKey("team_members.id", ondelete="SET NULL"))
+    # SMA-214: the "Connected on LinkedIn" checkbox, and a suggestion a person confirms (a logged LinkedIn message)
+    linkedin_connected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    linkedin_connected_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    linkedin_suggested_on: Mapped[date | None] = mapped_column(Date)
+    linkedin_suggested_why: Mapped[str | None] = mapped_column(String(200))
+    linkedin_suggest_dismissed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc, onupdate=now_utc)
 

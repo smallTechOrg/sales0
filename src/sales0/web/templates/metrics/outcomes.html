@@ -79,6 +79,30 @@
 
   <div id="oc-drill" aria-live="polite"></div>
 
+  {% if mail_pending %}
+  <section class="card" id="oc-mail-confirm" aria-labelledby="oc-mail-title">
+    <div class="card__header"><h2 id="oc-mail-title">Emails to confirm</h2><span class="muted">{{ mail_pending|length }}</span></div>
+    <div class="card__body">
+      <p class="muted">Read from team members' Gmail. These are not counted until someone confirms them: the sender is not a known contact, or we could not tell whether it was an auto-reply.</p>
+      <ul class="mail-confirm">
+        {% for m in mail_pending %}
+        <li class="mail-confirm__item" id="mail-{{ m.row.id }}">
+          <span class="mail-confirm__what">
+            <strong>{{ "From" if m.row.direction == "inbound" else "To" }} {{ m.row.address }}</strong>
+            · <a href="/companies/{{ m.row.company_id }}">{{ m.company }}</a>
+            · {{ m.row.happened_at | localdt("%d %b %Y") }}{% if m.member %} · {{ m.member }}'s mail{% endif %}
+            {% if m.row.subject %}<br><span class="muted">"{{ m.row.subject }}"</span>{% endif %}
+            <br><span class="muted">Why: {{ m.row.reason }}</span>
+          </span>
+          <form method="post" action="/metrics/mail/{{ m.row.id }}/count"><button class="btn btn--sm" type="submit">Count it</button></form>
+          <form method="post" action="/metrics/mail/{{ m.row.id }}/ignore"><button class="btn btn--sm btn--ghost" type="submit">Ignore</button></form>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+  {% endif %}
+
   <section class="card" id="oc-funnel" aria-labelledby="oc-funnel-title">
     <div class="card__header"><h2 id="oc-funnel-title">Funnel and stages</h2></div>
     <div class="card__body">

@@ -33,6 +33,22 @@
                 {% if role %}<span class="badge" data-role="{{ role }}">{{ role }}</span>{% else %}<span class="muted" data-role="">Role not set</span>{% endif %}
                 <a class="role-edit-link" href="/contacts/{{ c.id }}#contact-roles">Change role</a>
                 <div class="muted">{{ c.email or "" }}{% if c.phone %} · {{ c.phone }}{% endif %}{% if c.title %} · {{ c.title }}{% endif %}{% if c.location %} · <span data-field="location">{{ c.location }}</span>{% endif %}{% if c.linkedin_url and c.linkedin_url.startswith(("http://", "https://")) %} · <a href="{{ c.linkedin_url }}" rel="noopener noreferrer" target="_blank">LinkedIn</a>{% endif %}</div>
+                {% set li = li_state.get(c.id) if li_state is defined else None %}
+                {% if li %}
+                  <form class="li-connected" method="post" action="/companies/{{ life.company_id }}/people/{{ c.id }}/linkedin"
+                        hx-post="/companies/{{ life.company_id }}/people/{{ c.id }}/linkedin" hx-trigger="change">
+                    <label class="li-connected__label"><input type="checkbox" name="connected" value="1" data-li-connected="{{ c.id }}"{% if li.linkedin_connected %} checked{% endif %}> Connected on LinkedIn</label>
+                    {% if li.linkedin_connected and li.linkedin_connected_at %}<span class="muted">since {{ li.linkedin_connected_at | localdt("%d %b %Y") }}</span>{% endif %}
+                    <noscript><button class="btn btn--sm" type="submit">Save</button></noscript>
+                  </form>
+                  {% if not li.linkedin_connected and li.linkedin_suggested_on %}
+                    <form class="li-suggest" id="li-suggest-{{ c.id }}" method="post" action="/companies/{{ life.company_id }}/people/{{ c.id }}/linkedin">
+                      <span>Suggested: connected on LinkedIn <span class="muted">({{ li.linkedin_suggested_why }})</span></span>
+                      <button class="btn btn--sm" type="submit" name="decision" value="connect">Mark connected</button>
+                      <button class="btn btn--sm btn--ghost" type="submit" name="decision" value="dismiss">Dismiss</button>
+                    </form>
+                  {% endif %}
+                {% endif %}
                 {% if c.email_items is defined %}
                   <details class="inline-edit"><summary>Edit e-mail, phone, details</summary>
                     {% with next_url="/companies/%d" % life.company_id, with_notes=False %}{% include "contacts/_editor.html" %}{% endwith %}

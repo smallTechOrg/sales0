@@ -129,6 +129,7 @@ HELP: dict[str, str] = {
     "seed_suggested_keywords": "Seed the suggested search phrases on first run.",
     "reply_poll_minutes": "Minutes between Gmail reply checks (0 disables the poller).",
     "reply_lookback_days": "Only sent messages younger than this are polled for replies.",
+    "mail_scan_enabled": "After each reply check, read connected Gmail for mail to or from our companies (counted in Metrics; bodies are never stored).",
     "reply_max_threads_per_poll": "Max threads checked per member per cycle.",
     "reply_own_aliases": "Comma list of extra addresses that are \"us\" (Send-As aliases); never counted as replies.",
     "sheet_sync_minutes": "Minutes between Google Sheet syncs (0 disables).",

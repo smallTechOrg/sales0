@@ -229,10 +229,39 @@ def outcomes_page(request: Request, db: Session = Depends(get_db), period: str =
         "range_start": start if period == outcomes.CUSTOM else "", "range_end": end if period == outcomes.CUSTOM else "",
         "today": local_today(get_settings().tz),
         "sec": _secondary(db, sw), "sec_groups": _secondary_groups(), "sec_week_choices": _secondary_choices(),
+        "mail_pending": _mail_pending(db),
     })
     if flash:
         clear_flash(response)
     return response
+
+
+def _mail_pending(db: Session) -> list[dict]:
+    """SMA-214: emails read from Gmail that a person confirms before they count."""
+    from sqlalchemy import select
+
+    from sales0.db.models import Company, TeamMember
+    from sales0.services.activity import mail_scan
+
+    rows = mail_scan.pending(db)
+    if not rows:
+        return []
+    names = dict(db.execute(select(Company.id, Company.name).where(Company.id.in_({r.company_id for r in rows if r.company_id}))).tuples().all())
+    members = dict(db.execute(select(TeamMember.id, TeamMember.name)).tuples().all())
+    return [{"row": r, "company": names.get(r.company_id, "Company"), "member": members.get(r.member_id)} for r in rows]
+
+
+@router.post("/metrics/mail/{touch_id}/{decision}")
+def mail_decide(request: Request, touch_id: int, decision: str, db: Session = Depends(get_db),
+                member=Depends(get_acting_member_optional)) -> Response:  # noqa: ANN001
+    from sales0.services.activity import mail_scan
+
+    if decision not in {"count", "ignore"}:
+        raise DomainError("not_found", "Unknown action.", 404)
+    row = mail_scan.decide(db, touch_id, count=decision == "count", by=_actor(member))
+    if row is None:
+        return _back(request, "/metrics/outcomes#oc-mail-confirm", "That email is no longer waiting.", "error")
+    return _back(request, "/metrics/outcomes#oc-mail-confirm", "Counted." if decision == "count" else "Ignored - it will not be counted.")
 
 
 @router.get("/metrics/outcomes/drill/{metric}", response_class=HTMLResponse)

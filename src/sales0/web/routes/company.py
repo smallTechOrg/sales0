@@ -23,7 +23,7 @@ from sales0.services.crm import company_offerings, companies as companies_servic
 from sales0.services.crm import contacts as contacts_service
 from sales0.services.crm import deals
 from sales0.services.crm import followups as followups_service
-from sales0.services.crm import lifecycle
+from sales0.services.crm import lifecycle, linkedin_connect
 from sales0.services.crm import prospects as prospects_service
 from sales0.services.crm import timeline as timeline_service
 from sales0.web.acting import get_acting_member_optional, require_admin
@@ -118,6 +118,7 @@ def company_context(request: Request, db: Session, company_id: int, member: Team
     p = prospects_service.get_prospect(db, life.primary_prospect_id) if life.primary_prospect_id else None
     roles = lifecycle.person_roles(db, company_id)
     details = [contacts_service.get_contact(db, c.id) for c in co.contacts[:20]]
+    linkedin_connect.suggest(db, company_id)  # SMA-214: a logged LinkedIn DM suggests "connected"; a person confirms
     ctx: dict[str, Any] = {
         "life": life, "co": co, "p": p, "is_admin": _is_admin(request, db), "roles": roles, "contact_details": details,
         "person_role_labels": PERSON_ROLE_LABELS, "deal_options": [(k, deals.deal_label(k)) for k in deals.SETTABLE],
@@ -131,6 +132,7 @@ def company_context(request: Request, db: Session, company_id: int, member: Team
         "meetings": _meetings(db, company_id),  # SMA-100
         **_summary(db, company_id, p),  # SMA-207
         "meeting_kinds": _meeting_kinds(),
+        "li_state": _li_state(db, [c.id for c in co.contacts[:20]]),
     }
     if p is not None:
         no_fu = any(f.kind == "no_follow_up" for f in p.flags)
@@ -138,6 +140,12 @@ def company_context(request: Request, db: Session, company_id: int, member: Team
         ctx.update({k: fu[k] for k in ("channels", "fu_plan", "needs_contact", "draft_info", "prospect_id", "draft_due_ready", "fu_notes", "team", "me_id", "next_default", "fu_people", "fu_hows", "ai_down")})
         ctx.update(research_ctx(db, p.id, member))
     return ctx
+
+
+def _li_state(db: Session, ids: list[int]) -> dict[int, Any]:
+    from sales0.db.models import Contact
+
+    return {c.id: c for c in db.scalars(select(Contact).where(Contact.id.in_(ids)))} if ids else {}
 
 
 def _followup_section(db: Session, company_id: int, member: TeamMember | None) -> dict[str, Any]:
@@ -358,6 +366,29 @@ def add_person(
         return f"Added {view.full_name or view.email or 'the person'}."
 
     return _act(request, db, company_id, None, go)
+
+
+@router.post("/companies/{company_id}/people/{contact_id}/linkedin", response_model=None)
+def person_linkedin(
+    request: Request, company_id: PathId, contact_id: PathId, connected: str = Form(""), decision: str = Form(""),
+    db: Session = Depends(get_db), member: TeamMember | None = Depends(get_acting_member_optional),
+) -> Response:
+    """SMA-214: the "Connected on LinkedIn" checkbox, and Mark connected / Dismiss on a suggestion."""
+    back = f"/companies/{company_id}#company-contact-{contact_id}"
+
+    def run() -> Response:
+        if decision == "dismiss":
+            linkedin_connect.dismiss(db, contact_id)
+            text = "Suggestion dismissed."
+        else:
+            on = decision == "connect" or connected in {"1", "on", "true"}
+            c = linkedin_connect.set_connected(db, contact_id, on)
+            text = f"{c.full_name or 'Person'}: {'connected' if on else 'not connected'} on LinkedIn."
+        if wants_json(request):
+            return envelope_ok({"contact_id": contact_id, "message": text})
+        return crm_done(request, back, text)
+
+    return crm_guard(request, back, run, db)
 
 
 @router.post("/pipeline/enquiries/{enquiry_id}/status", response_model=None)

@@ -118,3 +118,28 @@ __all__ = [
     "CLOSE_CATEGORY_LABELS", "MIN_CONFIDENCE", "NOTE_SOURCES", "STAGE_ENTITIES", "STAGE_TRIGGERS", "ActivityEvent",
     "NoteReading", "StageEvent",
 ]
+
+
+class MailTouch(Base):
+    """SMA-214: one email read from a team member's Gmail that is about a company we deal with (to or from one of its
+    people, or from its own domain). Only what the metrics need is kept: who, which company, when, the subject line;
+    never the body. ``status``: counted | pending (a person confirms first) | dismissed."""
+
+    __tablename__ = "mail_touches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("team_members.id", ondelete="CASCADE"), nullable=False, index=True)
+    gmail_message_id: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    gmail_thread_id: Mapped[str | None] = mapped_column(String(120))
+    direction: Mapped[str] = mapped_column(String(8), nullable=False)  # outbound (we wrote) | inbound (they wrote)
+    address: Mapped[str] = mapped_column(String(254), nullable=False)  # the other party
+    company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id", ondelete="CASCADE"), index=True)
+    contact_id: Mapped[int | None] = mapped_column(ForeignKey("contacts.id", ondelete="SET NULL"))
+    prospect_id: Mapped[int | None] = mapped_column(ForeignKey("prospects.id", ondelete="SET NULL"))
+    subject: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
+    happened_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="pending", server_default="pending", index=True)
+    reason: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
+    decided_by: Mapped[str | None] = mapped_column(String(80))
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)
