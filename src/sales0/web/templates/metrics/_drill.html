@@ -4,15 +4,16 @@
   <div class="card__body">
     <p class="hint">{{ period_label }}: {{ rows | length }} {{ "record" if rows | length == 1 else "records" }}, {{ companies }} {{ "company" if companies == 1 else "companies" }}. From: {{ source }}.</p>
     <div class="table-wrap oc-drill-scroll">
-    <table class="table" id="oc-drill-table"><thead><tr><th scope="col">Company and contact</th><th scope="col">Stage change</th><th scope="col">Date</th>
+    <table class="table" id="oc-drill-table"><thead><tr><th scope="col">Company and contact</th><th scope="col">Stage change</th>{% if stage_now is not none %}<th scope="col">Stage now</th>{% endif %}<th scope="col">Date</th>
       <th scope="col">Moved by</th><th scope="col">Why</th></tr></thead>
     <tbody>
     {% for f in rows %}
       <tr><td>{% if f.href %}<a href="{{ f.href }}">{{ f.company or "—" }}</a>{% else %}{{ f.company or "—" }}{% endif %}{% if f.person %}<div class="muted">{{ f.person }}</div>{% endif %}</td>
         <td>{% if f.frm %}{{ f.frm | capitalize }} → {% endif %}<strong>{{ f.to | capitalize }}</strong></td>
+        {% if stage_now is not none %}<td class="oc-stage-now">{{ stage_now.get(f.company_id, "—") if f.company_id else "—" }}</td>{% endif %}
         <td>{{ f.at | localdt("%d %b %Y") }}</td><td>{{ f.who }}</td><td>{{ f.why }}</td></tr>
     {% else %}
-      <tr><td colspan="5" class="muted">Nothing in this period.</td></tr>
+      <tr><td colspan="{{ 6 if stage_now is not none else 5 }}" class="muted">Nothing in this period.</td></tr>
     {% endfor %}
     </tbody></table>
     </div>

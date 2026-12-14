@@ -29,6 +29,7 @@ def startup(db: Session) -> None:
     from sales0.services.activity import notes
 
     sync(db)
+    notes.recheck_replies(db)  # SMA-223: once - replies read by the old rules are read again
     notes.read_in_background()
 
 

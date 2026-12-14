@@ -948,7 +948,17 @@ a[href*="linkedin.com/"]:not(.btn)::before, a[href*="lnkd.in/"]:not(.btn)::befor
 
 /* SMA-214: "Connected on LinkedIn" per person, and a suggestion to confirm */
 .li-connected { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-1); font-size: 0.875rem; }
-.li-connected__label { display: inline-flex; align-items: center; gap: var(--space-1); cursor: pointer; }
+.li-connected__label { position: relative; display: inline-flex; align-items: center; cursor: pointer; padding: 2px; border-radius: var(--radius-sm); }
+/* SMA-208/222: the checkbox sits behind a small LinkedIn icon - grey until a teammate is connected, then green */
+.li-connected__box { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.li-connected__box:focus-visible + .li-icon { outline: 2px solid var(--color-focus, #2563eb); outline-offset: 2px; border-radius: 3px; }
+.li-icon rect { fill: var(--color-border, #cbd5e1); }
+.li-icon .li-icon__in { fill: #fff; }
+.li-connected.is-connected .li-icon rect { fill: #15803d; }
+.li-connected__box:checked + .li-icon { box-shadow: 0 0 0 2px #bbf7d0; border-radius: 3px; }
+.li-bubbles { display: inline-flex; gap: 2px; }
+.li-bubble { display: inline-flex; align-items: center; justify-content: center; min-width: 1.4rem; height: 1.4rem; padding: 0 3px;
+  border-radius: 999px; background: #dcfce7; color: #14532d; font-size: 0.7rem; font-weight: 600; line-height: 1; }
 .li-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-1); font-size: 0.875rem; }
 .mail-confirm { list-style: none; margin: 0; padding: 0; }
 .mail-confirm__item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-top: 1px solid var(--color-border); }

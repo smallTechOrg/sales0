@@ -137,3 +137,25 @@ def test_emails_to_confirm_card_counts_or_ignores(client: TestClient) -> None:
     assert "Domain Co" in unescape(client.get("/metrics/outcomes/drill/enquiries_responded").text)
     with session_scope() as db:
         assert {m.status for m in db.query(MailTouch)} == {"counted", "dismissed"}
+
+
+def test_replies_to_confirm_card(client: TestClient) -> None:
+    """SMA-223: a note that may say the contact replied, but not clearly, waits for a person on Metrics."""
+    from sales0.db.models import ActivityEvent
+
+    with session_scope() as db:
+        pid = _enquiry_prospect(db, "Unclear Co")
+        cid = db.get(Prospect, pid).company_id
+        note = followup_log.add_note(db, None, pid, "Has Priya responded to the proposal?", how="email", happened_on=_today())
+        db.flush()
+        ev = ActivityEvent(source="follow_up_note", source_id=note.id, company_id=cid, prospect_id=pid, event_type="reply",
+                           direction="inbound", channel="email", happened_on=_today(), confidence=0.45, read_by="rules")
+        db.add(ev)
+        db.flush()
+        eid = ev.id
+    page = unescape(client.get("/metrics/outcomes").text)
+    assert 'id="oc-reply-confirm"' in page and "Unclear Co" in page and "Has Priya responded to the proposal?" in page
+    assert client.get("/metrics/outcomes/drill/enquiries_responded").text.count("Unclear Co") == 0  # not counted yet
+    assert client.post(f"/metrics/reply/{eid}/yes", follow_redirects=False).status_code == 303
+    assert 'id="oc-reply-confirm"' not in unescape(client.get("/metrics/outcomes").text)
+    assert "Unclear Co" in client.get("/metrics/outcomes/drill/enquiries_responded").text

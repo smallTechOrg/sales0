@@ -133,6 +133,8 @@ def company_context(request: Request, db: Session, company_id: int, member: Team
         **_summary(db, company_id, p),  # SMA-207
         "meeting_kinds": _meeting_kinds(),
         "li_state": _li_state(db, [c.id for c in co.contacts[:20]]),
+        "li_conns": linkedin_connect.connections(db, [c.id for c in co.contacts[:20]]),  # SMA-208/222: every teammate
+        "li_me": member.id if member is not None else None,
     }
     if p is not None:
         no_fu = any(f.kind == "no_follow_up" for f in p.flags)
@@ -382,8 +384,13 @@ def person_linkedin(
             text = "Suggestion dismissed."
         else:
             on = decision == "connect" or connected in {"1", "on", "true"}
-            c = linkedin_connect.set_connected(db, contact_id, on)
-            text = f"{c.full_name or 'Person'}: {'connected' if on else 'not connected'} on LinkedIn."
+            # SMA-208/222: the connection is the acting team member's (several teammates can be connected)
+            c = linkedin_connect.set_connected(db, contact_id, on, member_id=member.id if member is not None else None)
+            name = c.full_name or "Person"
+            if on:
+                text = f"{name}: {member.name + ' is connected' if member is not None else 'connected'} on LinkedIn."
+            else:
+                text = f"{name}: {'your' if member is not None else 'the'} LinkedIn connection removed."
         if wants_json(request):
             return envelope_ok({"contact_id": contact_id, "message": text})
         return crm_done(request, back, text)

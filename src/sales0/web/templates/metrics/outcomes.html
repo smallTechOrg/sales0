@@ -103,6 +103,29 @@
   </section>
   {% endif %}
 
+  {% if reply_pending %}
+  <section class="card" id="oc-reply-confirm" aria-labelledby="oc-reply-title">
+    <div class="card__header"><h2 id="oc-reply-title">Replies to confirm</h2><span class="muted">{{ reply_pending|length }}</span></div>
+    <div class="card__body">
+      <p class="muted">These notes may say the contact replied, but not clearly. They are not counted as a response until someone confirms.</p>
+      <ul class="mail-confirm">
+        {% for r in reply_pending %}
+        <li class="mail-confirm__item" id="reply-{{ r.row.id }}">
+          <span class="mail-confirm__what">
+            <strong>{% if r.row.contact_name %}{{ r.row.contact_name }}{% else %}Contact{% endif %}</strong>
+            {% if r.company %} · <a href="/companies/{{ r.row.company_id }}">{{ r.company }}</a>{% endif %}
+            · {{ r.row.happened_on.strftime("%d %b %Y") }}
+            {% if r.text %}<br><span class="muted">"{{ r.text }}"</span>{% endif %}
+          </span>
+          <form method="post" action="/metrics/reply/{{ r.row.id }}/yes"><button class="btn btn--sm" type="submit">They replied</button></form>
+          <form method="post" action="/metrics/reply/{{ r.row.id }}/no"><button class="btn btn--sm btn--ghost" type="submit">Not a reply</button></form>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+  {% endif %}
+
   <section class="card" id="oc-funnel" aria-labelledby="oc-funnel-title">
     <div class="card__header"><h2 id="oc-funnel-title">Funnel and stages</h2></div>
     <div class="card__body">

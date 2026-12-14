@@ -30,12 +30,14 @@ from sqlalchemy.orm import Session
 
 from sales0.config import get_settings
 from sales0.db.models import ActivityEvent, FollowUp, FollowUpNote, LlmCall, NoteReading, Prospect, ProspectNote, TimelineEvent
-from sales0.db.models.analytics import ACTIVITY_CHANNELS, ACTIVITY_DIRECTIONS, ACTIVITY_TYPES
+from sales0.db.models.analytics import ACTIVITY_CHANNELS, ACTIVITY_DIRECTIONS, ACTIVITY_TYPES, MIN_CONFIDENCE
 from sales0.logging import get_logger
 
 log = get_logger("sales0.activity.notes")
 
-PROMPT_VERSION = "activity-notes-v1"
+PROMPT_VERSION = "activity-notes-v2"
+UNSURE_REPLY = 0.45  # SMA-223: a reply the note does not clearly report waits for a person (below MIN_CONFIDENCE)
+RECHECK_KEY = "activity_notes.reply_recheck_v2"
 TOOL_NAME = "record_activity"
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "prompts"
 AI_BATCH = 12
@@ -115,7 +117,7 @@ _TYPE_RULES: tuple[tuple[str, str, str, float], ...] = (  # (event type, directi
     ("proposal_sent", "outbound", r"(sent|shared|submitted) (the |a |our )?proposal|proposal (sent|shared|submitted)", 0.75),
     ("meeting_held", "inbound", r"had (a |the )?(call|meeting|discussion)|spoke (to|with)|meeting (done|held|went)|demo (done|given)|\bmet\b", 0.65),
     ("interest", "inbound", r"(?<!not )interested|keen|wants? (to|a|the)|asked for|looking for|requirement", 0.6),
-    ("reply", "inbound", r"replied|responded|got back|wrote back|reply received", 0.65),
+    ("reply", "inbound", r"replied|responded|got back|wrote back|reply received|response received", 0.65),
     ("first_outreach", "outbound", r"connect(ion)? request|first (message|mail|email|contact)|intro(duction|duced)?\b|reached out|cold", 0.6),
     ("follow_up", "outbound", r"follow(ed)?[ -]?up|reminded|ping(ed)?|nudge|chased|sent|messaged|called|emailed", 0.6),
 )
@@ -136,11 +138,45 @@ def read_by_rules(note: Note) -> list[dict[str, Any]]:
             continue
         if etype in ("interest", "reply") and "rejection" in seen:
             continue
+        if etype == "reply":  # SMA-223: "not responded", "check if they responded" are not replies
+            if "no_response" in seen:
+                continue
+            clear = reply_clarity(low)
+            if clear is None:
+                continue
+            if not clear:
+                conf = UNSURE_REPLY
         if etype == "follow_up" and (seen & {"first_outreach", "proposal_sent"}):
             continue
         seen.add(etype)
         out.append({"channel": channel or "other", "direction": direction, "event_type": etype, "confidence": conf})
     return out
+
+
+_REPLY = re.compile(r"\b(replied|responded|got back|wrote back|reply received|response received)\b")
+_NOT_A_REPLY = re.compile(  # the few words before say it did not happen: a negation, a reminder, a check, a wait
+    r"(\b(not|no|never|yet to|if|whether|check|checking|see|remind|reminder|wait|waiting|await|awaiting|expect|expecting|hope|"
+    r"hoping|until|unless|ask|asking|follow up)\b|n'?t\b)\W+(\w+\W+){0,3}$")
+_MAYBE_A_REPLY = re.compile(r"\b(when|once|might|may|maybe|should|probably|perhaps|seems?|think|thought)\b\W+(\w+\W+){0,3}$")
+
+
+def reply_clarity(low: str) -> bool | None:
+    """SMA-223: does the note say the contact actually replied? The whole note is read, not just the word.
+
+    True = clearly; False = unclear (stored below the counting threshold, a person confirms on Metrics);
+    None = no: the word only appears in a negation, a reminder, a check or a wait ("not responded",
+    "check if they responded", "waiting until they get back")."""
+    verdict: bool | None = None
+    for m in _REPLY.finditer(low):
+        before = low[max(0, m.start() - 40):m.start()]
+        if _NOT_A_REPLY.search(before):
+            continue
+        rest = re.match(r"[^.!?\n]*([.!?\n]|$)", low[m.end():])
+        if _MAYBE_A_REPLY.search(before) or (rest is not None and rest.group(1) == "?"):
+            verdict = verdict or False
+            continue
+        return True
+    return verdict
 
 
 # ------------------------------------------------------------------------------------------------ the AI reader
@@ -276,6 +312,13 @@ def _parse_date(text: str, default: date) -> date:
 
 def _store(db: Session, note: Note, events: list[dict[str, Any]], read_by: str, error: str | None, company_of: dict[int, int | None]) -> int:
     company_id = note.company_id or (company_of.get(note.prospect_id) if note.prospect_id else None)
+    reading = db.scalar(select(NoteReading).where(NoteReading.source == note.source, NoteReading.source_id == note.source_id))
+    decided: dict[str, float] = {}  # SMA-223: what a person confirmed about this same text stays as they said
+    if reading is not None and reading.text_hash == note.digest:
+        decided = dict(db.execute(select(ActivityEvent.event_type, ActivityEvent.confidence).where(
+            ActivityEvent.source == note.source, ActivityEvent.source_id == note.source_id, ActivityEvent.read_by == "person")).tuples().all())
+    if any(e.get("event_type") == "no_response" for e in events):  # "not responded" is never also a reply
+        events = [e for e in events if e.get("event_type") != "reply"]
     db.execute(delete(ActivityEvent).where(ActivityEvent.source == note.source, ActivityEvent.source_id == note.source_id))
     seen: set[object] = set()
     n = 0
@@ -291,10 +334,10 @@ def _store(db: Session, note: Note, events: list[dict[str, Any]], read_by: str, 
             channel=e.get("channel") if e.get("channel") in ACTIVITY_CHANNELS else (note.how or "other"),
             direction=e.get("direction") if e.get("direction") in ACTIVITY_DIRECTIONS else "outbound",
             event_type=etype, happened_on=_parse_date(str(e.get("date") or ""), note.on),
-            confidence=float(e.get("confidence", 0.5)), read_by="record" if e in note.known else read_by,
+            confidence=decided.get(etype, float(e.get("confidence", 0.5))) if e not in note.known else float(e.get("confidence", 0.5)),
+            read_by="record" if e in note.known else ("person" if etype in decided else read_by),
         ))
         n += 1
-    reading = db.scalar(select(NoteReading).where(NoteReading.source == note.source, NoteReading.source_id == note.source_id))
     if reading is None:
         db.add(NoteReading(source=note.source, source_id=note.source_id, text_hash=note.digest, read_by=read_by, events=n, error=error))
     else:
@@ -368,6 +411,44 @@ def read_pending(db: Session, *, llm: Any = "default", limit: int | None = None,
     return res
 
 
+# ------------------------------------------------------------------------------------------------ SMA-223: replies a person confirms
+UNSURE_FLOOR = 0.3
+
+
+def unsure_replies(db: Session, limit: int = 30) -> list[ActivityEvent]:
+    """Replies read from a note that does not make clear the contact answered: not counted until a person confirms."""
+    return list(db.scalars(select(ActivityEvent).where(
+        ActivityEvent.event_type == "reply", ActivityEvent.read_by.in_(("ai", "rules")),
+        ActivityEvent.confidence >= UNSURE_FLOOR, ActivityEvent.confidence < MIN_CONFIDENCE,
+    ).order_by(ActivityEvent.happened_on.desc(), ActivityEvent.id.desc()).limit(limit)))
+
+
+def decide_reply(db: Session, event_id: int, *, replied: bool) -> ActivityEvent | None:
+    ev = db.get(ActivityEvent, event_id)
+    if ev is None or ev.event_type != "reply" or ev.read_by == "person":
+        return None
+    ev.confidence, ev.read_by = (1.0 if replied else 0.0), "person"
+    db.flush()
+    return ev
+
+
+def recheck_replies(db: Session) -> int:
+    """SMA-223, once: every note already read as "they replied" is read again with the stricter reading (the old rules
+    counted "not responded" and "check if they responded"). Returns how many notes will be read again."""
+    from sales0.db.models import AppMeta
+
+    if db.get(AppMeta, RECHECK_KEY) is not None:
+        return 0
+    keys = set(db.execute(select(ActivityEvent.source, ActivityEvent.source_id).where(
+        ActivityEvent.event_type == "reply", ActivityEvent.read_by.in_(("ai", "rules")))).tuples().all())
+    for source, source_id in keys:
+        db.execute(delete(NoteReading).where(NoteReading.source == source, NoteReading.source_id == source_id))
+    db.add(AppMeta(key=RECHECK_KEY, value=datetime.now(UTC).isoformat()))
+    db.flush()
+    log.info("activity_notes_reply_recheck", notes=len(keys))
+    return len(keys)
+
+
 # ------------------------------------------------------------------------------------------------ in the background
 _lock = threading.Lock()
 _running = False
@@ -407,4 +488,7 @@ def read_in_background(*, retry_rules: bool = False) -> None:
     _spawn(work)
 
 
-__all__ = ["Note", "Result", "coverage", "gather", "pending", "read_by_rules", "read_in_background", "read_pending"]
+__all__ = [
+    "Note", "Result", "coverage", "decide_reply", "gather", "pending", "read_by_rules", "read_in_background", "read_pending",
+    "recheck_replies", "reply_clarity", "unsure_replies",
+]
