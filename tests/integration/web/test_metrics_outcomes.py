@@ -116,3 +116,18 @@ def test_one_week_and_custom_date_ranges(client: TestClient) -> None:
     for bad in (f"start={end}&end={start}", f"start={start}&end={today + timedelta(days=1)}", "start=&end="):
         page = unescape(client.get(f"/metrics/outcomes?period=custom&{bad}").text)
         assert 'id="oc-range-error"' in page and "Last 4 weeks" in page
+
+
+def test_closed_list_shows_the_stage_each_company_is_at_now(client: TestClient) -> None:
+    """SMA-224: a company closed in the period may have been reopened since: the Closed list says where it is now."""
+    ids = _seed()
+    closed = unescape(client.get("/metrics/outcomes/drill/outreach_closed", headers=HX).text)
+    assert "Stage now" in closed and 'class="oc-stage-now">Closed' in closed
+    with session_scope() as db:
+        from sales0.db.models import Prospect
+        from sales0.services.crm import lifecycle
+
+        lifecycle.reopen(db, db.get(Prospect, ids["b"]).company_id, actor=Actor("Sai", None), is_admin=True)
+    closed = unescape(client.get("/metrics/outcomes/drill/outreach_closed", headers=HX).text)
+    assert "Kestrel Systems" in closed and 'class="oc-stage-now">Prospect' in closed
+    assert "Stage now" not in unescape(client.get("/metrics/outcomes/drill/converted_lead", headers=HX).text)

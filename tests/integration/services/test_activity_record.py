@@ -135,3 +135,47 @@ def test_the_rules_reader() -> None:
     assert "rejection" in kinds("Not interested, they have a vendor") and "interest" not in kinds("Not interested")
     assert {"pricing_asked", "meeting_held"} <= kinds("Had a call with Ravi, he asked for the quote")
     assert notes.read_by_rules(notes.Note("x", 1, "pinged on whatsapp", date(2026, 11, 1)))[0]["channel"] == "whatsapp"
+
+
+def test_a_reply_is_counted_only_when_the_contact_actually_replied() -> None:
+    """SMA-223: the word alone is not a reply - reminders, checks and "not responded" never count; unclear notes wait."""
+
+    def reply(text: str) -> float | None:
+        got = [e for e in notes.read_by_rules(notes.Note("x", 1, text, date(2026, 11, 1))) if e["event_type"] == "reply"]
+        return got[0]["confidence"] if got else None
+
+    assert reply("Not responded yet") is None
+    assert reply("Check if they responded to the deck") is None
+    assert reply("Remind Ravi to see whether Priya replied") is None
+    assert reply("Waiting until they get back to us") is None
+    assert reply("They haven't responded") is None
+    assert reply("No response, she hasn't replied") is None
+    assert reply("Priya replied, wants a call next week") >= 0.6
+    assert 0.3 <= reply("Has anyone responded?") < 0.6  # unclear: a person confirms
+    assert 0.3 <= reply("Not sure - they may have responded on WhatsApp") < 0.6 or reply("Not sure - they may have responded on WhatsApp") is None
+
+
+def test_wrong_replies_are_rechecked_and_unclear_ones_wait_for_a_person(db: Session) -> None:
+    p = prospects.create_manual(db, name="Epsilon Co")
+    n1 = followup_log.add_note(db, None, p.id, "Follow up and check if they responded", how="email", happened_on=date(2026, 11, 20))
+    n2 = followup_log.add_note(db, None, p.id, "Has Priya responded to the mail?", how="email", happened_on=date(2026, 11, 21))
+    db.flush()
+    # what the old rules stored: both counted as replies
+    for n in (n1, n2):
+        notes.read_pending(db, llm=None)
+        db.execute(ActivityEvent.__table__.delete().where(ActivityEvent.source_id == n.id, ActivityEvent.source == "follow_up_note"))
+        db.add(ActivityEvent(source="follow_up_note", source_id=n.id, event_type="reply", direction="inbound", channel="email",
+                             happened_on=date(2026, 11, 20), confidence=0.65, read_by="rules", prospect_id=p.id))
+    db.flush()
+    assert notes.recheck_replies(db) == 2 and notes.recheck_replies(db) == 0  # once
+    notes.read_pending(db, llm=None)
+    replies = {e.source_id: e for e in db.scalars(select(ActivityEvent).where(ActivityEvent.event_type == "reply"))}
+    assert n1.id not in replies  # a reminder is not a reply
+    assert replies[n2.id].confidence < 0.6  # unclear: kept out of the counts
+    assert [e.id for e in notes.unsure_replies(db)] == [replies[n2.id].id]
+    # a person confirms; reading the same note again keeps their answer
+    notes.decide_reply(db, replies[n2.id].id, replied=True)
+    db.execute(NoteReading.__table__.update().where(NoteReading.source_id == n2.id).values(read_by="rules", error="x"))
+    notes.read_pending(db, llm=None, retry_rules=True)
+    ev = db.scalar(select(ActivityEvent).where(ActivityEvent.event_type == "reply", ActivityEvent.source_id == n2.id))
+    assert ev.confidence == 1.0 and ev.read_by == "person" and notes.unsure_replies(db) == []

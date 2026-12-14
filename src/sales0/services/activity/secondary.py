@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from sales0.clock import ensure_utc, utcnow
 from sales0.config import get_settings
 from sales0.db.models import (
-    ActivityEvent, AppMeta, Contact, Enquiry, Meeting, Prospect, ScrapeRun, StageEvent, TimelineEvent,
+    ActivityEvent, AppMeta, Contact, ContactLinkedInConnection, Enquiry, Meeting, Prospect, ScrapeRun, StageEvent, TimelineEvent,
 )
 from sales0.db.models.analytics import MIN_CONFIDENCE
 from sales0.errors import DomainError
@@ -64,7 +64,7 @@ DEFS: tuple[Def, ...] = (
     Def("prospects_found", "Research", "Prospects found", 40, "Companies added to approach (not from an enquiry)"),
     Def("contacts_found", "Research", "Contacts from prospects found", 30, "People added at those companies"),
     Def("li_connections_added", "LinkedIn", "Connections added", 30,
-        "People ticked \"Connected on LinkedIn\" on the company page, by the day it was ticked (a request or InMail alone does not count)"),
+        "Team members who ticked \"Connected on LinkedIn\" for a person on the company page, by the day (each teammate's connection counts; a request or InMail alone does not)"),
     Def("li_messaged", "LinkedIn", "Connections messaged", 15, "LinkedIn messages sent after connecting"),
     Def("li_said_yes", "LinkedIn", "Connections who said yes", 5, "LinkedIn replies showing interest"),
 )
@@ -227,9 +227,11 @@ def _counters(db: Session, lo: datetime, hi: datetime) -> dict[str, Callable[[],
         "runs": runs,
         "prospects_found": outreach_prospects,
         "contacts_found": outreach_contacts,
-        "li_connections_added": lambda: [(cid, ensure_utc(at)) for cid, at in db.execute(
-            select(Contact.id, Contact.linkedin_connected_at).where(Contact.linkedin_connected.is_(True), Contact.merged_into_id.is_(None),
-                                                                    Contact.linkedin_connected_at >= lo, Contact.linkedin_connected_at < hi))],
+        # SMA-208: each teammate's new connection counts (a person two teammates connect with is two connections)
+        "li_connections_added": lambda: [((cid, mid), ensure_utc(at)) for cid, mid, at in db.execute(
+            select(ContactLinkedInConnection.contact_id, ContactLinkedInConnection.member_id, ContactLinkedInConnection.connected_at)
+            .join(Contact, Contact.id == ContactLinkedInConnection.contact_id).where(
+                Contact.merged_into_id.is_(None), ContactLinkedInConnection.connected_at >= lo, ContactLinkedInConnection.connected_at < hi))],
         "li_messaged": lambda: _activity(db, lo, hi, channel="linkedin", direction="outbound", types=("follow_up",)),
         "li_said_yes": lambda: _activity(db, lo, hi, channel="linkedin", direction="inbound", types=("reply", "interest")),
     }

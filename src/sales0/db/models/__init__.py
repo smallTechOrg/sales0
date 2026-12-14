@@ -10,7 +10,16 @@ from sales0.db.models import enums, enums_crm
 from sales0.db.models.ai_provider import AiProviderConfig
 from sales0.db.models.analytics import ActivityEvent, MailTouch, NoteReading, StageEvent
 from sales0.db.models.meetings import Meeting, MeetingPerson
-from sales0.db.models.contacts import Contact, ContactDistinctPair, ContactEmail, ContactLink, ContactPhone, ContactTag, Tag
+from sales0.db.models.contacts import (
+    Contact,
+    ContactDistinctPair,
+    ContactEmail,
+    ContactLink,
+    ContactLinkedInConnection,
+    ContactPhone,
+    ContactTag,
+    Tag,
+)
 from sales0.db.models.crm import Characteristic, Client, Company, EntityCharacteristic, Flag, FollowUp, Lead, Prospect
 from sales0.db.models._types import UTCDateTime
 from sales0.db.models.criteria import TriageCriteriaSet, TriageCriterion
@@ -46,6 +55,7 @@ __all__ = [
     "NoteReading",
     "StageEvent",
     "ContactDistinctPair",
+    "ContactLinkedInConnection",
     "AiProviderConfig",
     "CompanyOffering",
     "FollowUpNote",

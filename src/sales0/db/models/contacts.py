@@ -109,3 +109,16 @@ class ContactDistinctPair(Base):
     contact_b_id: Mapped[int] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"), nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)
     created_by: Mapped[str] = mapped_column(String(80), nullable=False, default="team", server_default="team")
+
+
+class ContactLinkedInConnection(Base):
+    """SMA-208 / 222: one team member connected with a person on LinkedIn (a person can be connected to several).
+    ``member_id`` NULL = recorded before connections were kept per team member (or with no acting member)."""
+
+    __tablename__ = "contact_li_connections"
+    __table_args__ = (UniqueConstraint("contact_id", "member_id", name="uq_contact_li_connections"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    contact_id: Mapped[int] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"), nullable=False, index=True)
+    member_id: Mapped[int | None] = mapped_column(ForeignKey("team_members.id", ondelete="CASCADE"), index=True)
+    connected_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)

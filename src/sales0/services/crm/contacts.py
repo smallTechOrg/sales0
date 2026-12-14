@@ -901,6 +901,18 @@ def merge(db: Session, keep_id: int, drop_id: int, *, actor: Actor = TEAM, now: 
         else:
             db.add(MeetingPerson(meeting_id=mp.meeting_id, contact_id=keep.id))
             db.delete(mp)
+    # SMA-208: the teammates connected with the dropped person on LinkedIn (once per teammate)
+    from sales0.db.models import ContactLinkedInConnection as LiConn
+
+    have_li = set(db.scalars(select(LiConn.member_id).where(LiConn.contact_id == keep.id)))
+    for li in list(db.scalars(select(LiConn).where(LiConn.contact_id == drop.id))):
+        if li.member_id in have_li:
+            db.delete(li)
+        else:
+            li.contact_id = keep.id
+            have_li.add(li.member_id)
+    if have_li and not keep.linkedin_connected:
+        keep.linkedin_connected, keep.linkedin_connected_at = True, drop.linkedin_connected_at or stamp
     db.flush()
     # earlier merges into the dropped contact now point at the survivor; its own events move too
     db.execute(update(TimelineEvent).where(TimelineEvent.subject_type == "contact", TimelineEvent.subject_id == drop.id).values(subject_id=keep.id))

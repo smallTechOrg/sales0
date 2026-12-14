@@ -229,7 +229,7 @@ def outcomes_page(request: Request, db: Session = Depends(get_db), period: str =
         "range_start": start if period == outcomes.CUSTOM else "", "range_end": end if period == outcomes.CUSTOM else "",
         "today": local_today(get_settings().tz),
         "sec": _secondary(db, sw), "sec_groups": _secondary_groups(), "sec_week_choices": _secondary_choices(),
-        "mail_pending": _mail_pending(db),
+        "mail_pending": _mail_pending(db), "reply_pending": _reply_pending(db),
     })
     if flash:
         clear_flash(response)
@@ -249,6 +249,36 @@ def _mail_pending(db: Session) -> list[dict]:
     names = dict(db.execute(select(Company.id, Company.name).where(Company.id.in_({r.company_id for r in rows if r.company_id}))).tuples().all())
     members = dict(db.execute(select(TeamMember.id, TeamMember.name)).tuples().all())
     return [{"row": r, "company": names.get(r.company_id, "Company"), "member": members.get(r.member_id)} for r in rows]
+
+
+def _reply_pending(db: Session) -> list[dict]:
+    """SMA-223: notes that may say the contact replied, but not clearly: a person decides before they count."""
+    from sqlalchemy import select
+
+    from sales0.db.models import Company
+    from sales0.services.activity import notes
+
+    rows = notes.unsure_replies(db)
+    if not rows:
+        return []
+    names = dict(db.execute(select(Company.id, Company.name).where(Company.id.in_({r.company_id for r in rows if r.company_id}))).tuples().all())
+    texts = {(n.source, n.source_id): n.text for n in notes.gather(db) if any(r.source == n.source and r.source_id == n.source_id for r in rows)}
+    return [{"row": r, "company": names.get(r.company_id) if r.company_id else None,
+             "text": " ".join((texts.get((r.source, r.source_id)) or "").split())[:280]} for r in rows]
+
+
+@router.post("/metrics/reply/{event_id}/{decision}")
+def reply_decide(request: Request, event_id: int, decision: str, db: Session = Depends(get_db),
+                 member=Depends(get_acting_member_optional)) -> Response:  # noqa: ANN001
+    from sales0.services.activity import notes
+
+    if decision not in {"yes", "no"}:
+        raise DomainError("not_found", "Unknown action.", 404)
+    ev = notes.decide_reply(db, event_id, replied=decision == "yes")
+    if ev is None:
+        return _back(request, "/metrics/outcomes#oc-reply-confirm", "That note is no longer waiting.", "error")
+    return _back(request, "/metrics/outcomes#oc-reply-confirm",
+                 "Counted as a reply." if decision == "yes" else "Not a reply - it will not be counted.")
 
 
 @router.post("/metrics/mail/{touch_id}/{decision}")
@@ -280,7 +310,9 @@ def outcomes_drill(request: Request, metric: str, db: Session = Depends(get_db),
     rows = o.drill(metric)  # type: ignore[attr-defined]
     label, _group, source = outcomes.METRICS[metric]
     ctx = {"label": label, "source": source, "rows": rows, "companies": len({f.key for f in rows}), "q": q,
-           "period_label": o.period_label}  # type: ignore[attr-defined]
+           "period_label": o.period_label,  # type: ignore[attr-defined]
+           # SMA-224: a closed company shows the stage it is at now
+           "stage_now": outcomes.stage_now(db, (f.company_id for f in rows)) if metric in outcomes.CLOSED_METRICS else None}
     if is_htmx(request):
         return get_templates().TemplateResponse(request, "metrics/_drill.html", ctx)
     return render_page(request, db, "metrics/drill_page.html", ctx)

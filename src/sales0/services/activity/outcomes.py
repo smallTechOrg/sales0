@@ -220,6 +220,30 @@ class Outcomes:
         return sum(n for _, n in self.reasons)
 
 
+# ------------------------------------------------------------------------------------------------ SMA-224: where a closed company is now
+CLOSED_METRICS = ("enquiries_closed", "outreach_closed", "outreach_contacts_closed", "lead_lost")
+
+
+def stage_now(db: Session, company_ids: Iterable[int | None]) -> dict[int, str]:
+    """{company id: its stage today, e.g. "Closed · Not interested", "Lead · Proposal sent", "Prospect · Contacted"}.
+    A company closed in the period may have been reopened or moved on since."""
+    from sales0.db.models import Company
+    from sales0.services.crm import lifecycle
+
+    ids = {i for i in company_ids if i}
+    if not ids:
+        return {}
+    out: dict[int, str] = {}
+    for cid, stage, sub, off in db.execute(select(Company.id, Company.stage, Company.sub_status, Company.off_ramp).where(Company.id.in_(ids))):
+        if off:
+            out[cid] = "Closed · " + lifecycle.OFF_RAMP_LABELS.get(off, off.replace("_", " ").capitalize())
+        elif stage:
+            out[cid] = lifecycle.stage_label(stage) + (f" · {lifecycle.sub_label(sub)}" if sub and sub != "active" else "")
+        else:
+            out[cid] = "Not in pipeline"
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ the window
 def _day_start(d: date) -> datetime:
     return datetime.combine(d, datetime.min.time(), tzinfo=get_settings().tz).astimezone(UTC)
