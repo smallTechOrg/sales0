@@ -808,11 +808,15 @@ A stop is never retried and never pushed through. `li_at` disappearing mid-run i
 **Layout samples (q21, `scraper/layout_sample.py`).** A warning says THAT the markup moved; the sample says HOW. When a
 keyword's scan ends with drift, an unreadable card, or a watched field missing on at least half of the posts
 (`needs_sample`, the same rule as `keyword_outcome`), the searcher copies the still-loaded page (no extra LinkedIn
-request): up to 3 result containers (winning strategy's cards, else SDUI list items, else `<main>`'s children), with
+request): up to 3 result containers, with
 scripts, styles, SVG, images, media, iframes, form fields and comments removed, only structural attributes kept
 (`data-view-name`, `data-testid`, `role`, `componentkey`, `aria-*`, `href` without query/fragment, `datetime`, `class`
 cut to 120 chars, ...), every text node cut to 300 chars and the sample to 120 KB, plus page path, title and per-selector
-counts. Nothing from cookies or storage is read. The local job stores it on `scrape_run_keywords.layout_sample_json`;
+counts. Which containers: the raw cards that missed a watched field, kept while the scan ran (`raw["card"]["outer_html"]`,
+`layout_sample.missed_cards`; strategy `missed_cards`), because the page left on screen when a scan ends is often an
+end-of-results screen with no cards (run 19: a 2 KB sample of nothing); only when no card was kept, the page's own
+cards (winning strategy's cards, else SDUI list items, else `<main>`'s children). Nothing from cookies or storage is
+read. The local job stores it on `scrape_run_keywords.layout_sample_json`;
 the laptop worker sends it in `KeywordResultMeta.layout_sample` (a malformed sample is dropped, never the keyword).
 The run page shows "page sample kept" on those rows and **Download page samples (N)**: one HTML file served as an
 attachment only (`text/plain`, `Content-Security-Policy: sandbox`, `nosniff`); the app never renders it.
@@ -1202,7 +1206,7 @@ Routes (`api.md`): `POST /setup/keywords/suggested`, `POST /setup/keywords/{id}/
 ## LinkedIn results variants (Phase 1.3)
 The SDUI results page ships in several markup variants. Card discovery order: `sdui` (`data-view-name="feed-full-update"`), `urn`, then `listitem` (`role=listitem` containing an expandable text box / `Open control menu for post by <Name>` button / `feed-commentary`). `listitem` also wins when the earlier tiers produce no post text. Its raws have `has_control_menu=false` (no permalink capture; the card links to the author profile). **Phase 1.4 supersedes this:** `listitem` raws carry `has_control_menu`, `card_index` and `menu_label`, and permalink capture works on this tier (`## Thorough discovery (Phase 1.4)` → Slice C). Selectors live in `scraper/selectors.py` (`LISTITEM_*`); sample: `tests/integration/scraper/test_listitem_variant.py`.
 
-**Listitem headline and company posts (SMA-164).** On a `listitem` card the author block is, in order: an optional line above the author (a group's name on a group post), the author's name, the degree (`• 3rd+`), the headline, then the time. The headline is the first usable line AFTER the author's name and before the time. A `with` line ends the search: what follows is a co-author, not a headline. A time line may start with a bullet (`• 5d • Edited •` after a co-author). Company pages and group posts show no headline at all. Only a person has one: a post whose `author_profile_url` is not a `/in/` link (a company, or a group post whose author links to the group, already counted under `author_profile_url`) is never counted in `field_misses["author_headline"]`, so a results page full of company or group posts is not reported as a layout change (confirmed on run 15). Sample built from the structure of run 14's real cards, all data fictional: `tests/fixtures/linkedin_samples/search_results_listitem_mixed.html`, tested in `tests/integration/scraper/test_listitem_mixed_authors.py`.
+**Listitem headline and company posts (SMA-164).** On a `listitem` card the author block is, in order: an optional line above the author (a group's name on a group post), the author's name, the degree (`• 3rd+`), the headline, then the time. The headline is the first usable line AFTER the author's name: LinkedIn puts it either before the time or, since Dec 2026 (run 19: `name · Follow · 2h · headline`), after it, so a time line is skipped, not a stop. A `with` line ends the search: what follows is a co-author, not a headline. A time line may start with a bullet (`• 5d • Edited •` after a co-author). Company pages and group posts show no headline at all. Only a person has one: a post whose `author_profile_url` is not a `/in/` link (a company, or a group post whose author links to the group, already counted under `author_profile_url`) is never counted in `field_misses["author_headline"]`, so a results page full of company or group posts is not reported as a layout change (confirmed on run 15). Samples built from the structure of real cards, all data fictional: run 14's (headline before the time) `tests/fixtures/linkedin_samples/search_results_listitem_mixed.html`, tested in `tests/integration/scraper/test_listitem_mixed_authors.py`; run 19's (headline after the time) `search_results_listitem_time_first.html`, tested in `test_listitem_time_first.py`.
 
 ---
 

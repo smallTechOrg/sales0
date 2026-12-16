@@ -12,12 +12,16 @@ SDUI list items, else the first children of ``<main>``), with
   styles never survive;
 - every text node cut to ``MAX_TEXT`` characters and the whole sample to ``MAX_HTML`` characters.
 Plus a small fact sheet (page path, title, per-selector counts). No cookies, storage or request data are read.
+When the keyword had cards that missed a watched field, the sample is made from THOSE cards (their HTML was kept while
+the scan ran, ``raw["card"]["outer_html"]``), not from whatever page is left on screen when the scan ends: that page is
+often an end-of-results screen with no cards at all (run 19: a 2 KB "main" sample that showed nothing of the 28 posts).
+
 The sample is UNTRUSTED markup: the app only ever serves it as a download, never renders it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from playwright.sync_api import Error as PlaywrightError
@@ -39,6 +43,9 @@ DROP_TAGS = ("script", "style", "noscript", "svg", "img", "picture", "video", "a
              "input", "textarea", "select", "link", "meta", "template")
 # The fields a keyword outcome warns about (same names and threshold as services.runs.keyword_outcome).
 WARN_FIELDS = ("text", "author_name", "author_headline", "posted_relative", "author_profile_url")
+# The raw-card fields a missed card is picked by. A headline is only expected on a person (/in/ link): company pages and
+# group posts have none (SMA-164).
+MISSED_FIELDS = ("author_name", "author_headline", "posted_relative", "author_profile_url")
 
 SAMPLE_ARGS: dict[str, Any] = {
     **CARD_ARGS,
@@ -55,13 +62,20 @@ SAMPLE_JS = (
     "(sel) => {"
     + CARDS_PRELUDE_JS
     + r"""
-const picked = __cards(sel);
-let strategy = picked.strategy, roots = picked.cards;
-const scope = __scope();
-if (!roots.length && scope && scope.querySelectorAll) {
-  roots = Array.from(scope.querySelectorAll(sel.sdui_listitem));
-  strategy = roots.length ? 'listitem_fallback' : 'main';
-  if (!roots.length) roots = Array.from((document.querySelector('main') || document.body || document.documentElement).children);
+let strategy, roots;
+if (sel.html_roots && sel.html_roots.length) {
+  // The cards kept while the scan ran: parsed into inert <template> content (no script runs, nothing is attached).
+  roots = sel.html_roots.map((h) => { const t = document.createElement('template'); t.innerHTML = h; return t.content.firstElementChild; }).filter(Boolean);
+  strategy = 'missed_cards';
+} else {
+  const picked = __cards(sel);
+  strategy = picked.strategy; roots = picked.cards;
+  const scope = __scope();
+  if (!roots.length && scope && scope.querySelectorAll) {
+    roots = Array.from(scope.querySelectorAll(sel.sdui_listitem));
+    strategy = roots.length ? 'listitem_fallback' : 'main';
+    if (!roots.length) roots = Array.from((document.querySelector('main') || document.body || document.documentElement).children);
+  }
 }
 const keep = new Set(sel.keep_attrs);
 const drop = sel.drop_tags.join(',');
@@ -123,10 +137,33 @@ def needs_sample(*, posts: int, parse_errors: int, drift: bool, field_misses: Ma
     return False
 
 
-def capture(page: Page, *, reason: str) -> dict[str, Any] | None:
-    """The cleaned sample of the loaded page, or None (never raises: a sample must not cost the keyword)."""
+def missed_cards(raws: Iterable[Mapping[str, Any]], limit: int = MAX_CARDS) -> list[str]:
+    """The HTML of up to ``limit`` raw cards that miss a watched field, in page order.
+
+    Read off the raw cards (``raw["card"]["outer_html"]``, captured while the card was on screen), so it is still there
+    after the page has scrolled on or been replaced. A card without kept HTML (over the size cap) is skipped.
+    """
+    out: list[str] = []
+    for raw in raws:
+        if len(out) >= limit:
+            break
+        card = raw.get("card")
+        html = card.get("outer_html") if isinstance(card, Mapping) else None
+        if not isinstance(html, str) or not html:
+            continue
+        person = "/in/" in str(raw.get("author_profile_url") or "")
+        if any(not raw.get(f) for f in MISSED_FIELDS if f != "author_headline" or person):
+            out.append(html)
+    return out
+
+
+def capture(page: Page, *, reason: str, cards_html: Sequence[str] | None = None) -> dict[str, Any] | None:
+    """The cleaned sample of the loaded page, or None (never raises: a sample must not cost the keyword).
+
+    ``cards_html``: cards kept during the scan (``missed_cards``); they are sampled instead of the page's own cards.
+    """
     try:
-        data = page.evaluate(SAMPLE_JS, SAMPLE_ARGS)
+        data = page.evaluate(SAMPLE_JS, {**SAMPLE_ARGS, "html_roots": list(cards_html or [])})
     except PlaywrightError as exc:
         log.warning("layout_sample_failed", error=str(exc)[:200])
         return None
@@ -162,4 +199,4 @@ def reason_of(*, posts: int, parse_errors: int, drift: bool, field_misses: Mappi
     return f"{posts} posts parsed; " + ("; ".join(bits) or "layout warning")
 
 
-__all__ = ["MAX_HTML", "SAMPLE_ARGS", "SAMPLE_JS", "capture", "needs_sample", "reason_of"]
+__all__ = ["MAX_HTML", "SAMPLE_ARGS", "SAMPLE_JS", "capture", "missed_cards", "needs_sample", "reason_of"]
