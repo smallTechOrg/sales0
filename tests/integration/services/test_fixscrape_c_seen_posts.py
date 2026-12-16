@@ -93,6 +93,55 @@ def test_resighting_backfills_missing_posted_time_and_headline(db: Session) -> N
     assert row.posted_relative == "2d"
 
 
+# ---------------------------------------------------------------- SMA-164: a field gained on a re-sighting
+def _discarded_without_headline(db: Session, key: str = "g1", **kw: object) -> tuple[int, int]:
+    run_id = make_run()
+    first = replace(sdui_post(key, LONG, **kw), author_headline=None)  # type: ignore[arg-type]
+    s1 = register_sighting(db, first, run_id, None, KW)
+    persist_triage(db, s1.seen_post_id, outcome("discard"), run_id=run_id, keyword_id=None)
+    return s1.seen_post_id, run_id
+
+
+def test_discarded_post_that_gains_a_headline_is_judged_again(db: Session) -> None:
+    seen_id, run_id = _discarded_without_headline(db)
+    row = db.get(SeenPost, seen_id)
+    assert row is not None and row.triage_status == "done" and row.verdict == "discard" and not row.author_headline
+    again = register_sighting(db, sdui_post("g1", LONG), run_id, None, KW)  # the headline is read this time
+    assert again.seen_post_id == seen_id and again.triage_status == "pending"
+    assert row.author_headline == "Head of L&D" and row.verdict is None and row.raw_purge_after is not None
+
+
+def test_discarded_post_that_gains_an_author_name_is_judged_again(db: Session) -> None:
+    run_id = make_run()
+    first = replace(sdui_post("g2", LONG), author_name=None)
+    s1 = register_sighting(db, first, run_id, None, KW)
+    persist_triage(db, s1.seen_post_id, outcome("discard"), run_id=run_id, keyword_id=None)
+    again = register_sighting(db, sdui_post("g2", LONG), run_id, None, KW)
+    assert again.triage_status == "pending"
+
+
+def test_nothing_gained_means_no_second_judgement(db: Session) -> None:
+    seen_id, run_id = _discarded_without_headline(db, "g3")
+    # seen again, headline still unreadable: stays judged
+    still = register_sighting(db, replace(sdui_post("g3", LONG), author_headline=None), run_id, None, KW)
+    assert still.triage_status == "done"
+    # headline gained -> judged again; judged a second time and seen once more WITH the headline: no third time
+    register_sighting(db, sdui_post("g3", LONG), run_id, None, KW)
+    persist_triage(db, seen_id, outcome("discard"), run_id=run_id, keyword_id=None)
+    last = register_sighting(db, sdui_post("g3", LONG), run_id, None, KW)
+    assert last.triage_status == "done"
+
+
+def test_a_rescued_post_is_never_judged_again(db: Session) -> None:
+    seen_id, run_id = _discarded_without_headline(db, "g4")
+    row = db.get(SeenPost, seen_id)
+    assert row is not None
+    row.rescued_at = utcnow()
+    again = register_sighting(db, sdui_post("g4", LONG), run_id, None, KW)
+    assert again.triage_status == "done" and row.verdict == "discard"
+    assert row.author_headline == "Head of L&D"  # still backfilled
+
+
 # ---------------------------------------------------------------- #7: truncated text upgrade
 def test_longer_text_upgrades_a_truncated_pending_row(db: Session) -> None:
     run_id = make_run()
