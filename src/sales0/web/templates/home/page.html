@@ -25,7 +25,7 @@
         <div class="due-row" id="home-review-{{ f.id }}">
           <div class="due-row__main"><strong><a href="{{ ('/companies/%d' % f.company_id) if f.company_id else '/pipeline' }}#fu-review-{{ f.id }}">{{ f.who }}</a></strong>
             <span class="due-date">due {{ f.due_on.strftime("%d %b") }}</span>{% if f.assignee_name %} · for {{ f.assignee_name }}{% endif %}
-            <div class="fu-review"><strong>Review:</strong> {{ f.review_request }}</div></div>
+            <div class="fu-review pre-wrap"><strong>Review:</strong> {{ f.review_request }}</div></div>
           <div class="due-row__actions"><a class="btn btn--sm btn--primary" href="{{ ('/companies/%d' % f.company_id) if f.company_id else '/pipeline' }}#fu-review-{{ f.id }}">Review</a></div>
         </div>
       {% endfor %}
@@ -52,7 +52,7 @@
               {% if f.assignee_name and (everyone or not me) %}<span class="badge">{{ f.assignee_name }}</span>{% endif %}
               {% if f.contact_name %}<span class="muted">with {{ f.contact_name }}</span>{% endif %}
               {% if f.review_status == "approved" %}<span class="badge badge--genuine">Approved - log the sent date</span>{% elif f.review_status == "requested" %}<span class="badge badge--warn">Waiting for {{ f.reviewer_name }}</span>{% endif %}
-              {% if f.note %}<div class="muted">{{ f.note }}</div>{% endif %}</div>
+              {% if f.note %}<div class="muted pre-wrap">{{ f.note }}</div>{% endif %}</div>
             <div class="due-row__actions"><a class="btn btn--sm" href="{{ ('/companies/%d' % f.company_id) if f.company_id else '/pipeline' }}#fu-{{ f.id }}">Open</a></div>
           </div>
         {% endfor %}

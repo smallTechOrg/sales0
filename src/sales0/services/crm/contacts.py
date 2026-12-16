@@ -401,8 +401,8 @@ def update_contact(
         row.title, _ = clip(title, 200), changed.append("title")
     if location is not UNSET and clip(_keys.collapse(location), 120) != row.location:
         row.location, _ = clip(_keys.collapse(location), 120), changed.append("location")
-    if notes is not UNSET and ((notes or "").strip() or None) != row.notes:
-        row.notes, _ = (notes or "").strip() or None, changed.append("notes")
+    if notes is not UNSET and ((notes or "").replace("\r\n", "\n").strip() or None) != row.notes:
+        row.notes, _ = (notes or "").replace("\r\n", "\n").strip() or None, changed.append("notes")  # SMA-230
     if company is not UNSET:
         comp = companies.get_or_create_row(db, company, now=now) if company else None
         new_id = comp.id if comp else None

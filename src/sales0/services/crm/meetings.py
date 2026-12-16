@@ -51,8 +51,8 @@ def _clean(title: str | None, kind: str | None, notes: str | None, transcript: s
     k = (kind or "video").strip().lower()
     if k not in MEETING_KINDS:
         raise _invalid("Choose how the meeting happened.")
-    n = (notes or "").strip()
-    tr = (transcript or "").strip()
+    n = (notes or "").replace("\r\n", "\n").strip()  # SMA-230: LF only, breaks kept
+    tr = (transcript or "").replace("\r\n", "\n").strip()
     if len(n) > MAX_NOTES:
         raise _invalid(f"The notes are too long (max {MAX_NOTES:,} characters).")
     if len(tr) > MAX_TRANSCRIPT:

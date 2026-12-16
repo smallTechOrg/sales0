@@ -385,8 +385,8 @@ def update_company(
         if tel != row.phone:
             row.phone = tel
             changed.append("phone")
-    if notes is not UNSET and ((notes or "").strip() or None) != row.notes:
-        row.notes = (notes or "").strip() or None
+    if notes is not UNSET and ((notes or "").replace("\r\n", "\n").strip() or None) != row.notes:
+        row.notes = (notes or "").replace("\r\n", "\n").strip() or None  # SMA-230: LF only, breaks kept
         changed.append("notes")
     if changed:
         row.updated_at = now_or(now)

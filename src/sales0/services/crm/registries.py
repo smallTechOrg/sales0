@@ -86,7 +86,7 @@ def _fields(name, website, approx_clients, client_names, contact, email, notes) 
     if email is not UNSET:
         out["email"] = _keys.first_email(email) if email else None
     if notes is not UNSET:
-        out["notes"] = (notes or "").strip() or None
+        out["notes"] = (notes or "").replace("\r\n", "\n").strip() or None  # SMA-230: LF only, breaks kept
     return out
 
 
@@ -263,7 +263,7 @@ def create_group(
     stamp = now_or(now)
     row = ChannelGroup(name=clean, name_key=_keys.name_key(clean), platform=plat, link=clip(link, 500), link_key=lk,
                        details=clip(details, 200), keep_level=_keep_level(details), active=True,
-                       notes=(notes or "").strip() or None, created_at=stamp, updated_at=stamp)
+                       notes=(notes or "").replace("\r\n", "\n").strip() or None, created_at=stamp, updated_at=stamp)
     db.add(row)
     db.flush()
     timeline.add_event(db, subject_type="group", subject_id=row.id, kind="created", body=f"Group added: {row.name}",
@@ -296,8 +296,8 @@ def update_group(
         if d != row.details:
             row.details, row.keep_level = d, _keep_level(d)
             changed.append("details")
-    if notes is not UNSET and ((notes or "").strip() or None) != row.notes:
-        row.notes = (notes or "").strip() or None
+    if notes is not UNSET and ((notes or "").replace("\r\n", "\n").strip() or None) != row.notes:
+        row.notes = (notes or "").replace("\r\n", "\n").strip() or None  # SMA-230
         changed.append("notes")
     if active is not UNSET and bool(active) != row.active:
         row.active = bool(active)

@@ -566,3 +566,58 @@ The tests assert the capability success criteria named above: computed values an
 5. **R5 (SMA-172).** **Pipeline → Enquiry pipeline**. Set **Owner** to a team member: only enquiries of companies they own remain, with counts per column. Choose **Unassigned** to see the enquiries nobody owns. Combine it with Priority or Search. Change one card's status: the page comes back still filtered (`owner=` is in the URL). The tab counts do not change with the owner filter.
 
 No surface this round is a stub.
+
+---
+
+### Phase SMA-round-20261216 — Pasted text keeps its line breaks; choose Google account at login
+
+**Goal:** two independent fixes the team can test in one sitting:
+- (SMA-230) text typed or pasted into a follow-up or other free-form field keeps its line and paragraph breaks, both after saving and when it is shown again;
+- (SMA-229) every **Sign in with Google** asks Zer0 for Google's account chooser (`prompt=select_account`), so someone with several Google accounts picks the right one.
+
+**Capabilities (spec):**
+- [ui](ui.md) → *Free-form text keeps its line breaks* (SMA-230: the rule, the field list and what stays one line), and [timeline-followups](capabilities/timeline-followups.md) → *Line breaks are kept* plus its SMA-230 success criterion;
+- [per-user-accounts](capabilities/per-user-accounts.md) → *Choose the Google account* (SMA-229), with the route in `api.md` (`GET /auth/zer0/start`) and the parameter list in `docs/zer0-identity.md` → B. Web sign-in.
+
+**Migration: none.** Both slices work on existing columns, and every text column involved already stores newlines. The Alembic head stays `q42_li_connections_5d9a3f61`, and no slice may add a revision.
+
+**AI-native lens:** no change to `agent.md`. Neither issue is an AI capability: one is rendering and input hygiene, the other is one OIDC parameter. AI prompts, digests, MCP summaries and card previews may still flatten text to one line on purpose (`agent/guards.one_line`, `services/analytics._clip`, `mcp/tools._clip`). They are left alone.
+
+**Independent slices (both fan out at once; file ownership is disjoint).** A slice may *read* any file but may *edit* only the files it owns. If a slice's change breaks a test in a file it does not own, it stops and reports the failing test id to the orchestrator; it does not edit that file. Neither slice edits `src/sales0/web/static/css/app.css`: S1 uses the existing `.pre-wrap` class (`white-space: pre-wrap; overflow-wrap: break-word`). Shared modules that no slice may edit: `web/app.py`, `web/context.py`, `db/models/**`, `migrations/**`, `integrations/gmail/mime.py`.
+
+| Slice | Issue | Owns (edit rights; new files marked *new*) | Migration |
+|---|---|---|---|
+| **S1 — Free-form text keeps its line breaks** | SMA-230 | **Templates (display: add `class="pre-wrap"` to the element holding the saved text; inputs are already `<textarea>`):** `src/sales0/web/templates/pipeline/_followups.html` (History entry `{{ e.note }}`, the review note `.fs-rnote` `{{ r.review_note }}`; the one-line `next_text` inputs and `{{ r.text }}` title stay as they are), `src/sales0/web/templates/home/page.html` (`.fu-review` `{{ f.review_request }}`, follow-up `{{ f.note }}`), `src/sales0/web/templates/keywords/_results.html` (offering `{{ o.description }}`, rule `{{ r.text }}`), `src/sales0/web/templates/setup/_offering_row.html` (`{{ offering.description }}`), `src/sales0/web/templates/criteria/page.html` (rule cell `{{ r.text }}`); any other template under `src/sales0/web/templates/**` found to show a field from the `ui.md` list without a pre-wrap class. Already correct, verify only: `pipeline/_macros.html` and `_notes.html` / `_summary.html` (`.timeline__text`), `pipeline/_timeline.html` (`.notes-item__body`), `pipeline/_meetings.html` and `pipeline/enquiry_page.html` (`.pre-wrap`), `contacts/company.html`, `contacts/detail.html`, `registries/competitor.html` (`.timeline__text`), `outreach/message.html` and `outreach/_preview.html` (`.mail-body`). **Server (stop collapsing inner whitespace; CRLF→LF + outer trim only):** `src/sales0/services/crm/followups.py` (`request_review` text and `review` note: replace `" ".join(x.split())`), `src/sales0/services/crm/followup_log.py` (the `FollowUpExtraction._text` validator keeps collapsing `date`, `contact`, `remind_on`, `remind_note`, but `notes` keeps its newlines), `src/sales0/services/crm/followup_flow.py` (`add_review`: CRLF→LF; `_plan`'s one-line `next_text` collapse stays), and CRLF→LF on the notes lines only of `src/sales0/services/crm/meetings.py` (`_clean` notes / transcript), `src/sales0/services/crm/companies.py` (`update` notes), `src/sales0/services/crm/contacts.py` (`update` notes), `src/sales0/services/crm/registries.py` (competitor / group notes), `src/sales0/services/crm/enquiry_edit.py` (`_clean`, `notes` branch). **Tests:** *new* `tests/integration/web/test_free_text_line_breaks.py`, *new* `tests/e2e/test_followup_line_breaks.py`; `tests/integration/crm/test_followups.py` and `tests/integration/web/test_followup_section.py` only if they assert the old collapsed text | no |
+| **S2 — Choose Google account at login** | SMA-229 | `src/sales0/web/routes/zer0_auth.py` (`zer0_start`: add `"prompt": "select_account"` to `params`; nothing else, and no other Zer0 call gets `prompt`), `tests/integration/web/test_zer0_login.py` (assert the parameter), `tests/support/fake_zer0.py` (only if needed, e.g. to record or check `prompt`; its `authorize` must keep accepting a URL without it), `tests/e2e/test_phase2_journey.py` and `tests/e2e/test_offerings_merge_journey.py` (only if they break) | no |
+
+**Dependencies:** none between slices. S1 touches no auth code and S2 touches no template or CRM service. SMA-170's MIME building is unchanged. S1 only makes sure outreach bodies reach `build_message` with their newlines (they already do: `outreach/message.html` uses a `<textarea>` and `messages.py` does not collapse the body).
+
+> **Assumed:** a server-side CRLF→LF on the strip-only notes paths is part of S1 even though browsers render CRLF fine, because `ui.md` fixes one stored form (LF) for every free-form field. A small private helper per file, or the existing `.replace("\r\n", "\n").strip()` idiom from `services/crm/notes.py`, is enough. No shared helper module is added.
+> **Assumed:** the one-line follow-up "What to do next" (`next_text`, max 300), custom discard reasons, the suppression note, the tracked-person note and group *Details* are short one-line fields and stay `<input>`.
+
+**Gate (run each line separately, from `/Users/sai/workspace/code/sales0`; real keys from `.env`; the default `addopts` already deselects `eval`):**
+
+```bash
+uv sync
+uv run alembic upgrade head
+uv run alembic current                 # must print: q42_li_connections_5d9a3f61 (head)  (unchanged: no migration this round)
+uv run pytest tests/unit -q -n 8
+uv run pytest tests/integration -q -n 8
+uv run pytest tests/e2e -q             # live server + headless Chromium
+```
+
+Per-slice fast loops (a slice is done when its own command is green *and* the three suite lines above are green):
+- S1 `uv run pytest tests/integration/web/test_free_text_line_breaks.py tests/integration/web/test_followup_section.py tests/integration/crm -q` and `uv run pytest tests/e2e/test_followup_line_breaks.py -q`
+- S2 `uv run pytest tests/integration/web/test_zer0_login.py tests/integration/web/test_auth.py -q`
+
+What the tests assert:
+- **S1 integration** (`test_free_text_line_breaks.py`): POST a New follow-up whose "What happened" is `"Line one\r\nLine two\r\n\r\nSecond paragraph"`. The stored `follow_up_notes.notes` is `"Line one\nLine two\n\nSecond paragraph"`, and the company page HTML contains that exact text (autoescaped, no `<br>`) inside an element whose class list has `pre-wrap`. The same round trip covers a review note (`/followups/{id}/add-review` and `followups.review`, inner double spaces and newlines kept), a pipeline / timeline note, meeting notes, company notes and contact notes. A one-line `next_text` with a newline is still saved as one line.
+- **S1 e2e** (`test_followup_line_breaks.py`): in headless Chromium on the company page, open **+ New follow-up**, fill "What happened" with three lines (one blank), save. The History entry's computed `white-space` is `pre-wrap`, its `innerText` equals the typed text, and its rendered height is greater than one line's height.
+- **S2** (`test_zer0_login.py`): `GET /auth/zer0/start` answers 303, and `parse_qs(urlsplit(location).query)["prompt"] == ["select_account"]`. The other parameters are unchanged, and the full fake-Zer0 callback round trip still signs in. No other request to the fake Zer0 (token, JWKS, discovery) carries `prompt`.
+
+**How the user tests it (handoff seed):** start `uv run python -m sales0` and sign in.
+
+1. **S1 (SMA-230).** Open a company (**Pipeline** → a company). Press **+ New follow-up** and paste a few paragraphs into **What happened**, for example a WhatsApp chat or an e-mail with a signature. Save. In **History** the entry shows the same lines and blank lines as you pasted, and long lines wrap inside the card. Do the same with **Add review** on a follow-up in review, a note on the timeline, meeting notes, the company's notes and a person's notes. Reload each page: the breaks are still there. Draft an outreach e-mail with paragraphs. The draft page shows them, and the sent e-mail still flows as paragraphs (SMA-170). The "What to do next" box is still a single line.
+2. **S2 (SMA-229).** Log out, then press **Sign in with Google**. The address Zer0 receives contains `prompt=select_account` (check it in the browser's address bar or Network tab). Until Zer0 ships its side, sign-in works exactly as before. After Zer0 honours `prompt`, Google shows its account chooser every time, even when the browser is already signed in to one Google account.
+
+No surface this round is a stub.

@@ -249,7 +249,7 @@ def add_review(db: Session, follow_up_id: int, notes: str, *, actor: Actor = TEA
         raise DomainError("followup_invalid", "This follow-up is not waiting for a review.", 409)
     if actor.member_id is None or actor.member_id != f.reviewer_member_id:
         raise DomainError("forbidden", "Only the reviewer can add the review.", 403)
-    text = (notes or "").strip()
+    text = (notes or "").replace("\r\n", "\n").strip()  # SMA-230: keep line breaks
     if not text:
         raise _invalid("Write your review notes.")
     stamp = now_or(now)

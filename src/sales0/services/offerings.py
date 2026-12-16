@@ -35,7 +35,8 @@ INVALID_MESSAGE = "Offering name (1–80) and group (1–60) are required."
 def _validate(data: OfferingInput) -> OfferingInput:
     name = (data.name or "").strip()
     group = (data.group_name or "").strip()
-    desc = (data.description or "").strip()
+    # SMA-230: CRLF / lone CR -> LF before the 500 limit (a browser sends each break as CRLF), inner breaks kept
+    desc = (data.description or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not (1 <= len(name) <= 80) or not (1 <= len(group) <= 60) or len(desc) > 500:
         raise DomainError("offering_invalid", INVALID_MESSAGE, 400)
     return OfferingInput(name=name, group_name=group, description=desc)

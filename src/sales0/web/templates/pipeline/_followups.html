@@ -73,7 +73,7 @@
             <div class="fs-title">{% if r.in_review %}<span class="tag tag--wait">Review</span> {% endif %}{{ r.text }}</div>
             <div class="fs-meta">{{ r.due_on.strftime("%d %b") }}{% if r.contact_name %} · With {{ r.contact_name }}{% endif %} ·
               {% if r.in_review %}{{ r.reviewer_name }} to review · from {{ r.owner_name or "nobody yet" }}{% elif r.owner_id == fs.me and fs.me %}Yours{% elif r.owner_name %}Assigned to {{ r.owner_name }}{% else %}Not assigned{% endif %}</div>
-            {% if r.review_note %}<div class="fs-rnote">Review from {{ r.reviewed_by }}: {{ r.review_note }}</div>{% endif %}
+            {% if r.review_note %}<div class="fs-rnote pre-wrap">Review from {{ r.reviewed_by }}: {{ r.review_note }}</div>{% endif %}
           </div>
           {% if fs.can_act %}
           <div class="fs-acts">
@@ -150,7 +150,7 @@
           <span class="fs-d">{{ e.happened_on.strftime("%d %b") }}</span>
           <div><div class="fs-top">{% if e.person %}<span class="fs-who">{{ e.person }}</span>{% endif %}
               {% for m in e.medium_labels %}<span class="tag tag--{{ e.mediums[loop.index0] }}">{{ m }}</span>{% endfor %}</div>
-            <div>{{ e.note }}</div>
+            <div class="pre-wrap">{{ e.note }}</div>
             <div class="fs-meta">{% if e.finished %}Finished task: {{ e.finished }} · {% endif %}by {{ e.by }}</div></div>
         </div>
       {% else %}

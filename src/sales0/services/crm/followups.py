@@ -455,7 +455,7 @@ def request_review(db: Session, follow_up_id: int, reviewer_member_id: int, requ
     or gives the go-ahead. ``request`` says what to review."""
     f = _open(db, follow_up_id)
     _check_member(db, reviewer_member_id)
-    text = " ".join((request or "").split())
+    text = (request or "").replace("\r\n", "\n").strip()  # SMA-230: keep line breaks
     if not text:
         raise DomainError("followup_invalid", "Say what to review (the message, the information needed, or what to approve).", 400)
     f.review_status, f.reviewer_member_id, f.review_request = "requested", reviewer_member_id, text[:1000]
@@ -475,7 +475,7 @@ def review(db: Session, follow_up_id: int, decision: str, note: str, *, actor: A
         raise DomainError("followup_invalid", "No review was asked for on this follow-up.", 409)
     if decision not in ("approve", "changes"):
         raise DomainError("followup_invalid", "Approve it, or send it back with what to change.", 400)
-    text = " ".join((note or "").split())
+    text = (note or "").replace("\r\n", "\n").strip()  # SMA-230: keep line breaks
     if decision == "changes" and not text:
         raise DomainError("followup_invalid", "Say what should change.", 400)
     stamp = now_or(now)

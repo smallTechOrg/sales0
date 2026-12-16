@@ -29,9 +29,10 @@ def test_migration_seeds_the_built_in_rules_as_version_1(db: Session) -> None:
 
 def test_every_change_writes_a_new_snapshot_and_the_prompt_follows(db: Session) -> None:
     added = criteria.create_rule(db, "exclude", "  A college asking for   free guest lectures.  ")
-    assert added.text == "A college asking for free guest lectures." and added.source == "team"
+    # SMA-230: stored as typed (outside trimmed, inside kept); the prompt gets it as one tidy line
+    assert added.text == "A college asking for   free guest lectures." and added.source == "team"
     assert criteria.current_version(db) == 2
-    assert criteria.active_set(db).exclude[-1] == added.text
+    assert criteria.active_set(db).exclude[-1] == "A college asking for free guest lectures."
 
     first_include = criteria.list_rules(db)[0]
     criteria.set_active(db, first_include.id, False)
@@ -40,7 +41,7 @@ def test_every_change_writes_a_new_snapshot_and_the_prompt_follows(db: Session) 
     assert criteria.current_version(db) == 3
 
     criteria.move(db, added.id, "up")
-    assert criteria.active_set(db).exclude[-2] == added.text and criteria.current_version(db) == 4
+    assert criteria.active_set(db).exclude[-2] == "A college asking for free guest lectures." and criteria.current_version(db) == 4
     criteria.update_rule(db, added.id, text="A college asking for free guest lectures or student workshops.")
     criteria.update_rule(db, added.id, kind="include")
     assert criteria.active_set(db).include[-1].startswith("A college") and criteria.current_version(db) == 6

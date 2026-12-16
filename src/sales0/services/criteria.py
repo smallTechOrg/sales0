@@ -116,7 +116,8 @@ def _criterion(row: TriageCriterion, offerings: dict[int, Offering]) -> Criterio
     o = offerings.get(row.offering_id) if row.offering_id else None
     if o is not None and not o.active:
         return None
-    return Criterion(row.kind, row.text, o.name if o else None)  # type: ignore[arg-type]
+    # SMA-230: the rule is stored with its line breaks; the prompt lists rules one per numbered line, so it gets one line.
+    return Criterion(row.kind, " ".join(row.text.split()), o.name if o else None)  # type: ignore[arg-type]
 
 
 def _ordered(db: Session, *, active_only: bool = False) -> list[TriageCriterion]:
@@ -157,9 +158,16 @@ def history(db: Session, limit: int = 10) -> list[CriteriaVersionView]:
 
 
 # ---------------------------------------------------------------------------- writes
+def _key(text: str) -> str:
+    """How two rules are compared: case and whitespace (spaces, line breaks) do not count."""
+    return " ".join(text.split()).casefold()
+
+
 def _clean(text: str | None) -> str:
-    value = " ".join((text or "").split())
-    if len(value) < MIN_RULE_CHARS:
+    """SMA-230: a rule keeps its line breaks - CRLF becomes LF and the outside is trimmed. Too short is judged on
+    the words; too long on the stored text (the column is VARCHAR(1000))."""
+    value = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if len(" ".join(value.split())) < MIN_RULE_CHARS:
         raise DomainError("criterion_invalid", f"Write the rule in a few words (at least {MIN_RULE_CHARS} characters).", 400)
     if len(value) > MAX_RULE_CHARS:
         raise DomainError("criterion_invalid", f"A rule can be at most {MAX_RULE_CHARS} characters.", 400)
@@ -195,7 +203,7 @@ def dedupe_offering_rules(db: Session, offering_id: int) -> int:
     rows = db.scalars(select(TriageCriterion).where(TriageCriterion.offering_id == offering_id)).all()
     groups: dict[tuple[str, str], list[TriageCriterion]] = {}
     for row in rows:
-        groups.setdefault((row.kind, " ".join(row.text.split()).casefold()), []).append(row)
+        groups.setdefault((row.kind, _key(row.text)), []).append(row)
     dropped = 0
     for same in groups.values():
         same.sort(key=lambda r: (not r.active, r.id))
@@ -216,7 +224,7 @@ def _get(db: Session, criterion_id: int) -> TriageCriterion:
 
 def _same_text(db: Session, kind: str, text: str, exclude_id: int | None = None, offering_id: int | None = None) -> TriageCriterion | None:
     for row in db.scalars(select(TriageCriterion).where(TriageCriterion.kind == kind)).all():
-        if row.id != exclude_id and row.offering_id == offering_id and row.text.casefold() == text.casefold():
+        if row.id != exclude_id and row.offering_id == offering_id and _key(row.text) == _key(text):
             return row
     return None
 
