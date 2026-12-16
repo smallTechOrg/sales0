@@ -51,3 +51,13 @@ Every person logs in with their own email and password. **Team members ARE the u
 `SALES0_ZER0_*` settings). The signed-in person maps to the team member with the same e-mail (linked by Zer0
 `tenant` + `sub`, created on first sign-in), so per-member data such as the Gmail connection is unchanged. Zer0 `admin`
 = admin, `editor`/`viewer` = member; a viewer session is read-only. See `docs/zer0-identity.md`.
+
+**Choose the Google account (SMA-229).** Every press of **Sign in with Google** sends `prompt=select_account` with the
+authorize request, so Google shows its account chooser even when the browser is already signed in to one Google
+account. Until Zer0 honours `prompt` it ignores the parameter and sign-in works as before. Only the browser login
+sends it.
+
+- [ ] `GET /auth/zer0/start` answers 303 to Zer0's authorize endpoint, and the `Location` query has exactly one
+  `prompt` parameter equal to `select_account`, alongside the unchanged `response_type`, `client_id`, `redirect_uri`,
+  `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method` and `tenant`. The callback round trip still
+  signs the person in.

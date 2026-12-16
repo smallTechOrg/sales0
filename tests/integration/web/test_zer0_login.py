@@ -128,6 +128,32 @@ def test_full_sign_in_creates_own_session(make_client, fake: FakeZer0) -> None: 
     assert c.get("/inbox").status_code == 303
 
 
+def test_start_asks_zer0_for_googles_account_chooser(make_client, fake: FakeZer0) -> None:  # noqa: ANN001
+    """SMA-229: every Sign in with Google sends prompt=select_account; nothing else in the request changes."""
+    c = make_client()
+    location = start(c, "/pipeline")
+    raw = parse_qs(urlsplit(location).query)
+    assert raw["prompt"] == ["select_account"]  # exactly one, with exactly this value
+    assert set(raw) == {
+        "response_type", "client_id", "redirect_uri", "scope", "state", "nonce", "code_challenge",
+        "code_challenge_method", "tenant", "prompt",
+    }
+    assert all(len(v) == 1 for v in raw.values())
+    q = {k: v[0] for k, v in raw.items()}
+    assert (q["response_type"], q["client_id"], q["scope"]) == ("code", CLIENT_ID, "openid email profile")
+    assert q["redirect_uri"] == "http://testserver/auth/zer0/callback" and q["tenant"] == TENANT
+    assert q["code_challenge_method"] == "S256" and len(q["code_challenge"]) == 43 and q["state"] != q["nonce"]
+    # the full round trip still signs the person in
+    r = c.get(fake.authorize(location, roles=["editor"]))
+    assert r.status_code == 303 and r.headers["location"] == "/pipeline"
+    assert "sales0_session=" in r.headers["set-cookie"]
+    assert c.get("/inbox").status_code == 200
+    # only the browser authorize request carries prompt: not the code exchange (token endpoint)
+    assert fake.token_requests and all("prompt" not in req["form"] for req in fake.token_requests)
+    # a later press asks again (every sign-in, not only the first)
+    assert parse_qs(urlsplit(start(c)).query)["prompt"] == ["select_account"]
+
+
 def test_second_sign_in_reuses_the_member(make_client, fake: FakeZer0) -> None:  # noqa: ANN001
     c = make_client()
     sign_in(c, fake)

@@ -115,6 +115,8 @@ def zer0_start(request: Request, next: str | None = None) -> Response:
         "code_challenge": code_challenge(verifier),
         "code_challenge_method": "S256",
         "tenant": settings.zer0_tenant or "",
+        # SMA-229: ask Zer0 for Google's account chooser on every sign-in (ignored until Zer0 honours it).
+        "prompt": "select_account",
     }
     try:
         location = zer0.get_client(settings).authorize_url(params)
