@@ -2,7 +2,7 @@
 <li id="offering-{{ offering.id }}" data-active="{{ 'true' if offering.active else 'false' }}">
   <div class="item-list__main">
     <strong>{{ offering.name }}{% if not offering.active %} <span class="badge">Inactive</span>{% endif %}</strong>
-    <span class="muted">{{ offering.description or "No description" }}</span>
+    <span class="muted pre-wrap">{{ offering.description or "No description" }}</span>
   </div>
   <button class="switch" type="button" role="switch" aria-checked="{{ 'true' if offering.active else 'false' }}"
           aria-label="Use '{{ offering.name }}' for matching and keyword searches"

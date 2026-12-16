@@ -152,6 +152,8 @@ def move_stage(
     if value_estimate is not None and value_estimate != ld.value_estimate:
         ld.value_estimate = value_estimate
         edited.append("value_estimate")
+    if outcome_note is not None:  # SMA-230: CRLF / lone CR -> LF before the length clip, line breaks kept
+        outcome_note = outcome_note.replace("\r\n", "\n").replace("\r", "\n")
     note = clip(outcome_note, 500)
     if note is not None and note != ld.outcome_note:
         ld.outcome_note = note

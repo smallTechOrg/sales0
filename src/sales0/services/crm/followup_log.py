@@ -55,10 +55,15 @@ class _Structured(BaseModel):
         text = str(v or "").strip().lower()
         return text if text in HOWS else "other"
 
-    @field_validator("date", "contact", "notes", "remind_on", "remind_note", mode="before")
+    @field_validator("date", "contact", "remind_on", "remind_note", mode="before")
     @classmethod
     def _text(cls, v: Any) -> Any:
         return "" if v is None else " ".join(str(v).split())
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def _notes(cls, v: Any) -> Any:  # SMA-230: the notes keep their line breaks (CRLF -> LF, outer trim only)
+        return "" if v is None else str(v).replace("\r\n", "\n").strip()
 
 
 def tool_schema() -> dict[str, Any]:

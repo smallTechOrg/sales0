@@ -89,13 +89,18 @@ def create_legacy(
     c = Client(
         name=clean, company_id=comp.id if comp else None, status="legacy",
         source="legacy_import" if actor.label == "import" else "manual", started_on=started_on,
-        notes=(notes or "").strip() or None, actor=actor.label[:80], actor_member_id=actor.member_id, created_at=stamp, updated_at=stamp,
+        notes=_lf(notes) or None, actor=actor.label[:80], actor_member_id=actor.member_id, created_at=stamp, updated_at=stamp,
     )
     db.add(c)
     db.flush()
     timeline.add_event(db, subject_type="client", subject_id=c.id, kind="client_created", body=f"Legacy customer added: {c.name}",
                        data={"status": "legacy"}, actor=actor, occurred_at=stamp, company_id=c.company_id)
     return view_of(c)
+
+
+def _lf(text: str | None) -> str:
+    """SMA-230: free-form notes keep their line breaks - CRLF / lone CR become LF, only the outside is trimmed."""
+    return (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
 def get_client(db: Session, client_id: int) -> ClientDetail:
@@ -129,8 +134,8 @@ def update_client(
         if new != c.name:
             c.name = new
             changed.append("name")
-    if notes is not UNSET and ((notes or "").strip() or None) != c.notes:
-        c.notes = (notes or "").strip() or None
+    if notes is not UNSET and (_lf(notes) or None) != c.notes:
+        c.notes = _lf(notes) or None
         changed.append("notes")
     if status is not UNSET:
         if status not in ("active", "legacy"):

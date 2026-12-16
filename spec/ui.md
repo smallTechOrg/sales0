@@ -2,6 +2,16 @@
 
 The UI bar is `ui-ux.md`. Every view designs its empty, loading, error and populated states. Body text is 16px, contrast meets WCAG AA, every control is keyboard-reachable with a visible focus, and markup is semantic. Each value appears once on screen.
 
+## Free-form text keeps its line breaks (SMA-230, every screen)
+
+Text typed or pasted into a free-form field keeps its line and paragraph breaks, from input to save to display.
+
+- **Which fields.** Follow-up notes ("What happened", Done notes, review notes and requests), notes on companies, people, enquiries, leads, prospects, clients, competitors and groups, timeline and pipeline notes, meeting notes and transcripts, the lead outcome note, the company summary, outreach drafts and template bodies, offering descriptions, criteria rules, and any similar multi-line field added later.
+- **Input.** These fields are `<textarea>`, never a one-line `<input>`. Short one-line fields stay single-line: names, titles, subjects, URLs, keywords, "What to do next" (`next_text`), custom discard reasons, the suppression and tracked-person notes, and group details.
+- **Server.** On save the server only turns CRLF into LF and trims outer whitespace. It never collapses inner whitespace in these fields (no `" ".join(x.split())`, no `\s+` → space).
+- **Display.** Saved text is rendered with the shared `.pre-wrap` class (`white-space: pre-wrap; overflow-wrap: break-word`), or an existing class with the same `white-space: pre-wrap` (`.timeline__text`, `.notes-item__body`, `.mail-body`, `.enquiry__raw-text`). Autoescape stays on: no `|safe`, and no filter that turns newlines into `<br>` markup.
+- **Not changed.** Sent e-mail is still built by the SMA-170 MIME rules (`capabilities/email-outreach.md`). The only requirement here is that the newlines reach it intact. Short previews that clip text to one line (cards, digests, AI prompts, MCP summaries) may still flatten it.
+
 ## Shell (every page)
 
 - **Header**: the "sales0" wordmark, then the primary nav, then on the right the **status light** and the **cost badge**.

@@ -65,7 +65,9 @@ class OfferingInput(_View):
     def _strip(cls, value: object) -> object:
         if value is None:
             return ""
-        return value.strip() if isinstance(value, str) else value
+        if isinstance(value, str):  # SMA-230: CRLF / lone CR -> LF (only the description can hold breaks)
+            return value.replace("\r\n", "\n").replace("\r", "\n").strip()
+        return value
 
 
 class SessionStatusView(_View):

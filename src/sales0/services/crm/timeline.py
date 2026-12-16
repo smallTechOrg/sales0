@@ -147,7 +147,7 @@ def _item(row: TimelineEvent) -> TimelineItemView:
 def add_note(
     db: Session, *, subject_type: str, subject_id: int, body: str, actor: Actor, now: datetime | None = None
 ) -> TimelineItemView:
-    text = (body or "").strip()
+    text = (body or "").replace("\r\n", "\n").strip()  # SMA-230: keep the line breaks, Windows line ends become LF
     if not 1 <= len(text) <= 4000:
         raise DomainError("note_invalid", "A note is 1-4000 characters.", 400)
     if subject_type not in TIMELINE_SUBJECTS:

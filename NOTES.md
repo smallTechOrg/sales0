@@ -392,3 +392,9 @@ SMA-134 / 139 / 166 / 170 / 172 as five parallel slices in ONE working tree (dis
 - `outreach_status` has `truncated` per bucket and overall but no grand `total`: the buckets overlap (replied is also sent).
 - Dropped `team_members.password_hash` / `password_set_at` (plain DROP COLUMN, no rebuild). `must_reset` and the `password_tokens` table are still there unused (out of scope for this change).
 - Dropped (owner approved, 2026-12-10) the `password_tokens` table and `team_members.must_reset` in q38: the last password-login leftovers.
+
+## SMA-229 / SMA-230 round (sai/sma-229-230-round, no migration)
+Harness friction only:
+- The boot smoke refuses to start from this checkout: the local `.env` has no `SALES0_LLM_API_KEY` (`startup_refused`). An auditor reported it as BLOCKED. The orchestrator booted with a dummy key in the process environment (no LLM call happens at boot): `/health` ok. The LLM e2e journeys fail on main for the same reason.
+- The baseline and branch suites ran in the main checkout one after the other. Generators were held until the e2e baseline finished, so the baseline saw no half-written files. e2e takes ~5.5 min and integration ~4-10 min (slower while another agent runs tests).
+- The S1 generator found gaps in files it did not own (timeline, criteria, outreach templates). The auditor then found three more (client notes, lead outcome note, offering description). Each set was closed by a small follow-up generator. A slice table drawn from a grep of templates misses service-side normalisation; for a "fix every field" issue, grep the services too when carving slices.

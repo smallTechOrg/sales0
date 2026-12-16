@@ -39,7 +39,8 @@ _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 def _clean(field: str, value: str | None) -> str | None:
     label, limit = TEXT_FIELDS[field]
-    text = (value or "").strip() if field == "notes" else " ".join((value or "").split())
+    # SMA-230: notes keep their line breaks (CRLF -> LF, outer trim); the one-line fields are collapsed
+    text = (value or "").replace("\r\n", "\n").strip() if field == "notes" else " ".join((value or "").split())
     if not text:
         return None
     if len(text) > limit:

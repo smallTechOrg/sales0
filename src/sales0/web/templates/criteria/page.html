@@ -19,7 +19,7 @@
             {% if r.active %}{% set ns.n = ns.n + 1 %}{% endif %}
             <tr id="criterion-{{ r.id }}" data-active="{{ 1 if r.active else 0 }}" data-kind="{{ r.kind }}">
               <td class="num">{{ ns.n if r.active else "–" }}</td>
-              <td>{{ r.text }}</td>
+              <td class="pre-wrap">{{ r.text }}</td>
               <td data-offering="{{ r.offering_id or '' }}">{% if r.offering_name %}<span class="chip">{{ r.offering_name }}</span>{% if not r.offering_active %} <span class="badge" title="The offering is off, so this rule is not used">offering off</span>{% endif %}{% else %}<span class="muted">Every post</span>{% endif %}</td>
               <td>{% if r.source == "seed" %}<span class="chip">Built-in</span>{% elif r.source == "discard" %}<span class="chip">From a discard</span>{% else %}<span class="chip">Team</span>{% endif %}
                 <div class="muted">{{ ago_text(r.updated_at) }}</div></td>

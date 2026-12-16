@@ -110,6 +110,11 @@ def validate_template(name: str, subject: str, body: str) -> list[str]:
     return problems
 
 
+def _body(body: str) -> str:
+    """SMA-230: the body keeps its line breaks; Windows line ends become LF and the outside is trimmed."""
+    return body.replace("\r\n", "\n").strip()
+
+
 def _check(name: str, subject: str, body: str) -> None:
     problems = validate_template(name, subject, body)
     if problems:
@@ -123,7 +128,7 @@ def create_template(
     _check(name, subject, body)
     stamp = now_or(now)
     row = MessageTemplate(
-        offering_id=offering_id, name=name, subject=subject, body=body.strip(), active=True,
+        offering_id=offering_id, name=name, subject=subject, body=_body(body), active=True,
         created_at=stamp, updated_at=stamp,
     )  # fmt: skip
     db.add(row)
@@ -151,7 +156,7 @@ def update_template(
     row = get_template(db, template_id)
     name, subject = " ".join(name.split()), subject.strip()
     _check(name, subject, body)
-    row.name, row.subject, row.body, row.offering_id = name, subject, body.strip(), offering_id
+    row.name, row.subject, row.body, row.offering_id = name, subject, _body(body), offering_id
     row.updated_at = now_or(now)
     db.flush()
     return row

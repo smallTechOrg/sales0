@@ -7,14 +7,14 @@
           <span class="muted">{% if group.help %}{{ group.help }} · {% endif %}keywords: scanned <span class="mono">{{ group.scanned }}</span> · relevant <span class="mono">{{ group.relevant }}</span> · accepted <span class="mono">{{ group.accepted }}</span></span></div>
         {% if group.offering %}{% set o = group.offering %}{% set os = group.offering_stat %}{% set rules = rules_by_offering.get(o.id, []) %}
         <div class="card__body stack stack--tight offering-card" id="offering-card-{{ o.id }}" data-offering-id="{{ o.id }}">
-          <p class="muted">{{ o.description or "No description - the AI matches enquiries to offerings by this text, so write one." }}</p>
+          <p class="muted pre-wrap">{{ o.description or "No description - the AI matches enquiries to offerings by this text, so write one." }}</p>
           <p class="offering-results">Enquiries matched <span class="mono">{{ os.matched }}</span> · accepted <span class="mono">{{ os.accepted }}</span> · contacted <span class="mono">{{ os.contacted }}</span> · leads <span class="mono">{{ os.leads }}</span> · won <span class="mono">{{ os.won }}</span></p>
           {% set dc = discards.get(o.id) %}
           <p class="offering-discards" id="offering-discards-{{ o.id }}">Discarded: {% if dc and dc.total %}team <span class="mono">{{ dc.team }}</span> · automatic <span class="mono">{{ dc.system }}</span> · skipped by AI <span class="mono">{{ dc.ai }}</span>{% if dc.top_reasons %} · top reasons: {% for label, n in dc.top_reasons %}"{{ label }}" ({{ n }}){% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
             · <a href="/criteria?offering={{ o.id }}#discard-reasons">see all</a>{% else %}<span class="muted">nothing yet</span>{% endif %}</p>
           <details class="inline-edit"><summary>Criteria for this offering ({{ rules|selectattr("active")|list|length }} active)</summary>
             <ul class="item-list" id="offering-rules-{{ o.id }}">
-              {% for r in rules %}<li data-active="{{ 'true' if r.active else 'false' }}"><span class="badge">{{ "Include" if r.kind == "include" else "Exclude" }}</span> {{ r.text }}
+              {% for r in rules %}<li data-active="{{ 'true' if r.active else 'false' }}"><span class="badge">{{ "Include" if r.kind == "include" else "Exclude" }}</span> <span class="pre-wrap">{{ r.text }}</span>
                 <button class="btn btn--sm btn--ghost" type="button" hx-post="/keywords/criteria/{{ r.id }}/active" hx-swap="none" hx-vals='{"active": "{{ 'false' if r.active else 'true' }}", "back": "{{ back }}"}'>{{ "Disable" if r.active else "Enable" }}</button></li>
               {% else %}<li class="muted">No rules of its own - the general criteria apply.</li>{% endfor %}
             </ul>
