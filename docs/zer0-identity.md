@@ -56,7 +56,10 @@ A refusal is a tool result with `isError: true` and the reason as text, never a 
 2. `GET /auth/zer0/start?next=...` creates `state`, `nonce` and a PKCE verifier, keeps them for 10 minutes in an
    encrypted, HttpOnly, SameSite=Lax cookie bound to this browser, and redirects to Zer0's `authorization_endpoint` with
    `response_type=code`, `client_id`, `redirect_uri`, `scope=openid email profile`, `state`, `nonce`,
-   `code_challenge` (S256) and `tenant`.
+   `code_challenge` (S256), `tenant` and `prompt=select_account` (SMA-229). `prompt=select_account` asks Zer0 to make
+   Google show its account chooser at every sign-in, so a person with several Google accounts picks one instead of being
+   signed in silently with the last one used. Zer0 ignores parameters it does not know, so sales0 can send it before
+   Zer0 honours it. Only this browser login sends `prompt`. MCP and other server-to-Zer0 calls do not.
 3. `GET /auth/zer0/callback` checks `state`, posts the code to the `token_endpoint` (client_secret_basic,
    `code_verifier`, the same `redirect_uri`), verifies the ID token (above, plus `nonce`), maps the person to a team
    member and starts sales0's own session (`sales0_session`, `SALES0_SESSION_DAYS`). Logout ends only that session.
