@@ -129,7 +129,7 @@ Conventions are the Phase 1 ones: forms are `application/x-www-form-urlencoded` 
 |---|---|---|---|
 | GET | `/login` | `next` (query) | login page: only **Sign in with Google** (`#zer0-signin`, links to `/auth/zer0/start?next=...`); 303 `/app` in open mode; 303 to `next` when already logged in. There is no `POST /login` (405) |
 | POST | `/logout` | - | deletes the server-side session, clears the cookie, 303 `/login` |
-| GET | `/auth/zer0/start` | `next` (query) | the only login (404 in local open mode): state/nonce/PKCE in an encrypted cookie, 303 to Zer0's authorize endpoint (`docs/zer0-identity.md`) |
+| GET | `/auth/zer0/start` | `next` (query) | the only login (404 in local open mode): state/nonce/PKCE in an encrypted cookie, 303 to Zer0's authorize endpoint (`docs/zer0-identity.md`) with `prompt=select_account`, so Google always shows its account chooser (SMA-229) |
 | GET | `/auth/zer0/callback` | `code`, `state` (or `error`) | checks state, exchanges the code, verifies the ID token (nonce, tenant, roles), maps to a member by e-mail (created on first sign-in), starts the session, 303 `next`; failures re-render the login page (400 state/nonce/token, 403 no role / other tenant / deactivated, 409 e-mail linked to another Zer0 user, 502 code exchange) |
 | GET | `/account` | - | My account (name, role; sign-in and role come from Zer0) |
 | GET | `/users` | - | **admin only** (403 otherwise; in open mode the acting member must be admin). Members table, add form |
