@@ -198,3 +198,29 @@ def test_changed_secret_key_makes_the_token_unreadable(monkeypatch: pytest.Monke
     with session_scope() as db:
         with pytest.raises(GmailAuthError):
             connections.load_token(db, mid)
+
+
+def test_through_zer0_every_member_is_connected_and_borrows_their_own_mailbox(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sales0.integrations.gmail.client import RealGmailClient
+    from sales0.integrations.gmail.zer0 import Zer0TokenProvider
+
+    monkeypatch.setenv("SALES0_GOOGLE_VIA_ZER0", "true")
+    monkeypatch.setenv("SALES0_ZER0_ISSUER", "https://zer0.example")
+    monkeypatch.setenv("SALES0_ZER0_TENANT", "smalltech")
+    monkeypatch.setenv("SALES0_ZER0_CLIENT_ID", "sales0")
+    monkeypatch.setenv("SALES0_ZER0_CLIENT_SECRET", "s3cret")
+    reset_settings()
+    ann = _ann()
+
+    with session_scope() as db:
+        view = connections.connection_status(db, ann)
+    assert (view.status, view.via_zer0, view.email, view.usable) == ("connected", True, "ann@team.example", True)
+
+    client = connections.client_for_member(ann, http=httpx.Client())
+    assert isinstance(client, RealGmailClient)
+    assert isinstance(client.tokens, Zer0TokenProvider)
+    assert client.tokens.email == "ann@team.example"
+    with session_scope() as db:
+        assert db.execute(select(GmailConnection)).first() is None  # nothing stored in sales0

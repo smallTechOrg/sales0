@@ -42,6 +42,7 @@ STATUS_LABELS = {
     "disconnected": "Disconnected",
     NOT_CONNECTED: "Not connected",
 }
+VIA_ZER0_LABEL = "Through Zer0"
 
 ClientFactory = Callable[[int, "httpx.Client | None"], GmailClient]
 _factory: ClientFactory | None = None
@@ -65,6 +66,7 @@ class ConnectionView:
     email: str | None
     connected_at: datetime | None
     last_error: str | None
+    via_zer0: bool = False
 
     @property
     def usable(self) -> bool:
@@ -93,6 +95,11 @@ def scope_status(scopes: list[str]) -> str:
 
 
 def connection_status(db: Session, member_id: int) -> ConnectionView:
+    if get_settings().google_via_zer0:
+        # Zer0 decides per call (role on sales0, link scopes); a refusal surfaces when the mail is read or sent.
+        member = get_member(db, member_id)
+        return ConnectionView(member_id, "connected", VIA_ZER0_LABEL, normalise_email(member.email), None, None,
+                              via_zer0=True)
     row = _row(db, member_id)
     if row is None:
         return ConnectionView(member_id, NOT_CONNECTED, STATUS_LABELS[NOT_CONNECTED], None, None, None)
@@ -184,6 +191,14 @@ def client_for_member(member_id: int, *, http: httpx.Client | None = None) -> Gm
     member has no usable connection. Tests inject a fake through ``set_client_factory``."""
     if _factory is not None:
         return _factory(member_id, http)
+    settings = get_settings()
+    if settings.google_via_zer0:
+        from sales0.integrations.gmail.zer0 import provider_for
+
+        with session_scope() as db:
+            email = normalise_email(get_member(db, member_id).email)
+        client = http or httpx.Client(timeout=30)
+        return RealGmailClient(provider_for(email, settings, client), client)  # type: ignore[arg-type]
     with session_scope() as db:
         member = get_member(db, member_id)
         view = connection_status(db, member_id)
