@@ -14,7 +14,6 @@ from sqlalchemy import func, select
 from sales0.config import reset_settings
 from sales0.db.engine import session_scope
 from sales0.db.models import MemberSession, TeamMember
-from sales0.integrations.gmail.auth import SCOPES, StoredToken
 from sales0.services.team import accounts, connections
 from sales0.web.app import create_app
 from sales0.web.routes import zer0_auth
@@ -251,20 +250,18 @@ def test_offsite_next_is_dropped(make_client, fake: FakeZer0) -> None:  # noqa: 
 
 
 # ---------------------------------------------------------------------- mapping + Gmail continuity
-def _seed_password_member_with_gmail(email: str) -> int:
-    """A member from the password era (no Zer0 identity yet) with a Gmail connection."""
+def _seed_password_member(email: str) -> int:
+    """A member from the password era (no Zer0 identity yet)."""
     with session_scope() as db:
         m = TeamMember(name="Priya (old)", email=email, role="member", active=True)
         db.add(m)
         db.flush()
-        token = StoredToken("cid", "csecret", "refresh-token-xyz", list(SCOPES), email=email)
-        assert connections.store_token(db, m.id, token).status == "connected"
         return m.id
 
 
 def test_same_email_keeps_member_and_gmail_connection(make_client, fake: FakeZer0) -> None:  # noqa: ANN001
     c = make_client()
-    member_id = _seed_password_member_with_gmail(PRIYA)
+    member_id = _seed_password_member(PRIYA)
     before = member_count()
     assert sign_in(c, fake, email="Priya@smalltech.in").status_code == 303
     assert member_count() == before  # mapped, not duplicated
@@ -273,7 +270,6 @@ def test_same_email_keeps_member_and_gmail_connection(make_client, fake: FakeZer
         assert (m.zer0_sub, m.zer0_tenant, m.name) == ("u_8f3a01", TENANT, "Priya (old)")
         view = connections.connection_status(db, member_id)
         assert view.status == "connected" and view.email == PRIYA
-        assert connections.load_token(db, member_id).refresh_token == "refresh-token-xyz"
         sid_member = db.scalar(select(MemberSession.member_id).where(MemberSession.zer0_role.is_not(None)))
         assert sid_member == member_id  # the session (and so the acting member, Gmail sender) is that person
     team = c.get("/team").text
@@ -297,7 +293,7 @@ def test_deactivated_member_stays_out(make_client, fake: FakeZer0) -> None:  # n
 
 
 def test_old_password_sessions_no_longer_work(make_client, fake: FakeZer0, monkeypatch) -> None:  # noqa: ANN001, ARG001
-    member_id = _seed_password_member_with_gmail(PRIYA)
+    member_id = _seed_password_member(PRIYA)
     c = make_client()
     from sales0.config import get_settings
 
@@ -318,7 +314,7 @@ def test_viewer_can_read_but_not_change(make_client, fake: FakeZer0) -> None:  #
     assert page.status_code == 200 and 'id="read-only-banner"' in page.text
     for path in ("/pipeline", "/companies", "/team"):
         assert c.get(path).status_code == 200, path
-    r = c.post("/team/gmail/connect", headers={"Accept": "application/json"})
+    r = c.post("/team/acting", data={"member_id": "1"}, headers={"Accept": "application/json"})
     assert r.status_code == 403 and r.json()["error"]["code"] == "read_only"
     assert c.post("/logout").status_code == 303  # ending your own session is allowed
 
@@ -326,7 +322,7 @@ def test_viewer_can_read_but_not_change(make_client, fake: FakeZer0) -> None:  #
 def test_editor_is_not_read_only(make_client, fake: FakeZer0) -> None:  # noqa: ANN001
     c = make_client()
     sign_in(c, fake, roles=["editor"])
-    r = c.post("/team/gmail/connect")
+    r = c.post("/team/acting", data={"member_id": "1"})
     assert r.status_code == 303 and r.headers["location"] != "/login"  # reached the route (it answers with a redirect)
 
 

@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from sales0.config import reset_settings
 from sales0.db.engine import reset_engine, session_scope
-from sales0.db.models import AiProviderConfig, GmailConnection, LinkedInAccount, TeamMember
+from sales0.db.models import AiProviderConfig, LinkedInAccount
 from sales0.services.team import crypto
 from sales0.services.team.key_rotation import ENCRYPTED_COLUMNS, reencrypt_all
 
@@ -31,40 +31,32 @@ def _keys(monkeypatch: pytest.MonkeyPatch, current: str, previous: str | None) -
 def _seed(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     """Rows under the OLD key, one already under the NEW key, one garbage value and NULLs."""
     _keys(monkeypatch, OLD, None)
-    old_gmail, old_li, old_ai = crypto.encrypt("gmail-plain"), crypto.encrypt("li-plain"), crypto.encrypt("ai-plain")
+    old_li, old_ai = crypto.encrypt("li-plain"), crypto.encrypt("ai-plain")
     _keys(monkeypatch, NEW, None)
-    new_gmail = crypto.encrypt("gmail-plain-2")
+    new_li = crypto.encrypt("li-plain-2")
     with session_scope() as db:
-        members = [TeamMember(name=f"M{i}", email=f"m{i}@team.example", role="member", active=True) for i in range(4)]
-        db.add_all(members)
-        db.flush()
         db.add_all(
             [
-                GmailConnection(member_id=members[0].id, email="a@x.example", token_encrypted=old_gmail, updated_at=STAMP),
-                GmailConnection(member_id=members[1].id, email="b@x.example", token_encrypted=new_gmail, updated_at=STAMP),
-                GmailConnection(member_id=members[2].id, email="c@x.example", token_encrypted="garbage", updated_at=STAMP),
-                GmailConnection(member_id=members[3].id, email="d@x.example", token_encrypted=None, updated_at=STAMP),
-                LinkedInAccount(label="db", backend="db", session_state=old_li),
-                LinkedInAccount(label="folder", backend="folder", session_state=None),
+                LinkedInAccount(label="a", backend="db", session_state=old_li),
+                LinkedInAccount(label="b", backend="db", session_state=new_li),
+                LinkedInAccount(label="c", backend="db", session_state="garbage"),
+                LinkedInAccount(label="d", backend="folder", session_state=None),
                 AiProviderConfig(id=1, provider="openai", api_key_encrypted=old_ai),
             ]
         )
-    return {"old_gmail": old_gmail, "new_gmail": new_gmail}
+    return {"old_li": old_li, "new_li": new_li}
 
 
 def _values() -> dict[str, list[str | None]]:
     with session_scope() as db:
         return {
-            "gmail": list(db.execute(select(GmailConnection.token_encrypted).order_by(GmailConnection.email)).scalars()),
-            "li": list(db.execute(select(LinkedInAccount.session_state).where(LinkedInAccount.label == "db")).scalars()),
+            "li": list(db.execute(select(LinkedInAccount.session_state).order_by(LinkedInAccount.label)).scalars()),
             "ai": list(db.execute(select(AiProviderConfig.api_key_encrypted)).scalars()),
-            "stamps": [s.replace(tzinfo=UTC) if s.tzinfo is None else s for s in db.execute(select(GmailConnection.updated_at)).scalars()],
         }
 
 
 def test_every_encrypted_column_is_covered() -> None:
     assert {(m.__tablename__, c) for m, c in ENCRYPTED_COLUMNS} == {
-        ("gmail_connections", "token_encrypted"),
         ("ai_provider_config", "api_key_encrypted"),
         ("linkedin_accounts", "session_state"),
     }
@@ -89,20 +81,17 @@ def test_reencrypts_with_the_current_key_and_is_idempotent(
         report = reencrypt_all(db)
     counts = {name: (c.rotated, c.current, c.undecryptable) for name, c in report.columns.items()}
     assert counts == {
-        "gmail_connections.token_encrypted": (1, 1, 1),
         "ai_provider_config.api_key_encrypted": (1, 0, 0),
-        "linkedin_accounts.session_state": (1, 0, 0),
+        "linkedin_accounts.session_state": (1, 1, 1),
     }
     after = _values()
-    assert after["gmail"][1] == seeded["new_gmail"]  # already current: untouched
-    assert after["gmail"][2] == "garbage" and after["gmail"][3] is None  # undecryptable left as-is, NULL skipped
-    assert all(s == STAMP for s in after["stamps"])  # a re-encryption is not an edit
+    assert after["li"][1] == seeded["new_li"]  # already current: untouched
+    assert after["li"][2] == "garbage" and after["li"][3] is None  # undecryptable left as-is, NULL skipped
     for text in (str(r.getMessage()) for r in caplog.records):
-        assert "plain" not in text and seeded["old_gmail"] not in text
+        assert "plain" not in text and seeded["old_li"] not in text
 
     # Without the previous key every rotated value now opens with the new key alone.
     _keys(monkeypatch, NEW, None)
-    assert crypto.decrypt(after["gmail"][0]) == "gmail-plain"
     assert crypto.decrypt(after["li"][0]) == "li-plain"
     assert crypto.decrypt(after["ai"][0]) == "ai-plain"
 
@@ -135,6 +124,5 @@ def test_cli_command(db_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytes
     reset_engine()
     assert main(["rotate-secret-key"]) == 1  # the garbage row is undecryptable
     out = capsys.readouterr()
-    assert "gmail_connections.token_encrypted: rotated=1 already_current=1 undecryptable=1" in out.out
-    assert "linkedin_accounts.session_state: rotated=1" in out.out
+    assert "linkedin_accounts.session_state: rotated=1 already_current=1 undecryptable=1" in out.out
     assert "plain" not in out.out + out.err

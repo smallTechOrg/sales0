@@ -38,7 +38,7 @@ ACCOUNTS = "linkedin_accounts"
 SKIP: dict[str, str] = {
     "team_members": "hosted has its own accounts (references are re-mapped by e-mail)",
     "member_sessions": "login sessions",
-    "gmail_connections": "encrypted Gmail OAuth tokens: each member reconnects on the hosted app",
+    "gmail_connections": "old per-member Gmail tokens (dropped in q43): Gmail now comes from Zer0",
     "reply_poll_state": "per-member Gmail polling cursor",
     "linkedin_session": "legacy LinkedIn session singleton",
     "linkedin_accounts": "cool-down / daily-counter state of THIS machine's login; the hosted account row stays",

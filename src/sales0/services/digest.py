@@ -662,7 +662,7 @@ def create_gmail_draft_to_self(db: Session, digest_id: int, member: TeamMember) 
     if not view.usable:
         raise DomainError(
             "gmail_not_connected",
-            f"Gmail is not ready for {member.name} ({view.label}). Open Team and press Connect my Gmail.",
+            f"Gmail is not ready for {member.name} ({view.label}). Gmail comes through Zer0: check that sales0 is set up to ask Zer0.",
             409,
         )
     digest = view_of(row)
@@ -673,7 +673,7 @@ def create_gmail_draft_to_self(db: Session, digest_id: int, member: TeamMember) 
             raise DomainError(
                 "sender_mismatch",
                 f"This Gmail connection is {profile}, not {member.email} ({member.name}). "
-                "No draft was created - reconnect Gmail with the right account on the Team page.",
+                "No draft was created - Gmail answered as a different account.",
                 409,
             )
         draft_id = client.create_draft(

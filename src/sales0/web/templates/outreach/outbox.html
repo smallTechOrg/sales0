@@ -18,7 +18,7 @@
         <p id="cap-usage" class="{{ 'text-danger' if cap.reached else '' }}"><strong>{{ cap.used }} of {{ cap.cap }}</strong> sent today by {{ acting_member.name }}{% if cap.reached %} - the daily limit is reached, sending resumes tomorrow{% endif %}.</p>
         <p class="muted">Gmail:
           <span class="conn conn--{{ connection.status }}"><span class="conn__dot" aria-hidden="true"></span>{{ connection.label }}</span>
-          {% if connection.status != "connected" %} - <a href="/team">connect it on the Team page</a>{% endif %}
+          {% if connection.status != "connected" %} - Gmail comes through Zer0, which is not set up here{% endif %}
         </p>
       </div>
     </section>

@@ -527,7 +527,6 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_ZER0_CLIENT_ID` | str | unset | This app's OIDC client id at Zer0 (normally `sales0`). Needed for Zer0 sign-in. |
 | `SALES0_ZER0_CLIENT_SECRET` | secret | (secret) | This app's OIDC client secret at Zer0 (Secret Manager `sales0-zer0-client-secret` when hosted). Needed for Zer0 sign-in. |
 | `SALES0_ZER0_TENANT` | str | unset | The Zer0 tenant this deployment serves (e.g. `smalltech`); tokens for any other tenant are refused. |
-| `SALES0_GOOGLE_VIA_ZER0` | bool | `False` | Gmail through Zer0 (SMA-235): each member's mailbox is borrowed from Zer0's Google Workspace access with this app's Zer0 client id and secret; nobody connects Gmail in sales0. Needs the Zer0 agent link `sales0 → google` and an editor role on sales0 for each member in Zer0. |
 | `SALES0_LINKEDIN_SESSION_BACKEND` | folder \| db | `folder` | Where NEW LinkedIn accounts keep their session: `folder` (Chrome profile under the data dir) or `db` (encrypted storage state). |
 | `SALES0_FOLLOWUP_AUTO_SCHEDULE` | bool | `False` | Schedule Follow-up 1, 2 and Final automatically on first contact. `false` (default) = nothing is pre-scheduled: the team logs follow-ups as free text and the reminders it asks for are created from it. |
 | `SALES0_FOLLOWUP_DAYS_1` | int | `3` | Days after the first email before follow-up 1 is due. |

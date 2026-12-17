@@ -54,7 +54,7 @@ def master_secret(settings: Settings | None = None) -> bytes:
         message=(
             "!!! SALES0_SECRET_KEY is not set: generated a development key and saved it to "
             f"{path}. Set SALES0_SECRET_KEY in .env for any real deployment; if this file is lost, "
-            "every member must reconnect Gmail."
+            "encrypted settings (AI keys, LinkedIn sessions) must be entered again."
         ),
     )
     return generated.encode("ascii")

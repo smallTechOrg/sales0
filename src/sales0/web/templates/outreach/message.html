@@ -110,7 +110,7 @@
               <p class="muted">This really sends the email. It cannot be undone and it can only be sent once.</p>
             {% elif is_owner and msg.state == "approved" %}
               <p class="muted" id="send-blocked">Sending is unavailable:
-                {% if connection.status != "connected" %}Gmail is not connected - <a href="/team">connect it</a>.{% elif cap.reached %}today's limit of {{ cap.cap }} emails is reached.{% endif %}</p>
+                {% if connection.status != "connected" %}Gmail is not set up (it comes through Zer0).{% elif cap.reached %}today's limit of {{ cap.cap }} emails is reached.{% endif %}</p>
             {% endif %}
             {% if can_retry_known %}
               <form method="post" action="/outreach/messages/{{ msg.id }}/send" data-busy-submit data-busy-disable>

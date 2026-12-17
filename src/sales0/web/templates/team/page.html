@@ -23,7 +23,6 @@
         <h2 id="members-title">Members</h2>
         <span class="muted">Gmail connection per member</span>
       </div>
-      {% if gmail_hint %}<div class="card__body"><p class="muted" id="gmail-redirect-hint">{{ gmail_hint.text }}</p></div>{% endif %}
       <div class="card__body table-wrap">
         <table class="table">
           <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Gmail</th><th>Actions</th></tr></thead>
@@ -36,25 +35,10 @@
               <td>{{ m.role|capitalize }}</td>
               <td>
                 <span class="conn conn--{{ c.status }}" data-status="{{ c.status }}"><span class="conn__dot" aria-hidden="true"></span>{{ c.label }}</span>
-                {% if c.status == "connected" %}<div class="muted">as {{ c.email }}{% if c.connected_at %} · since {{ c.connected_at|localdt }}{% endif %}</div>{% endif %}
                 {% if c.last_error %}<div class="muted">{{ c.last_error }}</div>{% endif %}
               </td>
               <td>
-                {% if c.via_zer0 %}
-                  <span class="muted">Gmail comes from your Google Workspace through Zer0: nothing to connect.</span>
-                {% elif acting_member and m.id == acting_member.id and m.active %}
-                  <form method="post" action="/team/gmail/connect">
-                    <button class="btn btn--primary btn--sm" type="submit">{% if c.status == "connected" %}Reconnect my Gmail{% else %}Connect my Gmail{% endif %}</button>
-                  </form>
-                {% elif m.active %}
-                  <span class="muted">{{ m.name }} connects their own Gmail when signed in as themselves.</span>
-                {% endif %}
-                {% if not c.via_zer0 and c.status in ("connected", "needs_reauth", "scope_insufficient") and acting_member and (acting_member.id == m.id or acting_member.role == "admin") %}
-                  <form method="post" action="/team/gmail/disconnect" data-q="Disconnect Gmail for {{ m.name }}? They will need to connect again before sending." data-confirm-submit>
-                    <input type="hidden" name="member_id" value="{{ m.id }}">
-                    <button class="btn btn--danger btn--sm" type="submit">Disconnect</button>
-                  </form>
-                {% endif %}
+                {% if loop.first %}<span class="muted">Gmail comes from your Google Workspace through Zer0: nothing to connect.</span>{% endif %}
                 {% if acting_member and acting_member.role == "admin" and m.id != acting_member.id %}
                   <form method="post" action="/team/members/{{ m.id }}/active">
                     <input type="hidden" name="active" value="{{ '0' if m.active else '1' }}">

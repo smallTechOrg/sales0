@@ -34,7 +34,7 @@ def _ago(value: datetime | None) -> str:
 
 
 def _replies(db: Session) -> Check:
-    from sales0.db.models import GmailConnection, OutreachMessage, ReplyPollState, TeamMember
+    from sales0.db.models import OutreachMessage, ReplyPollState, TeamMember
     from sales0.services import replies
 
     s = get_settings()
@@ -50,23 +50,19 @@ def _replies(db: Session) -> Check:
         fix = "Start the laptop worker (`sales0 worker`) - it asks for a reply check every few minutes - or press Check now on Replies."
     details: list[str] = []
     senders = set(db.scalars(select(OutreachMessage.member_id).where(OutreachMessage.state == "sent").distinct()))
-    conns = {c.member_id: c for c in db.scalars(select(GmailConnection))}
     states = {r.member_id: r for r in db.scalars(select(ReplyPollState))}
     for m in db.scalars(select(TeamMember).where(TeamMember.active.is_(True)).order_by(TeamMember.name)):
-        c = conns.get(m.id)
         st = states.get(m.id)
-        if c is None:
-            gmail = "Gmail not connected"
-        else:
-            gmail = f"Gmail {c.status.replace('_', ' ')} ({c.email})"
+        gmail = f"Gmail through Zer0 ({m.email})"
         poll = ""
         if st is not None:
             poll = f"; last check {_ago(st.last_polled_at)}" + (f"; last error: {st.last_error[:120]}" if st.last_error else "")
         sent = "" if m.id in senders else "; has not sent any email yet (nothing to check)"
         details.append(f"{m.name}: {gmail}{poll}{sent}")
-        if m.id in senders and (c is None or c.status != "connected"):
+        if m.id in senders and st is not None and st.last_error:
             state = "warn" if state == "ok" else state
-            fix = fix or f"{m.name} must reconnect Gmail (Team -> Connect Gmail) - only they can grant access."
+            fix = fix or (f"{m.name}'s mailbox could not be read. If the error mentions Zer0, check {m.name}'s role on "
+                          "sales0 and the sales0 -> google link on Zer0's admin pages.")
     return Check("replies", "Replies (Gmail)", state, f"{h.label}. {h.detail}", fix, details)
 
 

@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 from sales0.config import reset_settings
 from sales0.db.engine import get_sessionmaker
 from sales0.db.models import Deck, Offering, OutreachMessage, TeamMember
-from sales0.integrations.gmail.auth import SCOPES, StoredToken
 from sales0.integrations.gmail.client import FakeGmailClient
 from sales0.services.outreach import decks
 from sales0.services.team import connections, members
@@ -48,7 +47,6 @@ def team(db: Session) -> Team:
     db.commit()
     t = Team(ann=ann, bob=bob, admin=admin)
     for m in (ann, bob, admin):
-        connections.store_token(db, m.id, StoredToken("cid", "csecret", REFRESH, list(SCOPES), m.email))
         t.gmail[m.id] = FakeGmailClient(email=m.email)
     db.commit()
     connections.set_client_factory(lambda member_id, http: t.gmail[member_id])

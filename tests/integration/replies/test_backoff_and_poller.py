@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 
 from sales0.config import get_settings, reset_settings
 from sales0.db.models import ReplyPollState
-from sales0.integrations.gmail.auth import SCOPES, StoredToken
 from sales0.integrations.gmail.client import FakeGmailClient
 from sales0.integrations.gmail.errors import GmailAuthError, GmailTransientError
 from sales0.jobs.reply_poller import ReplyPoller
@@ -56,13 +55,13 @@ def minutes(monkeypatch: pytest.MonkeyPatch, n: int) -> None:
 
 
 # ------------------------------------------------------------------ auth failures
-def test_auth_error_flips_the_connection_records_backoff_and_skips_until_due(db: Session, team: Team, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_auth_error_records_backoff_and_skips_until_due(db: Session, team: Team, monkeypatch: pytest.MonkeyPatch) -> None:
     minutes(monkeypatch, 10)
     sent_message(db, team, team.ann, sent_at=T0 - timedelta(hours=1))
     swap(team, team.ann.id, GmailAuthError("token revoked"))
     r = replies.poll_member(team.ann.id, llm=FakeLLMClient([]), now=T0)
     assert r.status == "error" and "credentials" in (r.error or "")
-    assert connections.connection_status(db, team.ann.id).status == "needs_reauth"
+    assert connections.connection_status(db, team.ann.id).status == "connected"  # Zer0 decides on the next try
     st = poll_state(db, team.ann.id)
     assert st.consecutive_failures == 1 and st.next_attempt_at is not None and st.last_error
     assert st.next_attempt_at.replace(tzinfo=UTC) == T0 + timedelta(minutes=20)  # 10 min * 2**1
@@ -71,17 +70,13 @@ def test_auth_error_flips_the_connection_records_backoff_and_skips_until_due(db:
     assert skipped.status == "skipped" and len(team.gmail[team.ann.id].calls) == calls_before
 
 
-def test_after_backoff_a_disconnected_member_is_reported_not_polled_and_reconnecting_recovers(db: Session, team: Team) -> None:
+def test_a_refused_member_is_retried_after_backoff_and_recovers_when_zer0_allows_again(db: Session, team: Team) -> None:
     msg = sent_message(db, team, team.ann, sent_at=T0 - timedelta(hours=1))
     reply(team, team.ann, msg, date=T0 - timedelta(minutes=30))
-    swap(team, team.ann.id, GmailAuthError("revoked"))
+    swap(team, team.ann.id, GmailAuthError("Zer0 did not give Gmail access"))
     replies.poll_member(team.ann.id, llm=FakeLLMClient([HUMAN]), now=T0)
-    later = replies.poll_member(team.ann.id, llm=FakeLLMClient([]), now=T0 + timedelta(hours=1))
-    assert later.status == "skipped" and "reconnect" in (later.error or "").lower()
-    # the member reconnects and the mailbox works again
+    # Zer0 allows again (e.g. an admin gave Ann her role back): the next due poll works.
     swap(team, team.ann.id, None)
-    connections.store_token(db, team.ann.id, StoredToken("cid", "csecret", "1//new", list(SCOPES), team.ann.email))
-    db.commit()
     ok = replies.poll_member(team.ann.id, llm=FakeLLMClient([HUMAN]), now=T0 + timedelta(hours=2))
     assert ok.status == "ok" and ok.new_replies == 1
     st = poll_state(db, team.ann.id)
@@ -314,4 +309,4 @@ def test_an_auth_error_while_listing_is_a_poll_failure(db: Session, team: Team) 
 
     gm.list_threads_with_new_messages = revoked  # type: ignore[method-assign]
     r = replies.poll_member(team.ann.id, llm=FakeLLMClient([]), now=T0 + timedelta(hours=3))
-    assert r.status == "error" and connections.connection_status(db, team.ann.id).status == "needs_reauth"
+    assert r.status == "error" and poll_state(db, team.ann.id).last_error

@@ -146,7 +146,6 @@ HELP: dict[str, str] = {
     "zer0_client_id": "This app's OIDC client id at Zer0 (normally `sales0`). Needed for Zer0 sign-in.",
     "zer0_client_secret": "This app's OIDC client secret at Zer0 (Secret Manager `sales0-zer0-client-secret` when hosted). Needed for Zer0 sign-in.",
     "zer0_tenant": "The Zer0 tenant this deployment serves (e.g. `smalltech`); tokens for any other tenant are refused.",
-    "google_via_zer0": "Gmail through Zer0 (SMA-235): each member's mailbox is borrowed from Zer0's Google Workspace access with this app's Zer0 client id and secret; nobody connects Gmail in sales0. Needs the Zer0 agent link `sales0 → google` and an editor role on sales0 for each member in Zer0.",
     "linkedin_session_backend": "Where NEW LinkedIn accounts keep their session: `folder` (Chrome profile under the data dir) or `db` (encrypted storage state).",
     "worker_reply_check_minutes": "Hosted replies: Cloud Run has no background timer, so the laptop worker asks the hosted app to check every member's Gmail for replies this often (minutes; the hosted app throttles to the same interval). `0` = off (use Replies -> Check now).",
     "followup_auto_schedule": "Schedule Follow-up 1, 2 and Final automatically on first contact. `false` (default) = nothing is pre-scheduled: the team logs follow-ups as free text and the reminders it asks for are created from it.",
