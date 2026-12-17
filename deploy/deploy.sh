@@ -35,6 +35,9 @@ BUCKET="${BUCKET:-sales0-files}"   # outreach attachments (deck PDFs), SALES0_AT
 ZER0_ISSUER="${ZER0_ISSUER:-https://zer0.smalltech.in}"
 ZER0_TENANT="${ZER0_TENANT:-smalltech}"
 ZER0_CLIENT_ID="${ZER0_CLIENT_ID:-sales0}"
+# Gmail through Zer0 (SMA-235): true = members' mailboxes are borrowed from Zer0 (repository variable SALES0_GOOGLE_VIA_ZER0).
+GOOGLE_VIA_ZER0="${GOOGLE_VIA_ZER0:-false}"
+case "$GOOGLE_VIA_ZER0" in true|false) ;; *) echo "GOOGLE_VIA_ZER0 must be true or false" >&2; exit 2 ;; esac
 # AI provider (docs/deploy.md "AI provider: router0"): the service gets SALES0_LLM_API_KEY from Secret Manager secret
 # sales0-router0-api-key plus SALES0_LLM_BASE_URL, and uses router0 (an OpenAI-compatible gateway) with
 # SALES0_LLM_MODEL (default claude-haiku-5-5) for everything. The hosted service has no Anthropic key.
@@ -117,7 +120,7 @@ step_deploy() {
     echo "ZER0_ISSUER, ZER0_TENANT and ZER0_CLIENT_ID must be set: Sign in with Google via Zer0 is the only login" >&2
     exit 2
   fi
-  local zer0_env=",SALES0_ZER0_ISSUER=$ZER0_ISSUER,SALES0_ZER0_TENANT=$ZER0_TENANT,SALES0_ZER0_CLIENT_ID=$ZER0_CLIENT_ID"
+  local zer0_env=",SALES0_ZER0_ISSUER=$ZER0_ISSUER,SALES0_ZER0_TENANT=$ZER0_TENANT,SALES0_ZER0_CLIENT_ID=$ZER0_CLIENT_ID,SALES0_GOOGLE_VIA_ZER0=$GOOGLE_VIA_ZER0"
   local zer0_secret=",SALES0_ZER0_CLIENT_SECRET=sales0-zer0-client-secret:latest"
   # Key rotation (docs/deploy.md "Rotating SALES0_SECRET_KEY"): mount the OLD key only while the secret
   # sales0-secret-key-previous exists with an enabled version; decided when the command runs (so a dry run stays
