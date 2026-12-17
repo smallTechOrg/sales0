@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from sales0.clock import utcnow
 from sales0.config import reset_settings
 from sales0.db.engine import get_sessionmaker
-from sales0.db.models import GmailConnection, OutreachMessage
+from sales0.db.models import OutreachMessage
 from sales0.errors import DomainError
 from sales0.integrations.gmail.client import FakeGmailClient
 from sales0.integrations.gmail.errors import GmailApiError, GmailAuthError, GmailTransientError
@@ -224,9 +224,7 @@ def test_message_from_a_different_address_than_the_member_is_refused(db: Session
 def test_member_without_a_usable_connection_cannot_send(db: Session, team: Team) -> None:
     msg = make_message(db, team.ann)
     messages.approve(db, msg.id, team.ann)
-    row = db.query(GmailConnection).filter_by(member_id=team.ann.id).one()
-    row.status = "needs_reauth"
-    db.commit()
+    connections.reset_client_factory()  # no test factory and no Zer0 settings: Gmail is not set up
     with pytest.raises(DomainError) as exc:
         messages.send(db, msg.id, team.ann)
     assert err_code(exc) == "gmail_not_connected" and team.gmail[team.ann.id].calls == []
@@ -376,16 +374,12 @@ def test_clean_rejection_before_send_is_a_known_failure_and_a_click_retries_it(d
     assert err_code(exc) == "not_retryable"
 
 
-def test_auth_rejection_marks_failed_not_unknown_and_flags_the_connection(db: Session, team: Team) -> None:
+def test_auth_rejection_marks_failed_not_unknown(db: Session, team: Team) -> None:
     team.gmail[team.ann.id] = FlakySend(team.ann.email, GmailAuthError("Google rejected the access token"))
     msg = make_message(db, team.ann)
     messages.approve(db, msg.id, team.ann)
     out = messages.send(db, msg.id, team.ann)
     assert out.state == "failed" and out.send_outcome_unknown is False
-    assert connections.connection_status(db, team.ann.id).status == "needs_reauth"
-    with pytest.raises(DomainError) as exc:
-        messages.send(db, msg.id, team.ann)
-    assert err_code(exc) == "gmail_not_connected"
 
 
 def test_edit_after_failure_then_approve_and_send(db: Session, team: Team) -> None:
@@ -412,8 +406,6 @@ def test_secrets_never_reach_events_errors_or_logs(db: Session, team: Team, caps
     blob = " ".join([msg.error or "", *(e.detail or "" for e in messages.list_events(db, msg.id))])
     captured = capsys.readouterr()
     assert REFRESH not in blob and REFRESH not in captured.out + captured.err
-    row = db.query(GmailConnection).filter_by(member_id=team.ann.id).one()
-    assert REFRESH not in (row.token_encrypted or "")  # stored encrypted
 
 
 def test_deck_soft_delete_does_not_break_an_approved_message(db: Session, team: Team, deck) -> None:

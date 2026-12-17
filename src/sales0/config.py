@@ -294,9 +294,6 @@ class Settings(BaseSettings):
     zer0_client_id: str | None = None
     zer0_client_secret: SecretStr | None = None
     zer0_tenant: str | None = None
-    # Gmail through Zer0 (SMA-235): each member's mailbox is borrowed from Zer0's Google Workspace access with sales0's
-    # Zer0 client credentials. Nobody connects Gmail in sales0; the stored per-member tokens are not used.
-    google_via_zer0: bool = False
     # --- LinkedIn accounts (Phase 5) ---
     linkedin_session_backend: Literal["folder", "db"] = "folder"  # backend for NEW accounts (default account is folder)
     # The three automatic follow-ups (1, 2, final) on first contact. Off: follow-ups are a free-text log and the

@@ -223,7 +223,7 @@ def poll_member(
         view = connections.connection_status(db, member_id)
         if not view.usable:
             state.last_polled_at = stamp
-            state.last_error = f"Gmail not ready ({view.label}); reconnect on the Team page"
+            state.last_error = f"Gmail not ready ({view.label}); Gmail comes through Zer0"
             result.status, result.error = "skipped", state.last_error
             return result
         candidates = sent_candidates(db, member_id, stamp, settings)

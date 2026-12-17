@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from sales0.errors import DomainError
 from sales0.integrations.gmail.client import FakeGmailClient
 from sales0.services import digest as dg
-from sales0.services.team import members
+from sales0.services.team import connections, members
 from tests.integration.digest.conftest import NOW, Team, add_enquiry, hours_ago
 
 
@@ -31,8 +31,9 @@ def test_draft_is_created_to_self_and_never_sent(db: Session, team: Team) -> Non
 
 def test_not_connected_member_gets_a_clear_error(db: Session, team: Team) -> None:
     view = dg.generate_digest(db, now=NOW, with_summary=False)
-    cy = members.add_member(db, "Cy Lee", "cy@team.example")  # never connected Gmail
+    cy = members.add_member(db, "Cy Lee", "cy@team.example")
     db.commit()
+    connections.reset_client_factory()  # no Zer0 settings: Gmail is not set up
     with pytest.raises(DomainError) as exc:
         dg.create_gmail_draft_to_self(db, view.id, cy)
     assert exc.value.code == "gmail_not_connected" and exc.value.http_status == 409

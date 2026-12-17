@@ -35,8 +35,6 @@ env:
   # Zer0 identity (docs/zer0-identity.md): always on (the only login). Optional repository variable to override the
   # issuer; empty = deploy/deploy.sh's default https://zer0.smalltech.in.
   ZER0_ISSUER: ${{ vars.SALES0_ZER0_ISSUER }}
-  # Gmail through Zer0 (SMA-235): repository variable, "true" to borrow members' mailboxes from Zer0; empty = false.
-  GOOGLE_VIA_ZER0: ${{ vars.SALES0_GOOGLE_VIA_ZER0 }}
 
 jobs:
   deploy:

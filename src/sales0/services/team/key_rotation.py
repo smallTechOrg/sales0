@@ -19,7 +19,7 @@ from sqlalchemy import Column, select, update
 from sqlalchemy.orm import Session
 
 from sales0.config import Settings, get_settings
-from sales0.db.models import AiProviderConfig, GmailConnection, LinkedInAccount
+from sales0.db.models import AiProviderConfig, LinkedInAccount
 from sales0.logging import get_logger
 from sales0.services.team import crypto
 
@@ -27,7 +27,6 @@ log = get_logger("sales0.team.key_rotation")
 
 # Every column written with crypto.encrypt (grep for crypto.encrypt / _encrypt_state when adding one).
 ENCRYPTED_COLUMNS: tuple[tuple[type, str], ...] = (
-    (GmailConnection, "token_encrypted"),  # services/team/connections.py
     (AiProviderConfig, "api_key_encrypted"),  # services/ai_settings.py
     (LinkedInAccount, "session_state"),  # services/linkedin_accounts.py (db session backend)
 )
@@ -67,7 +66,7 @@ def reencrypt_column(db: Session, model: type, column: str, current: Fernet, pre
     table = model.__table__  # type: ignore[attr-defined]
     col: Column = table.c[column]
     pk = table.c.id
-    # Columns with an onupdate (gmail_connections.updated_at) keep their value: a re-encryption is not an edit.
+    # Columns with an onupdate keep their value: a re-encryption is not an edit.
     keep = [c for c in table.c if c.onupdate is not None]
     rows = db.execute(select(pk, col, *keep).where(col.is_not(None), col != "")).all()
     for row in rows:

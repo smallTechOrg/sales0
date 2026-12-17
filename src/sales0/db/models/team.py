@@ -4,14 +4,13 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, ForeignKey, String, Text, Index, false, true
+from sqlalchemy import Boolean, ForeignKey, String, Index, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from sales0.db.base import Base
 from sales0.db.models._types import UTCDateTime, in_check, now_utc
 
 MEMBER_ROLES = ("admin", "member")
-GMAIL_STATUSES = ("connected", "needs_reauth", "scope_insufficient", "disconnected")
 
 
 class TeamMember(Base):
@@ -54,22 +53,6 @@ class MemberSession(Base):
     zer0_role: Mapped[str | None] = mapped_column(String(10))
 
 
-class GmailConnection(Base):
-    """One Gmail OAuth connection per member. ``token_encrypted`` is a Fernet token of the
-    StoredToken JSON; the plaintext refresh token is never stored."""
-
-    __tablename__ = "gmail_connections"
-    __table_args__ = (in_check("status", GMAIL_STATUSES, "status"),)
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    member_id: Mapped[int] = mapped_column(ForeignKey("team_members.id", ondelete="CASCADE"), nullable=False, unique=True)
-    email: Mapped[str] = mapped_column(String(254), nullable=False)
-    scopes: Mapped[list[str] | None] = mapped_column(JSON)
-    token_encrypted: Mapped[str | None] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="connected", server_default="connected")
-    connected_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc, onupdate=now_utc)
-    last_error: Mapped[str | None] = mapped_column(String(300))
 
 
-__all__ = ["GMAIL_STATUSES", "MEMBER_ROLES", "GmailConnection", "MemberSession", "TeamMember"]
+__all__ = ["MEMBER_ROLES", "MemberSession", "TeamMember"]

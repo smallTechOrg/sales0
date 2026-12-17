@@ -54,7 +54,6 @@ _RESET_SEAMS = [
     ("sales0.jobs.scheduler", "reset_scheduler"),
     ("sales0.scraper.browser", "reset_browser_cache"),
     ("sales0.services.team.connections", "reset_client_factory"),
-    ("sales0.services.team.oauth", "reset_state_store"),
     ("sales0.jobs.reply_poller", "reset_poller"),
     ("sales0.services.events", "reset"),
     ("sales0.services.outreach.storage", "reset_storage"),

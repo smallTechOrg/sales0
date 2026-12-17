@@ -6,7 +6,7 @@ import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 
 import httpx
 import pytest
@@ -74,15 +74,6 @@ def client(
     monkeypatch.setenv("SALES0_GOOGLE_REVOKE_ENDPOINT", "https://oauth.fake/revoke")
     reset_settings()
     app = create_app()
-    app.state.oauth_http_factory = lambda: httpx.Client(transport=httpx.MockTransport(google.handler))
     with TestClient(app, base_url=BASE) as c:
         yield c
 
-
-def start_connect(client: TestClient) -> dict[str, str]:
-    """POST connect; return the query params of the Google URL the user is sent to."""
-    resp = client.post("/team/gmail/connect", follow_redirects=False)
-    assert resp.status_code == 303, resp.text
-    parts = urlsplit(resp.headers["location"])
-    assert parts.netloc == "accounts.google.com"
-    return {k: v[0] for k, v in parse_qs(parts.query).items()}

@@ -27,7 +27,7 @@ from sqlalchemy import select
 
 from sales0.config import reset_settings
 from sales0.db.engine import get_sessionmaker
-from sales0.db.models import GmailConnection, LlmCall, OutreachEvent, OutreachMessage
+from sales0.db.models import LlmCall, OutreachEvent, OutreachMessage
 from sales0.integrations.gmail.client import FakeGmailClient
 from sales0.integrations.gmail.mime import parse_raw
 from sales0.jobs.runner import reset_runner
@@ -89,14 +89,10 @@ def test_connect_gmail_research_draft_edit_approve_send_once(env: Env, ui: Page,
     pdf = tmp_path / "Workshops Deck.pdf"
     pdf.write_bytes(PDF)
 
-    # ---- Team: not connected -> Connect (fake Google authorize -> callback) -> connected
+    # ---- Team: Gmail comes through Zer0 (SMA-235): every member is connected, nothing to connect
     page.goto(f"{env.base}/team")
-    row = page.locator("tr", has_text=ADMIN_EMAIL)
-    expect(row.locator("[data-status]")).to_have_attribute("data-status", "not_connected")
-    page.get_by_role("button", name="Connect my Gmail").click()
-    expect(page.locator(".flash--ok")).to_contain_text(f"Gmail connected as {ADMIN_EMAIL}")
     expect(page.locator("tr", has_text=ADMIN_EMAIL).locator("[data-status]")).to_have_attribute("data-status", "connected")
-    assert env.google.paths()[:3] == ["/authorize", "/token", "/userinfo"]
+    expect(page.get_by_role("button", name="Connect my Gmail")).to_have_count(0)
 
     # ---- Outreach nav is a real page now (not a stub); empty outbox; cap usage
     page.get_by_role("link", name="Outreach", exact=False).first.click()
@@ -209,12 +205,3 @@ def test_connect_gmail_research_draft_edit_approve_send_once(env: Env, ui: Page,
     expect(page.locator("#cap-usage")).to_contain_text("1 of 40")
     expect(page.locator(f"#message-{msg_id}")).to_have_attribute("data-state", "sent")
 
-    # ---- Team page: Disconnect revokes at Google and shows Disconnected
-    page.goto(f"{env.base}/team")
-    page.get_by_role("button", name="Disconnect").click()
-    expect(page.locator(".flash--ok")).to_contain_text("Gmail disconnected")
-    expect(page.locator("tr", has_text=ADMIN_EMAIL).locator("[data-status]")).to_have_attribute("data-status", "disconnected")
-    assert "/revoke" in env.google.paths()
-    with get_sessionmaker()() as db:
-        conn = db.execute(select(GmailConnection)).scalar_one()
-        assert conn.status == "disconnected" and conn.token_encrypted is None

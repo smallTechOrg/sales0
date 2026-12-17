@@ -378,7 +378,7 @@ def _preflight(db: Session, msg: OutreachMessage, member: TeamMember, now: datet
     if not view.usable:
         raise DomainError(
             "gmail_not_connected",
-            f"Gmail is not ready for {member.name} ({view.label}). Open Team and press Connect my Gmail.",
+            f"Gmail is not ready for {member.name} ({view.label}). Gmail comes through Zer0: check that sales0 is set up to ask Zer0.",
             409,
         )
     try:
