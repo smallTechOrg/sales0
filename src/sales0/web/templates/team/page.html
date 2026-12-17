@@ -40,14 +40,16 @@
                 {% if c.last_error %}<div class="muted">{{ c.last_error }}</div>{% endif %}
               </td>
               <td>
-                {% if acting_member and m.id == acting_member.id and m.active %}
+                {% if c.via_zer0 %}
+                  <span class="muted">Gmail comes from your Google Workspace through Zer0: nothing to connect.</span>
+                {% elif acting_member and m.id == acting_member.id and m.active %}
                   <form method="post" action="/team/gmail/connect">
                     <button class="btn btn--primary btn--sm" type="submit">{% if c.status == "connected" %}Reconnect my Gmail{% else %}Connect my Gmail{% endif %}</button>
                   </form>
                 {% elif m.active %}
                   <span class="muted">{{ m.name }} connects their own Gmail when signed in as themselves.</span>
                 {% endif %}
-                {% if c.status in ("connected", "needs_reauth", "scope_insufficient") and acting_member and (acting_member.id == m.id or acting_member.role == "admin") %}
+                {% if not c.via_zer0 and c.status in ("connected", "needs_reauth", "scope_insufficient") and acting_member and (acting_member.id == m.id or acting_member.role == "admin") %}
                   <form method="post" action="/team/gmail/disconnect" data-q="Disconnect Gmail for {{ m.name }}? They will need to connect again before sending." data-confirm-submit>
                     <input type="hidden" name="member_id" value="{{ m.id }}">
                     <button class="btn btn--danger btn--sm" type="submit">Disconnect</button>
