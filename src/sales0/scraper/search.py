@@ -362,6 +362,7 @@ class LinkedInSearcher:
         loads_before = self._page_loads
         budget_hit = False
         field_misses: dict[str, int] = {}
+        missed_html: list[str] = []  # cards that missed a field, kept for the layout sample (the end page may show none)
         strategy: CardStrategy = "none"
         stop: StopReason = "no_growth"
         any_drift = False
@@ -385,6 +386,8 @@ class LinkedInSearcher:
             parsed = parse_cards(raws, self._base, today, target, search_url=url)
             cards_max = max(cards_max, parsed.cards_found)
             parse_errors += parsed.parse_errors
+            if not missed_html and self._settings.scrape_layout_samples:
+                missed_html = layout_sample.missed_cards(raws)
             for name, n in parsed.field_misses.items():
                 field_misses[name] = field_misses.get(name, 0) + n
             if parsed.strategy != "none":
@@ -435,8 +438,10 @@ class LinkedInSearcher:
             extra["page_loads"] = self._page_loads - loads_before
         facts = dict(posts=len(posts), parse_errors=parse_errors, drift=drift, field_misses=field_misses)
         if self._settings.scrape_layout_samples and layout_sample.needs_sample(**facts):
-            # the page of the last pass is still loaded: copy what it shows (no extra LinkedIn request)
-            extra["layout_sample"] = layout_sample.capture(page, reason=layout_sample.reason_of(**facts))
+            # no extra LinkedIn request: the cards that missed (kept during the scan) if there are any, else what the
+            # page of the last pass still shows
+            extra["layout_sample"] = layout_sample.capture(
+                page, reason=layout_sample.reason_of(**facts), cards_html=missed_html)
         return KeywordScrapeResult(
             keyword=keyword,
             posts=posts,

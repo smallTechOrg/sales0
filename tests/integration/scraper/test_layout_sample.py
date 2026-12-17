@@ -66,6 +66,22 @@ def test_sample_falls_back_to_main_children_and_caps_its_size(browser: Browser) 
     assert "sample cut at" in s["html"]
 
 
+def test_capture_samples_the_kept_cards_not_the_page_left_on_screen(browser: Browser) -> None:
+    """Run 19: the scan ended on an end-of-results page, so the sample showed none of the cards that missed."""
+    page = browser.new_page()
+    page.set_content('<html><head><title>Search | LinkedIn</title></head><body><main><h2>No results found</h2></main></body></html>')
+    kept = ['<div role="listitem" componentkey="kA" onclick="x()"><a href="https://www.linkedin.com/in/a/?trk=1">Ann</a>'
+            '<p>Follow</p><script>window.leak = 1</script></div>']
+    s = L.capture(page, reason="3 posts parsed; missing author_headline=1", cards_html=kept)
+    assert s is not None and s["strategy"] == "missed_cards" and s["cards_total"] == 1 and s["cards_sampled"] == 1
+    html = s["html"]
+    assert 'role="listitem"' in html and "Follow" in html and "/in/a/" in html
+    assert "No results found" not in html and "<script" not in html and "onclick" not in html and "trk=1" not in html
+    assert page.evaluate("window.leak") is None  # nothing in the kept HTML ran
+    plain = L.capture(page, reason="x")  # without kept cards: the page's own cards, as before
+    assert plain is not None and plain["strategy"] == "main" and "No results found" in plain["html"]
+
+
 def test_capture_never_raises_on_a_closed_page(browser: Browser) -> None:
     page = browser.new_page()
     page.close()

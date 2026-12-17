@@ -545,12 +545,14 @@ const listRaw = (card, idx) => {
   }
   const posted = head.find((l) => isRel(l)) || null;
   if (posted) via.posted_relative = 'head_lines';
-  // The headline sits AFTER the author's name and before the time: a line above the name is a group/"reposted by"
-  // label, and a "with" line starts co-authors (SMA-164). No line there (company and group posts) = no headline.
+  // The headline is the first usable line AFTER the author's name: a line above the name is a group/"reposted by"
+  // label, and a "with" line starts co-authors (SMA-164). LinkedIn puts the headline either before the time or,
+  // since Dec 2026 (run 19), after it ("name · Follow · 2h · headline"), so the time line is skipped, not a stop.
+  // No usable line (company and group posts) = no headline.
   const nameAt = name ? head.findIndex((l) => l === name || clean(l.replace(degreeTail, '')) === name) : -1;
   let headline = null;
   for (const l of head.slice(nameAt + 1)) {
-    if (isRel(l) || /^with$/i.test(l)) break;
+    if (/^with$/i.test(l)) break;
     if (!skipLine(l) && !(name && l.includes(name))) { headline = l; break; }
   }
   if (headline) via.author_headline = 'head_lines';
