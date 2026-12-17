@@ -167,7 +167,13 @@ def _refresh_from_resighting(db: Session, row: SeenPost, post: ScrapedPost, slug
     (fingerprint/prefix/snippet refreshed so the full text from the same author matches directly next
     time; content_hash is kept so another author's identical text is still its own post); a row
     the AI discarded or failed on is re-queued as pending so the full text is triaged. A failed row
-    seen again with the same text is re-queued too (retry)."""
+    seen again with the same text is re-queued too (retry). A discarded, unrescued row that gains a headline or
+    author name it lacked is re-queued as well: the AI judged it with "Headline: unknown" (SMA-164)."""
+    # A field the AI reads that was missing at first sight and is read now (e.g. a headline the parser could not find):
+    # the earlier verdict was made without it, so a discarded post is judged again below.
+    gained = bool(
+        (not row.author_headline and post.author_headline) or (not row.author_name and post.author_name)
+    )
     if not row.posted_relative and post.posted_relative:
         row.posted_relative = clip(post.posted_relative, 30)
     if row.posted_date is None and post.posted_date is not None:
@@ -206,7 +212,7 @@ def _refresh_from_resighting(db: Session, row: SeenPost, post: ScrapedPost, slug
         if row.fingerprint != fp and db.scalar(select(SeenPost.id).where(SeenPost.fingerprint == fp)) is None:
             row.fingerprint = fp
     requeue = row.triage_status == "failed" or (
-        upgraded and row.triage_status == "done" and row.verdict == "discard" and row.rescued_at is None
+        (upgraded or gained) and row.triage_status == "done" and row.verdict == "discard" and row.rescued_at is None
     )
     if requeue:
         row.triage_status = "pending"
@@ -216,8 +222,9 @@ def _refresh_from_resighting(db: Session, row: SeenPost, post: ScrapedPost, slug
         row.poster_type = None
         row.ai_result = None
         row.raw_purge_after = raw_purge_after(stamp)
-    if upgraded or requeue:
-        log.info("seen_post_resighting_refresh", seen_post_id=row.id, text_upgraded=upgraded, requeued=requeue)
+    if upgraded or gained or requeue:
+        log.info("seen_post_resighting_refresh", seen_post_id=row.id, text_upgraded=upgraded, gained=gained,
+                 requeued=requeue)  # fmt: skip
 
 
 def raw_purge_after(stamp: datetime) -> datetime | None:
