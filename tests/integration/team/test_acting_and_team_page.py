@@ -20,7 +20,7 @@ def _add(client: TestClient, name: str, email: str, role: str = "member") -> int
 def test_admin_is_seeded_and_default_acting_member(client: TestClient) -> None:
     html = client.get("/team").text
     assert ADMIN_EMAIL in html and "You (acting)" in html and "Ada Admin (admin)" in html
-    assert 'id="acting-select"' in html and "Connect my Gmail" in html and "Add a team member" in html
+    assert 'id="acting-select"' in html and "through Zer0" in html and "Add a team member" in html
 
 
 def test_header_selector_appears_on_every_page(client: TestClient) -> None:

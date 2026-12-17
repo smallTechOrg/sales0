@@ -83,7 +83,5 @@ def test_scan_keeps_only_mail_about_our_companies(db: Session, team: Team) -> No
 def test_member_without_gmail_is_skipped(db: Session, team: Team) -> None:
     from sales0.services.team import connections
 
-    from sales0.integrations.gmail.errors import GmailAuthError
-
-    connections.record_failure(team.bob.id, GmailAuthError("x"))
+    connections.reset_client_factory()  # no Zer0 settings: Gmail is not set up
     assert mail_scan.scan_member(team.bob.id, now=NOW).status == "skipped"

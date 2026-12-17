@@ -18,6 +18,8 @@ P3_TABLES = {
     "outreach_events",
     "company_briefs",
 }
+# gmail_connections came in p3 and was dropped in q43 (SMA-235: Gmail comes from Zer0).
+AT_HEAD = P3_TABLES - {"gmail_connections"}
 
 
 def _tables(url: str) -> set[str]:
@@ -40,10 +42,9 @@ def test_upgrade_creates_every_outreach_table_and_is_head(db_url: str) -> None:
         assert {"member_id", "approved_by_member_id"} <= fk_cols <= {
             "member_id", "approved_by_member_id", "follow_up_of_id", "prospect_id", "enquiry_id", "company_id",
         }
-        assert [fk["referred_table"] for fk in insp.get_foreign_keys("gmail_connections")] == ["team_members"]
     finally:
         engine.dispose()
-    assert P3_TABLES <= _tables(db_url)
+    assert AT_HEAD <= _tables(db_url) and "gmail_connections" not in _tables(db_url)
 
 
 def test_downgrade_removes_only_the_outreach_tables(db_url: str) -> None:
@@ -53,4 +54,4 @@ def test_downgrade_removes_only_the_outreach_tables(db_url: str) -> None:
     assert remaining & P3_TABLES == set()
     assert {"enquiries", "keywords"} <= remaining
     command.upgrade(cfg, "head")
-    assert P3_TABLES <= _tables(db_url)
+    assert AT_HEAD <= _tables(db_url)

@@ -322,7 +322,7 @@ def test_viewer_can_read_but_not_change(make_client, fake: FakeZer0) -> None:  #
 def test_editor_is_not_read_only(make_client, fake: FakeZer0) -> None:  # noqa: ANN001
     c = make_client()
     sign_in(c, fake, roles=["editor"])
-    r = c.post("/team/acting", data={"member_id": "1"})
+    r = c.post("/replies/check")
     assert r.status_code == 303 and r.headers["location"] != "/login"  # reached the route (it answers with a redirect)
 
 

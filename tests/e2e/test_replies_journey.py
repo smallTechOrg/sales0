@@ -41,16 +41,6 @@ def _seed_sent(env: Env) -> int:  # noqa: F811
 def test_replies_poll_triage_handle_and_suppress(env: Env, ui: Page) -> None:  # noqa: F811
     page = ui
     mid = _seed_sent(env)
-    # Connect the admin's Gmail row (store a token) via the pages used elsewhere is covered by the outreach journey;
-    # here the connection row is created directly.
-    from sales0.integrations.gmail.auth import SCOPES, StoredToken
-    from sales0.services.team import connections
-
-    with get_sessionmaker()() as db:
-        admin = db.execute(select(TeamMember).where(TeamMember.email == ADMIN_EMAIL)).scalar_one()
-        connections.store_token(db, admin.id, StoredToken("cid", "cs", "1//rt", list(SCOPES), ADMIN_EMAIL))
-        db.commit()
-
     env.gmail.add_reply("t-1", "priya@acme.example", subject="Re: AI workshop for Acme",
                         snippet="Thanks for reaching out. Please remove me from your mailing list and do not contact me again.")
     env.gmail.add_reply("t-1", "mailer-daemon@acme.example", subject="Delivery Status Notification (Failure)",

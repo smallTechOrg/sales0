@@ -44,7 +44,7 @@ You land on the Review inbox. Health check: `http://127.0.0.1:8765/health` (`{"s
 public, the probe Zer0 and uptime checks use) or `http://127.0.0.1:8765/api/health` (also reports the database
 revision and which settings are present, never their values). The Health page for people is `/status`. Logs are JSON lines on
 stdout, one per HTTP request and one per AI call (tokens and USD cost); cookies are never logged.
-Stop with Ctrl+C. Next: connect LinkedIn (below), and optionally Gmail ([Gmail OAuth](#gmail-oauth-per-person)).
+Stop with Ctrl+C. Next: connect LinkedIn (below), and optionally Gmail ([Gmail through Zer0](#gmail-through-zer0)).
 
 Check an install without the web UI:
 
@@ -260,7 +260,7 @@ backup as personal data (see Security notes) and honour deletion requests by del
 5. **Runs → Run now**.
 6. **Inbox**: review, accept, discard or rescue.
 7. **Pipeline → Draft email** on a prospect (company research is optional).
-8. **Team → Connect my Gmail** ([Gmail OAuth](#gmail-oauth-per-person)), then Approve and Send (the prospect becomes
+8. Gmail comes through Zer0 ([Gmail through Zer0](#gmail-through-zer0)), then Approve and Send (the prospect becomes
    Contacted and reminders are created).
 9. **Sync → Sync now / Preview** (only if you set the sheet ids, see below) and check **Replies**.
 10. **Metrics**, **Costs** and **Schedule** show how it is going.
@@ -729,40 +729,21 @@ check and together overshoot the cap. The overshoot is bounded: roughly the numb
 concurrent calls times the cost of one call (cents with Haiku). Treat the cap as a soft limit
 and set it a little below the real budget.
 
-## Gmail OAuth (per person)
+## Gmail through Zer0
 
-Each person who sends outreach connects **their own** Gmail on the **Team** page; mail always
-goes out from their own address. The refresh token is stored encrypted in the database
-(`SALES0_SECRET_KEY`). The app requests `gmail.modify` (drafts, send, read for reply tracking,
-trash for test cleanup), `openid` and the account email. Reply tracking only reads.
+Mail always goes out from each person's own address, but nobody connects Gmail in sales0 (SMA-235). Zer0 holds
+the organisation's Google Workspace access and lends sales0 a short-lived token for a member's mailbox on each use
+(token exchange with sales0's Zer0 client id and secret, scope `google:gmail.modify`: drafts, send, read for reply
+tracking, trash). sales0 stores no Google tokens.
 
-One-time Google Cloud setup (details and error table in [docs/gmail-setup.md](docs/gmail-setup.md)):
+One-time setup, in Zer0's admin pages:
 
-1. Create a project, enable the **Gmail API**.
-2. **OAuth consent screen**: for a Google Workspace domain choose **Internal** (no Google review,
-   only users in your domain). For personal `@gmail.com` accounts choose External + **Testing**
-   and add each person under *Test users* (Testing-mode refresh tokens expire after 7 days).
-3. **Credentials -> Create OAuth client ID**, then download the JSON to
-   `SALES0_GOOGLE_CLIENT_SECRET_PATH` (default `data/google_client_secret.json`; a `data/...` path follows
-   `SALES0_DATA_DIR`, an absolute path is used as is):
-   - **Local use:** type *Desktop app*. The JSON has an `installed` block. Google allows
-     `http://127.0.0.1` / `localhost` on any port, so open sales0 on `http://127.0.0.1:<port>/team`
-     and press *Connect my Gmail*.
-   - **Hosted:** type **Web application**. The JSON has a `web` block. Add this exact value under
-     *Authorized redirect URIs* (scheme, host, path, no trailing slash must all match):
-     `<SALES0_PUBLIC_URL>/oauth/google/callback`, for example
-     `https://sales.example.com/oauth/google/callback`. Set `SALES0_PUBLIC_URL` to the
-     public origin and restart. A Desktop client cannot be used for a hosted deployment because
-     Google only accepts loopback redirects for it.
-4. Open **Team**, sign in as the person, press **Connect my Gmail**. The Team page shows the exact
-   redirect URI to register when `SALES0_PUBLIC_URL` is set. If the redirect is not in the
-   JSON's `redirect_uris`, or a Desktop client is used with a public URL, the Connect press shows
-   a clear error naming the URI instead of sending you to a Google error page. The connecting
-   Google account must match the member's email.
+1. Google Workspace is turned on for the tenant (Connections page).
+2. The agent link **sales0 → google** is enabled with `google:gmail.modify` (Agent links page).
+3. Everyone who sends from sales0 has the **editor** role on sales0 (Members page).
 
-The single-user CLI path (`uv run python -m sales0.cli google-auth`) still works with a Desktop client.
-`gmail.modify` is a *restricted* scope: Internal apps are exempt, but an External app used by
-people outside one domain needs Google's OAuth verification (see the roadmap).
+The single-user CLI path (`uv run python -m sales0.cli google-auth`) still works with a Desktop client for local
+operator checks (`gmail-check`, `gmail-send-test`).
 
 ## LinkedIn on a server
 

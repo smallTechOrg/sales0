@@ -151,10 +151,9 @@ def test_gmail_not_connected_blocks_send_with_a_link_to_team(web: TestClient, te
     act_as(web, team.ann)
     msg_id = draft_via_web(web)
     web.post(f"/outreach/messages/{msg_id}/approve")
-    connections.disconnect(db, team.ann.id)
-    db.commit()
+    connections.reset_client_factory()  # no Zer0 settings: Gmail is not set up
     html = page(web, msg_id)
-    assert 'id="gmail-block"' in html and 'href="/team"' in html and 'id="send-btn"' not in html
+    assert 'id="gmail-block"' in html and "through Zer0" in html and 'id="send-btn"' not in html
     assert web.post(f"/outreach/messages/{msg_id}/send", headers=JSON).json()["error"]["code"] == "gmail_not_connected"
 
 

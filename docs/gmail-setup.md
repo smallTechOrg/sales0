@@ -1,5 +1,9 @@
 # Gmail setup (one-time, about 10 minutes)
 
+> **Superseded (SMA-235):** the hosted app gets Gmail through Zer0; nobody connects Gmail in sales0 and no
+> Google OAuth client is needed for it. See the README section "Gmail through Zer0". This page now only applies to
+> the local operator CLI (`google-auth`, `gmail-check`).
+
 sales0 talks to Gmail through your own Google Cloud OAuth client. Nothing is sent unless the
 outreach service sends a draft a person approved.
 
@@ -38,7 +42,7 @@ a server. For a hosted install:
    for example `https://sales.example.com/oauth/google/callback` (scheme, host, port and path must match;
    no trailing slash). Download the JSON (it has a `web` block) to `SALES0_GOOGLE_CLIENT_SECRET_PATH`.
 3. Set `SALES0_PUBLIC_URL=https://sales.example.com` and restart.
-4. Each person opens **Team** on that URL and presses **Connect my Gmail**. The Team page shows the exact
+4. (Superseded: Gmail now comes through Zer0, see the README section "Gmail through Zer0".) Each person opened **Team** on that URL and pressed **Connect my Gmail**. The Team page shows the exact
    redirect URI to register. If it is not listed in the JSON's `redirect_uris`, or a Desktop client is used with
    a public URL, Connect stops with an error naming the URI.
 

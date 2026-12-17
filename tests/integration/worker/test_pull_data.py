@@ -22,7 +22,7 @@ from tests.integration.worker.conftest import BASE, TOKEN
 
 T = Base.metadata.tables
 WHEN = datetime(2026, 10, 1, 9, 30, tzinfo=UTC)
-SECRET_TABLES = ("member_sessions", "gmail_connections", "workers", "sheet_sources", "sheet_sync_state")
+SECRET_TABLES = ("member_sessions", "workers", "sheet_sources", "sheet_sync_state")
 
 
 def seed_hosted() -> None:
@@ -148,8 +148,7 @@ def test_the_pulled_file_boots_the_app_without_outbound_ability(seeded: TestClie
     with TestClient(create_app(), base_url="http://127.0.0.1:8780") as app:
         page = app.get("/inbox", follow_redirects=False)  # open mode on loopback: no login
         assert page.status_code == 200 and 'id="open-mode-banner"' in page.text, page.text[:200]
-    # no Gmail connection and no LinkedIn session or cookie exist in the copy
-    assert local_rows(out, "SELECT count(*) FROM gmail_connections") == [(0,)]
+    # no LinkedIn session or cookie exists in the copy
     assert local_rows(out, "SELECT status FROM linkedin_session") == [("not_connected",)]  # migration default, no cookies/profile
     assert {r[0] for r in local_rows(out, "SELECT status FROM linkedin_accounts")} <= {"not_connected"}
     assert not (out.parent / "google_token.json").exists()

@@ -142,8 +142,7 @@ def test_poller_health_levels(db: Session, team: Team, monkeypatch: pytest.Monke
 def test_health_warns_for_a_member_whose_gmail_was_never_usable(db: Session, team: Team, monkeypatch: pytest.MonkeyPatch) -> None:
     minutes(monkeypatch, 10)
     sent_message(db, team, team.ann)
-    connections.disconnect(db, team.ann.id)
-    db.commit()
+    connections.reset_client_factory()  # no Zer0 settings: Gmail is not set up
     replies.poll_all(llm=FakeLLMClient([]))
     h = replies.poller_health(db)
     assert h.level == "warn" and "Ann Rao" in h.label

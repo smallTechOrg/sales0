@@ -3,7 +3,7 @@ per call; the stored (encrypted) refresh tokens are deleted with the table. Sai 
 
 Downgrade recreates the empty table: the tokens are gone for good.
 
-Revision ID: q43_drop_gmail_connections_3e8f1a5c
+Revision ID: q43_drop_gmail_3e8f1a5c
 Revises: q42_li_connections_5d9a3f61
 Create Date: 2026-12-18
 """
@@ -15,7 +15,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "q43_drop_gmail_connections_3e8f1a5c"
+revision: str = "q43_drop_gmail_3e8f1a5c"
 down_revision: str | Sequence[str] | None = "q42_li_connections_5d9a3f61"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

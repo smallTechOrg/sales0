@@ -150,10 +150,9 @@ def test_enquiry_to_client_journey_with_sync_contacts_and_import(env: Env, ui: P
     expect(page.locator("h1")).to_have_text("Pipeline")
     expect(page.locator("#logout")).to_be_visible()
 
-    # ---- Team: connect the admin's Gmail (fake Google) so the poller and the sender have a mailbox
+    # ---- Team: Gmail comes through Zer0 (here the fake client), so the poller and the sender have a mailbox
     page.goto(f"{env.base}/team")
-    page.get_by_role("button", name="Connect my Gmail").click()
-    expect(page.locator(".flash--ok")).to_contain_text(f"Gmail connected as {ADMIN_EMAIL}")
+    expect(page.locator("tr", has_text=ADMIN_EMAIL).locator("[data-status]")).to_have_attribute("data-status", "connected")
 
     # ---- Two pending enquiries by ONE LinkedIn author
     with get_sessionmaker()() as db:

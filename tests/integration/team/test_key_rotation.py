@@ -50,7 +50,8 @@ def _seed(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
 def _values() -> dict[str, list[str | None]]:
     with session_scope() as db:
         return {
-            "li": list(db.execute(select(LinkedInAccount.session_state).order_by(LinkedInAccount.label)).scalars()),
+            "li": [dict(db.execute(select(LinkedInAccount.label, LinkedInAccount.session_state)).tuples().all()).get(k)
+                   for k in ("a", "b", "c", "d")],
             "ai": list(db.execute(select(AiProviderConfig.api_key_encrypted)).scalars()),
         }
 
