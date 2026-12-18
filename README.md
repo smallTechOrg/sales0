@@ -190,6 +190,10 @@ sales0 only uses your own logged-in session and searches gently. You can change 
   detail says which limit) and the next run is refused until midnight.
 - **Error breaker:** `SALES0_SCRAPE_MAX_CONSECUTIVE_ERRORS` (3) page errors in a row (timeouts, failed
   loads) are treated as a rate limit: the run stops and the cool-down starts.
+- **Chrome closing under a run** (for example when it restarts to install an update) is not a
+  rate limit and starts no cool-down. The laptop worker waits 30 s, reopens Chrome and carries on
+  with the keywords it had not finished (at most twice per run). If Chrome keeps closing, the run
+  fails with "Chrome closed during the run" and can be started again at once.
 - **Pacing:** random 3–9 s delays between page actions and 20–60 s pauses between keywords.
 - **Safety stops:** if LinkedIn logs the session out, or shows a checkpoint, captcha or rate
   limit (including a throttled background request), the run **stops at once** and the

@@ -5,6 +5,8 @@
 - ``SessionMissing`` (Phase 1.1): the profile has no LinkedIn session cookie at all, detected
   before ANY LinkedIn request. Not a safety stop and not a ``ScrapeError``.
 - ``BrowserUnavailable`` (Phase 1.1): the requested browser is missing or failed to launch.
+- ``BrowserClosed``: the browser died under an open searcher (e.g. Chrome quit to install an update). Not
+  LinkedIn's doing: never a safety stop, never part of the consecutive-error breaker.
 """
 
 from __future__ import annotations
@@ -61,6 +63,27 @@ class SessionMissing(Exception):
     @property
     def message(self) -> str:
         return SESSION_MISSING_MESSAGE
+
+
+BROWSER_CLOSED_MESSAGE = (
+    "Chrome closed during the run (it may have restarted to install an update). LinkedIn did not stop the run, "
+    "so there is no cool-down: start the run again."
+)
+
+
+class BrowserClosed(Exception):
+    """The page, context or browser closed under an open searcher (Chrome restarted for an update, crashed,
+    or was quit). Every later page action would fail the same way, so it is raised at once instead of
+    counting toward the consecutive-error breaker (which would misreport it as a LinkedIn rate limit).
+
+    Deliberately neither a ``ScrapeError`` (a per-keyword ``except ScrapeError`` must not swallow it and grind
+    through the remaining keywords on a dead browser) nor an ``AccountSafetyStop`` (no cool-down). The
+    searcher is closed before it is raised; the caller may open a new one.
+    """
+
+    @property
+    def message(self) -> str:
+        return BROWSER_CLOSED_MESSAGE
 
 
 class BrowserUnavailable(ScrapeError):

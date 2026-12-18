@@ -19,6 +19,7 @@ from sales0.config import reset_settings
 from sales0.db.engine import reset_engine, session_scope
 from sales0.db.models import Enquiry, EnquirySource, Keyword, LinkedinProfile, LlmCall, ScrapeRun, SeenPost
 from sales0.jobs import discovery_job
+from sales0.scraper.errors import BROWSER_CLOSED_MESSAGE, BrowserClosed
 from sales0.llm import LLMAuthError
 from sales0.services import keywords, runs
 from tests.integration.jobs.helpers import FakeSearcher, permalink_for
@@ -155,6 +156,19 @@ def test_safety_stop_after_saving_posts_still_triages_them(db_url: str) -> None:
     rid = run_job(FakeSearcher({"ai workshop": [post(5, TEXT[5]), post(6, TEXT[6])], "captcha-test": safety("captcha")}), llm)
     r = detail(rid).run
     assert (r.status, r.abort_reason, r.posts_new, r.enquiries_triaged) == ("aborted", "captcha", 2, 2)
+
+
+def test_chrome_closing_mid_run_fails_the_run_plainly_without_a_safety_stop(db_url: str) -> None:
+    # Run 20: Chrome restarted for an update under the run; that is no LinkedIn rate limit and no cool-down.
+    setup("ai workshop", "ai consulting")
+    closed = BrowserClosed("Page.goto: Target page, context or browser has been closed")
+    rid = run_job(FakeSearcher({"ai workshop": [post(5, TEXT[5])], "ai consulting": closed}))
+    r = detail(rid).run
+    assert (r.status, r.abort_reason, r.error_message) == ("failed", None, BROWSER_CLOSED_MESSAGE)
+    assert r.posts_new == 1  # what was saved before the close is kept
+    with session_scope() as db:
+        assert runs.safety_cooldown_until(db) is None
+        assert get_session_row(db).status != "needs_attention"
 
 
 def test_logged_out_profile_aborts_with_logout_before_any_search(db_url: str) -> None:

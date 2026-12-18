@@ -22,7 +22,14 @@ from typing import Any
 from sales0 import __version__
 from sales0.config import Settings
 from sales0.logging import get_logger
-from sales0.scraper.errors import AccountSafetyStop, BrowserUnavailable, ScrapeError, SessionMissing
+from sales0.scraper.errors import (
+    BROWSER_CLOSED_MESSAGE,
+    AccountSafetyStop,
+    BrowserClosed,
+    BrowserUnavailable,
+    ScrapeError,
+    SessionMissing,
+)
 from sales0.worker import protocol as p
 from sales0.worker.client import ServerUnavailable, WorkerApiError, WorkerAuthError, WorkerClient
 
@@ -32,6 +39,9 @@ SearcherFactory = Callable[[Settings, int], Any]  # (settings, page_load_budget)
 PageReader = Callable[[Any, str], Any]  # (open searcher, "company/<x>") -> object with title / url / text
 CAPABILITIES: list[Any] = ["company_page"]  # q15: one-page LinkedIn company tasks (prospect research)
 MAX_BATCH_BYTES = 700_000  # the hosted body cap is 1 MB; stay well under it
+BROWSER_REOPENS = 2  # per run: Chrome closing under the run (e.g. to install an update) is survived this often
+BROWSER_REOPEN_WAIT_S = 30.0  # let an update finish before Chrome is started again
+_CHROME_CLOSED = object()  # _open_and_scan: the browser closed under the run
 
 
 def default_searcher_factory(settings: Settings, page_load_budget: int) -> Any:
@@ -264,36 +274,37 @@ class Worker:
 
     # ------------------------------------------------------------------ one run
     def execute(self, run: p.ClaimedRun) -> None:
-        settings = self.settings
+        """Run the claimed keywords and report the outcome.
+
+        If Chrome closes under the run (``BrowserClosed``: e.g. it restarted to install an update), wait
+        ``BROWSER_REOPEN_WAIT_S``, open a new browser and carry on with the keywords not finished yet (the interrupted
+        one again: nothing of it was uploaded), at most ``BROWSER_REOPENS`` times; after that the run fails with
+        ``BROWSER_CLOSED_MESSAGE``. Never a safety stop, so never a cool-down."""
         log.info("worker_run_claimed", run_id=run.run_id, keywords=len(run.keywords), resumed=run.resumed)
-        outcome: p.CompleteRequest | None = None
-        searcher: Any = None
         self._base_loads = run.page_loads_so_far  # a resumed run: the earlier browser's page loads still count
-        with _Heartbeat(self.client, run.run_id, settings.worker_heartbeat_s) as beat:
+        finished: set[int] = set()  # keyword rows completed by an earlier browser of this run
+        reopens = 0
+        with _Heartbeat(self.client, run.run_id, self.settings.worker_heartbeat_s) as beat:
             beat.set(step="Opening LinkedIn and checking the session")
-            try:
-                with self.factory(settings, run.caps.page_loads_left_today) as searcher:
-                    outcome = self._scan_keywords(run, searcher, beat)
-            except SessionMissing:
-                outcome = p.CompleteRequest(outcome="session_missing")
-            except AccountSafetyStop as stop:
-                outcome = p.CompleteRequest(outcome="safety_stop", kind=stop.kind, url=stop.url)
-            except BrowserUnavailable as exc:
-                outcome = p.CompleteRequest(outcome="open_failed", error=f"Could not open the browser: {exc}"[:500])
-            except ScrapeError as exc:
-                outcome = p.CompleteRequest(outcome="open_failed", error=f"Could not open LinkedIn: {exc}"[:500])
-            except ServerUnavailable:
-                log.error("worker_run_abandoned", run_id=run.run_id, reason="hosted app unreachable")
-                return  # the hosted side marks the run lost after SALES0_WORKER_STALE_S; the next claim resumes it
-            except WorkerApiError as exc:
-                if exc.code in ("run_not_running", "not_found"):
-                    log.warning("worker_run_ended_by_server", run_id=run.run_id, code=exc.code)
-                    return  # an admin cancelled it / the server reaped it: nothing left to report
-                log.exception("worker_run_crashed", run_id=run.run_id)
-                outcome = p.CompleteRequest(outcome="crashed", error=f"Worker error ({exc.code})")
-            except Exception as exc:  # noqa: BLE001 - never leave the run hanging
-                log.exception("worker_run_crashed", run_id=run.run_id)
-                outcome = p.CompleteRequest(outcome="crashed", error=f"Worker error ({type(exc).__name__})")
+            while True:
+                result, searcher = self._open_and_scan(run, beat, finished)
+                if result is not _CHROME_CLOSED:
+                    break
+                # The closed browser's page loads are in _base_loads now; nothing of the interrupted keyword was sent.
+                searcher = None
+                if reopens >= BROWSER_REOPENS:
+                    result = p.CompleteRequest(outcome="crashed", error=BROWSER_CLOSED_MESSAGE, page_loads=self._base_loads)
+                    break
+                reopens += 1
+                log.warning("worker_browser_reopen", run_id=run.run_id, attempt=reopens, done=len(finished))
+                beat.set(step=f"Chrome closed - reopening it in {round(BROWSER_REOPEN_WAIT_S)}s")
+                self.sleep(BROWSER_REOPEN_WAIT_S)
+                if beat.cancel.is_set() or self.stop.is_set():
+                    result = p.CompleteRequest(outcome="cancelled", page_loads=self._base_loads)
+                    break
+        if result is None:  # the hosted app is unreachable or ended the run itself: nothing to report
+            return
+        outcome: p.CompleteRequest = result  # type: ignore[assignment]
         loads = _loads(searcher, self._base_loads)
         if loads is not None and outcome.page_loads is None:
             outcome = outcome.model_copy(update={"page_loads": loads})
@@ -303,9 +314,51 @@ class Worker:
         except ServerUnavailable:
             log.error("worker_complete_failed", run_id=run.run_id)
 
-    def _scan_keywords(self, run: p.ClaimedRun, searcher: Any, beat: _Heartbeat) -> p.CompleteRequest:
+    def _open_and_scan(self, run: p.ClaimedRun, beat: _Heartbeat, finished: set[int]) -> tuple[Any, Any]:
+        """One browser for the run -> (result, searcher). ``result`` is the outcome to report, ``None`` when there is
+        nothing to report (the hosted app is unreachable or ended the run), or ``_CHROME_CLOSED`` when the browser
+        closed under the run (its page loads are then added to ``_base_loads``; ``finished`` holds the keyword rows
+        it completed). ``searcher`` is the searcher that was opened, or None."""
+        budget = max(0, run.caps.page_loads_left_today - (self._base_loads - run.page_loads_so_far))
+        searcher: Any = None
+        try:
+            with self.factory(self.settings, budget) as searcher:
+                return self._scan_keywords(run, searcher, beat, finished), searcher
+        except BrowserClosed as exc:
+            log.warning("worker_browser_closed", run_id=run.run_id, error=str(exc)[:200])
+            self._base_loads = _loads(searcher, self._base_loads) or self._base_loads
+            return _CHROME_CLOSED, None
+        except SessionMissing:
+            return p.CompleteRequest(outcome="session_missing"), searcher
+        except AccountSafetyStop as stop:
+            return p.CompleteRequest(outcome="safety_stop", kind=stop.kind, url=stop.url), searcher
+        except BrowserUnavailable as exc:
+            return p.CompleteRequest(outcome="open_failed", error=f"Could not open the browser: {exc}"[:500]), searcher
+        except ScrapeError as exc:
+            return p.CompleteRequest(outcome="open_failed", error=f"Could not open LinkedIn: {exc}"[:500]), searcher
+        except ServerUnavailable:
+            log.error("worker_run_abandoned", run_id=run.run_id, reason="hosted app unreachable")
+            return None, searcher  # the hosted side marks the run lost after SALES0_WORKER_STALE_S; the next claim resumes it
+        except WorkerApiError as exc:
+            if exc.code in ("run_not_running", "not_found"):
+                log.warning("worker_run_ended_by_server", run_id=run.run_id, code=exc.code)
+                return None, searcher  # an admin cancelled it / the server reaped it: nothing left to report
+            log.exception("worker_run_crashed", run_id=run.run_id)
+            return p.CompleteRequest(outcome="crashed", error=f"Worker error ({exc.code})"), searcher
+        except Exception as exc:  # noqa: BLE001 - never leave the run hanging
+            log.exception("worker_run_crashed", run_id=run.run_id)
+            return p.CompleteRequest(outcome="crashed", error=f"Worker error ({type(exc).__name__})"), searcher
+
+    def _scan_keywords(
+        self, run: p.ClaimedRun, searcher: Any, beat: _Heartbeat, finished: set[int] | None = None
+    ) -> p.CompleteRequest:
+        """Search the planned keywords not in ``finished`` (completed by an earlier browser of this run); each one
+        completed here is added to it."""
+        finished = set() if finished is None else finished
         caps = run.caps
-        todo = [k for k in run.keywords if k.status in ("pending", "running")]
+        planned = [k for k in run.keywords if k.status in ("pending", "running")]
+        todo = [k for k in planned if k.row_id not in finished]
+        offset = len(planned) - len(todo)
         current: p.PlannedKeyword | None = None
         try:
             for index, kw in enumerate(todo, start=1):
@@ -316,9 +369,10 @@ class Worker:
                     seconds = self.rng.uniform(caps.keyword_pause_min_s, caps.keyword_pause_max_s)
                     beat.set(step=f"Pausing {round(seconds)}s before next keyword")
                     self.sleep(seconds)
-                beat.set(step=f"Searching '{kw.text}' ({index}/{len(todo)})", keyword=kw.text,
+                beat.set(step=f"Searching '{kw.text}' ({offset + index}/{len(planned)})", keyword=kw.text,
                          page_loads=_loads(searcher, self._base_loads))
                 ack = self._one_keyword(run.run_id, kw, searcher, caps, beat)
+                finished.add(kw.row_id)
                 beat.set(page_loads=_loads(searcher, self._base_loads))
                 if ack.caps is not None:
                     caps = ack.caps

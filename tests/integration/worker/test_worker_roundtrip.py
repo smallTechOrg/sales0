@@ -19,6 +19,8 @@ from sales0.services import worker_service
 from sales0.services.session import get_session_row
 from sales0.worker import protocol as p
 from sales0.worker.client import ServerUnavailable, WorkerAuthError, WorkerClient
+from sales0.scraper.errors import BROWSER_CLOSED_MESSAGE, BrowserClosed
+from sales0.worker.runner import BROWSER_REOPEN_WAIT_S, BROWSER_REOPENS
 from sales0.worker.runner import Worker as WorkerLoop
 from tests.conftest import TEST_ENV  # noqa: F401  (documented: the suite's fast pacing applies)
 from tests.integration.jobs.helpers import FakeSearcher
@@ -434,3 +436,62 @@ def test_an_oversized_or_malformed_sample_never_costs_the_keyword(worker_client:
     with session_scope() as db:
         row = db.scalar(select(ScrapeRunKeyword).where(ScrapeRunKeyword.run_id == run_id))
         assert row.status == "warning" and row.layout_sample_json is None
+
+
+# ---------------------------------------------------------------------- Chrome closing under a run (run 20)
+def _worker_with_browsers(client: WorkerClient, browsers: list[FakeSearcher], waits: list[float]) -> WorkerLoop:
+    """A worker whose factory hands out ``browsers`` one per open (a reopen gets the next one)."""
+    queue_of = iter(browsers)
+    budgets: list[int] = []
+
+    def factory(_s: object, budget: int) -> FakeSearcher:
+        budgets.append(budget)
+        return next(queue_of)
+
+    w = WorkerLoop(get_settings(), client, searcher_factory=factory, sleep=waits.append)
+    w.info = p.WorkerInfo(name="laptop", version="9.9.9", host="test-host")
+    w.budgets = budgets  # type: ignore[attr-defined]
+    return w
+
+
+def test_chrome_closing_mid_run_reopens_the_browser_and_finishes_without_a_cooldown(worker_client: WorkerClient) -> None:
+    seed_keywords("corporate ai training", "ai workshop")
+    run_id = queue()
+    closed = BrowserClosed("Page.goto: Target page, context or browser has been closed")
+    first = FakeSearcher({**corpus(), "ai workshop": closed})
+    second = FakeSearcher(corpus())
+    waits: list[float] = []
+    worker = _worker_with_browsers(worker_client, [first, second], waits)
+    assert worker.poll_once() is True
+
+    row = run_row(run_id)
+    assert row["status"] == "succeeded" and row["abort_reason"] is None, row
+    assert (row["planned"], row["done"]) == (2, 2)
+    assert row["new"] == 3  # nothing lost, nothing twice
+    # The keyword finished by the first browser is not searched again; the interrupted one is.
+    done_first = [k for k in first.searched if k != "ai workshop"]
+    assert sorted(done_first + second.searched) == ["ai workshop", "corporate ai training"]
+    assert "ai workshop" in first.searched and first.closed
+    assert BROWSER_REOPEN_WAIT_S in waits  # waited for the update to finish before reopening
+    with session_scope() as db:
+        assert runs.safety_cooldown_until(db) is None
+        assert get_session_row(db).status == "connected"
+
+
+def test_chrome_closing_every_time_fails_the_run_with_a_plain_message_and_no_cooldown(worker_client: WorkerClient) -> None:
+    seed_keywords("ai workshop")
+    run_id = queue()
+    closed = BrowserClosed("Page.evaluate: Target page, context or browser has been closed")
+    browsers = [FakeSearcher({"ai workshop": closed}) for _ in range(BROWSER_REOPENS + 1)]
+    waits: list[float] = []
+    _worker_with_browsers(worker_client, browsers, waits).poll_once()
+
+    row = run_row(run_id)
+    assert row["status"] == "failed" and row["abort_reason"] is None, row
+    assert row["msg"] == BROWSER_CLOSED_MESSAGE
+    assert all(b.searched == ["ai workshop"] for b in browsers)  # one try per browser, then give up
+    assert waits.count(BROWSER_REOPEN_WAIT_S) == BROWSER_REOPENS
+    with session_scope() as db:
+        assert runs.safety_cooldown_until(db) is None
+        assert get_session_row(db).status != "needs_attention"
+        runs.start_run(db)  # Run now is allowed straight away

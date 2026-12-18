@@ -62,7 +62,7 @@ from sales0.llm import LLMClient, get_llm_client
 from sales0.logging import bind_context, get_logger, unbind_context
 from sales0.jobs.session_log import log_run_start
 from sales0.scraper.urls import urn_from_href
-from sales0.scraper.errors import AccountSafetyStop, ScrapeError, SessionMissing
+from sales0.scraper.errors import BROWSER_CLOSED_MESSAGE, AccountSafetyStop, BrowserClosed, ScrapeError, SessionMissing
 from sales0.services import criteria as criteria_service
 from sales0.services import keywords as keywords_service
 from sales0.services import seen_posts
@@ -583,6 +583,10 @@ def execute(
     info: dict[str, int] = {"purged": 0}
     try:
         _execute(db, run_id, settings, llm, factory, sleep, rng or random.Random(), info)
+    except BrowserClosed as exc:  # Chrome closed under the run (e.g. an update): failed, never a safety stop
+        log.warning("scrape_browser_closed", error=str(exc)[:200])
+        db.rollback()
+        _finalise_crash(db, run_id, BROWSER_CLOSED_MESSAGE)
     except Exception as exc:  # noqa: BLE001 — last-resort: the run must never stay "running"
         log.exception("scrape_run_crashed", error_type=type(exc).__name__)
         db.rollback()

@@ -33,7 +33,8 @@ refs the caller asks for, on both the ``sdui`` and ``listitem`` tiers. ``search`
 
 Audit fixes (AUDIT_SCRAPER.md): #3 ``scrape_max_consecutive_errors`` (default 3) consecutive ``ScrapeError``s
 from ``scan`` across keywords end the run as ``AccountSafetyStop('rate_limited')`` (browser closed first;
-any successful scan resets the streak), and a 403 from the same-site background API latches too (a 403 on
+any successful scan resets the streak; a browser that died under the scan - ``browser_gone`` - is never
+counted: ``scan`` raises ``BrowserClosed`` at once, so a Chrome update is not reported as a rate limit), and a 403 from the same-site background API latches too (a 403 on
 the search DOCUMENT stays a keyword ``ScrapeError``); #8 ``page_load_budget`` caps the ``page.goto`` calls of
 this searcher (``page_loads``) - an exhausted budget ends ``scan`` with ``stop_reason='page_budget'`` before
 the next pass loads (the run-start feed check is the session check, not counted); #7 the "see more" budget is
@@ -68,7 +69,7 @@ from sales0.scraper.detection import (
     is_rate_limit_response,
     read_signals,
 )
-from sales0.scraper.errors import AccountSafetyStop, SafetyKind, ScrapeError, SessionMissing
+from sales0.scraper.errors import AccountSafetyStop, BrowserClosed, SafetyKind, ScrapeError, SessionMissing
 from sales0.scraper import selectors as S
 from sales0.scraper.pacing import Pacer, scaled_ms
 from sales0.scraper.parsing import (
@@ -103,6 +104,39 @@ _POLL_MS = 250
 def poll_ms(settings: Settings) -> int:
     """Interval between "did more cards appear" polls (scaled by the fixture-only pace knob)."""
     return scaled_ms(settings, _POLL_MS)
+
+
+try:  # Playwright raises this once the page, context or browser is gone; it is not exported by sync_api
+    from playwright._impl._errors import TargetClosedError as _TargetClosedError
+except ImportError:  # pragma: no cover - an older/newer Playwright: the message check below still applies
+    _TargetClosedError = None  # type: ignore[assignment,misc]
+
+# Playwright's wording for a dead page/context/browser (or a lost driver connection), lower-cased.
+_CLOSED_MARKERS = (
+    "target page, context or browser has been closed", "browser has been closed", "target closed",
+    "target crashed", "browser has disconnected", "connection closed",
+)
+
+
+def browser_gone(exc: BaseException | None) -> bool:
+    """True when ``exc``, or an exception it was raised from, is Playwright reporting that the page, context or
+    browser is gone (``TargetClosedError``: Chrome quit to install an update, crashed, or was closed).
+
+    Only Playwright's own errors count: sales0's ``ScrapeError`` wording ("Page closed while scrolling") is
+    used for any scroll failure, so it is not evidence. ``page.is_closed()`` is not used either: it stays False
+    after the browser process dies."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, PlaywrightError):
+            if _TargetClosedError is not None and isinstance(exc, _TargetClosedError):
+                return True
+            text = str(getattr(exc, "message", None) or exc).lower()
+            if any(marker in text for marker in _CLOSED_MARKERS):
+                return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
 
 # verify_in_context reason → the stop it means at run start (no_cookie / error handled separately).
 _SESSION_STOP: dict[str, SafetyKind] = {
@@ -315,10 +349,19 @@ class LinkedInSearcher:
     # ------------------------------------------------------------------ search
     def scan(self, keyword: str, max_posts: int) -> KeywordScrapeResult:
         """``_scan_keyword`` plus the consecutive-error breaker (audit #3): the Nth ``ScrapeError`` in a row
-        (any successful scan resets the count) stops the account as ``rate_limited``."""
+        (any successful scan resets the count) stops the account as ``rate_limited``.
+
+        A browser that died under the scan (Chrome restarted to install an update) is not LinkedIn's doing and
+        never counts toward the breaker: the searcher closes and raises ``BrowserClosed`` at once."""
         try:
             result = self._scan_keyword(keyword, max_posts)
-        except ScrapeError as exc:
+        except (ScrapeError, PlaywrightError) as exc:
+            if browser_gone(exc):
+                log.warning("scraper_browser_closed", keyword=keyword, error=str(exc)[:200])
+                self.close()
+                raise BrowserClosed(str(exc)[:300]) from exc
+            if not isinstance(exc, ScrapeError):
+                raise
             self._consecutive_errors += 1
             if self._consecutive_errors >= self._max_consecutive_errors:
                 log.warning("scraper_consecutive_errors", count=self._consecutive_errors, error=str(exc)[:200])

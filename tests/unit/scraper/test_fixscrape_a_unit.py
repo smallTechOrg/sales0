@@ -16,9 +16,12 @@ from sales0.scraper import permalink as P
 from sales0.scraper import search as search_module
 from sales0.scraper import selectors as S
 from sales0.scraper.detection import is_rate_limit_response
-from sales0.scraper.errors import AccountSafetyStop, ScrapeError
+from playwright._impl._errors import TargetClosedError
+from playwright.sync_api import Error as PlaywrightError
+
+from sales0.scraper.errors import AccountSafetyStop, BrowserClosed, ScrapeError
 from sales0.scraper.pacing import Pacer
-from sales0.scraper.search import LinkedInSearcher
+from sales0.scraper.search import LinkedInSearcher, browser_gone
 from sales0.scraper.session_store import AccountHandle, AccountSpec
 
 BASE = "https://www.linkedin.com"
@@ -244,6 +247,72 @@ def test_a_successful_scan_resets_the_error_streak(tmp_path: Any) -> None:
         except ScrapeError:
             pass
     assert searcher.is_open
+
+
+def _closed_error(where: str = "Page.goto") -> ScrapeError:
+    """What the searcher raises after Chrome died under it: a ScrapeError FROM Playwright's TargetClosedError."""
+    try:
+        raise TargetClosedError(f"{where}: Target page, context or browser has been closed")
+    except TargetClosedError as cause:
+        try:
+            raise ScrapeError(f"Could not open search results for 'x': {cause}") from cause
+        except ScrapeError as exc:
+            return exc
+
+
+def test_a_browser_that_closed_under_the_scan_is_not_a_rate_limit(tmp_path: Any) -> None:
+    # Run 20: Chrome restarted for an update; three keywords failed on the dead browser and the breaker
+    # reported "LinkedIn rate limit" (60-minute cool-down). The first closed error now ends the searcher instead.
+    searcher = _open_searcher(tmp_path)
+
+    def closed(keyword: str, max_posts: int) -> Any:
+        raise _closed_error()
+
+    searcher._scan_keyword = closed  # type: ignore[method-assign]
+    with pytest.raises(BrowserClosed) as gone:
+        searcher.scan("a", 5)
+    assert not isinstance(gone.value, (ScrapeError, AccountSafetyStop))
+    assert "has been closed" in str(gone.value)
+    assert searcher._consecutive_errors == 0 and not searcher.is_open  # closed, streak untouched
+
+
+def test_an_unwrapped_target_closed_error_is_browser_closed_too(tmp_path: Any) -> None:
+    searcher = _open_searcher(tmp_path)
+
+    def closed(keyword: str, max_posts: int) -> Any:
+        raise TargetClosedError("Page.evaluate: Target page, context or browser has been closed")
+
+    searcher._scan_keyword = closed  # type: ignore[method-assign]
+    with pytest.raises(BrowserClosed):
+        searcher.scan("a", 5)
+
+
+def test_other_page_errors_still_count_toward_the_breaker(tmp_path: Any) -> None:
+    # sales0's own "Page closed while scrolling" wording wraps ANY scroll failure: only Playwright's error decides.
+    searcher = _open_searcher(tmp_path)
+
+    def flaky(keyword: str, max_posts: int) -> Any:
+        try:
+            raise PlaywrightError("Timeout 30000ms exceeded.")
+        except PlaywrightError as cause:
+            raise ScrapeError(f"Page closed while scrolling: {cause}") from cause
+
+    searcher._scan_keyword = flaky  # type: ignore[method-assign]
+    for _ in range(2):
+        with pytest.raises(ScrapeError):
+            searcher.scan("a", 5)
+    with pytest.raises(AccountSafetyStop):
+        searcher.scan("b", 5)
+
+
+def test_browser_gone_reads_only_playwright_errors() -> None:
+    assert browser_gone(_closed_error())
+    assert browser_gone(TargetClosedError("x"))
+    assert browser_gone(PlaywrightError("Browser has been closed"))
+    assert browser_gone(PlaywrightError("Page.goto: Target crashed"))
+    assert not browser_gone(ScrapeError("Page closed while scrolling: boom"))  # our wording, no Playwright cause
+    assert not browser_gone(PlaywrightError("net::ERR_TIMED_OUT at https://www.linkedin.com/search"))
+    assert not browser_gone(None)
 
 
 def test_same_site_403_on_background_api_is_a_rate_limit_but_a_document_403_is_not() -> None:
