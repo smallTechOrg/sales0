@@ -208,21 +208,21 @@ class Settings(BaseSettings):
     linkedin_browser_channel: BrowserChannel = "auto"
     linkedin_connect_timeout_s: int = Field(300, ge=10)
     # Phase 1.1: minutes Run now stays refused after a safety stop (0 = off).
-    safety_cooldown_min: int = Field(60, ge=0)  # after rate_limited / captcha
-    safety_cooldown_checkpoint_min: int = Field(15, ge=0)  # after checkpoint / logout
+    safety_cooldown_min: int = Field(15, ge=0)  # after rate_limited / captcha
+    safety_cooldown_checkpoint_min: int = Field(5, ge=0)  # after checkpoint / logout
 
     # --- Scrape caps and pacing ---
     scrape_max_keywords_per_run: int = Field(40, ge=1)
     scrape_max_posts_per_keyword: int = Field(80, ge=1)
-    scrape_max_posts_per_day: int = Field(2000, ge=1)
-    # Fixscrape D: conservative defaults. 2 runs x (40 keywords x 3 passes = 120 searches) = 240 of the
-    # 600 page loads/day; one normal run still scans >= 200 posts (40 keywords x 3 passes x several cards).
-    scrape_max_runs_per_day: int = Field(2, ge=1)
+    scrape_max_posts_per_day: int = Field(5000, ge=1)
+    # Raised from 2 so failed or aborted runs don't block the day: 10 runs x 120 searches = 1200 of the
+    # 2000 page loads/day, leaving room for profile visits and permalink pages.
+    scrape_max_runs_per_day: int = Field(10, ge=1)
     # Search/profile page loads per LinkedIn account per local day (search passes, profile visits and
     # permalink pages all count; scanned pages count, not only kept posts). A run stops when it is used up.
-    scrape_max_pageloads_per_day: int = Field(600, ge=1)
+    scrape_max_pageloads_per_day: int = Field(2000, ge=1)
     # Consecutive page errors (timeouts / failed loads) that stop a run as 'rate_limited' (cool-down).
-    scrape_max_consecutive_errors: int = Field(3, ge=1)
+    scrape_max_consecutive_errors: int = Field(5, ge=1)
     # Keep a cleaned copy of the result cards when a keyword ends with a layout warning (Runs page > download).
     scrape_layout_samples: bool = True
     scrape_delay_min_s: float = Field(3.0, ge=0)
@@ -332,7 +332,7 @@ class Settings(BaseSettings):
     # Fixscrape D: profile visits per LinkedIn account per local day (counted in the page-load total too)
     # and watch runs per account per day (watch runs do not use the discovery run allowance).
     watch_max_visits_per_day: int = Field(30, ge=1)
-    watch_max_runs_per_day: int = Field(2, ge=1)
+    watch_max_runs_per_day: int = Field(5, ge=1)
     # Scheduled watch start = scheduler_watch_time + a per-day pseudo-random 0..N minute delay (0 = exact time),
     # so the account is not opened at the same minute every day.
     watch_start_jitter_min: int = Field(30, ge=0, le=240)

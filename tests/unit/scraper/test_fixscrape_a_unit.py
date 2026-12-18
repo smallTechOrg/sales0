@@ -28,6 +28,7 @@ BASE = "https://www.linkedin.com"
 
 
 def _settings(tmp_path: Any, **over: Any) -> Settings:
+    over.setdefault("scrape_max_consecutive_errors", 3)  # the breaker tests count to 3
     return Settings(data_dir=str(tmp_path), **over)
 
 

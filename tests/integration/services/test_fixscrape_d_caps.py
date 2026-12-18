@@ -59,8 +59,8 @@ def test_new_conservative_defaults() -> None:
             return Settings.model_fields[name].default
 
     s = _D()
-    assert (s.scrape_max_runs_per_day, s.scrape_max_passes_per_keyword, s.scrape_max_pageloads_per_day) == (2, 3, 600)
-    assert (s.scrape_max_consecutive_errors, s.watch_max_visits_per_day, s.watch_max_runs_per_day) == (3, 30, 2)
+    assert (s.scrape_max_runs_per_day, s.scrape_max_passes_per_keyword, s.scrape_max_pageloads_per_day) == (10, 3, 2000)
+    assert (s.scrape_max_consecutive_errors, s.watch_max_visits_per_day, s.watch_max_runs_per_day) == (5, 30, 5)
     # arithmetic: a normal run = 40 keywords x 3 passes = 120 page loads, so 2 runs = 240 of 600; >= 200 posts/run
     # needs only ~2 cards per pass.
     assert 2 * s.scrape_max_keywords_per_run * s.scrape_max_passes_per_keyword <= s.scrape_max_pageloads_per_day

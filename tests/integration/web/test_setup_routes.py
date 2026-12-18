@@ -45,7 +45,7 @@ def test_setup_page_lists_seeded_offerings_by_group_and_empty_keywords(client: T
     assert re.findall(r'<span class="chip">([^<]+)</span>\s*<button', tab)[:4] == ["Training", "Training", "Services", "Products"]
     assert "No keywords yet - add some above (pick this offering) or ask the AI." in tab
     assert 'id="add-suggested-keywords"' in tab and 'id="kw-add-form"' in tab and 'id="setup-tabs"' in html
-    assert "Change these in .env" in html and "Posts scanned per day" in html and "2000" in html
+    assert "Change these in .env" in html and "Posts scanned per day" in html and "5000" in html
     card = html.split('id="linkedin-card"', 1)[1].split("</section>", 1)[0]
     assert "sales0 opens Google Chrome with its own sales0 profile on this computer." in card
     assert 'id="browser-note"' in card
