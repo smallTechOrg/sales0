@@ -23,6 +23,7 @@ def _env(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SALES0_WATCH_PROFILE_PAUSE_MIN_S", "0")
     monkeypatch.setenv("SALES0_WATCH_PROFILE_PAUSE_MAX_S", "0")
     monkeypatch.setenv("SALES0_SAFETY_COOLDOWN_MIN", "60")
+    monkeypatch.setenv("SALES0_SCRAPE_MAX_CONSECUTIVE_ERRORS", "3")  # the breaker tests count to 3
     reset_settings()
     set_session_status("connected")
 

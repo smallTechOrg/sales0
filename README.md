@@ -180,15 +180,15 @@ sales0 only uses your own logged-in session and searches gently. You can change 
 `.env`. The Setup page ("Safety limits") shows the values in effect.
 
 - **Caps (per LinkedIn account, per local day):** at most `SALES0_SCRAPE_MAX_RUNS_PER_DAY` discovery
-  runs (default 2; aborted runs count), `SALES0_SCRAPE_MAX_POSTS_PER_DAY` posts scanned (2000),
-  `SALES0_SCRAPE_MAX_PAGELOADS_PER_DAY` LinkedIn page loads (600: search passes, profile visits and
+  runs (default 10; aborted runs count), `SALES0_SCRAPE_MAX_POSTS_PER_DAY` posts scanned (5000),
+  `SALES0_SCRAPE_MAX_PAGELOADS_PER_DAY` LinkedIn page loads (2000: search passes, profile visits and
   permalink pages all count, scanned pages as well as kept posts), `SALES0_SCRAPE_MAX_KEYWORDS_PER_RUN`
   keywords per run (40), `SALES0_SCRAPE_MAX_PASSES_PER_KEYWORD` search passes per keyword (3) and
   `SALES0_SCRAPE_MAX_POSTS_PER_KEYWORD` posts per keyword (80). Prospect-watch runs have their own caps
-  (`SALES0_WATCH_MAX_RUNS_PER_DAY` 2, `SALES0_WATCH_MAX_VISITS_PER_DAY` 30 profile visits) but share the
+  (`SALES0_WATCH_MAX_RUNS_PER_DAY` 5, `SALES0_WATCH_MAX_VISITS_PER_DAY` 30 profile visits) but share the
   post and page-load totals. When a run uses up the page-load or visit allowance it ends early (the run
   detail says which limit) and the next run is refused until midnight.
-- **Error breaker:** `SALES0_SCRAPE_MAX_CONSECUTIVE_ERRORS` (3) page errors in a row (timeouts, failed
+- **Error breaker:** `SALES0_SCRAPE_MAX_CONSECUTIVE_ERRORS` (5) page errors in a row (timeouts, failed
   loads) are treated as a rate limit: the run stops and the cool-down starts.
 - **Chrome closing under a run** (for example when it restarts to install an update) is not a
   rate limit and starts no cool-down. The laptop worker waits 30 s, reopens Chrome and carries on
@@ -202,8 +202,8 @@ sales0 only uses your own logged-in session and searches gently. You can change 
   paused. Posts saved before the stop are kept and triaged. The keyword that was being
   searched is searched last next time. To recover, press **Connect LinkedIn** in Setup: the
   sales0 Chrome window opens on LinkedIn so you can resolve it there.
-- **Cool-down:** even after the light is green again, Run now stays disabled for 60 minutes
-  after a rate limit or captcha, and 15 minutes after a checkpoint or logout
+- **Cool-down:** even after the light is green again, Run now stays disabled for 15 minutes
+  after a rate limit or captcha, and 5 minutes after a checkpoint or logout
   (`SALES0_SAFETY_COOLDOWN_MIN`, `SALES0_SAFETY_COOLDOWN_CHECKPOINT_MIN`). The Runs page says
   "LinkedIn asked us to slow down — next run allowed after HH:MM". Re-check and Connect do
   not shorten it. A stop found by a Re-check starts the cool-down too, and during it **Re-check
@@ -215,19 +215,19 @@ sales0 only uses your own logged-in session and searches gently. You can change 
   badge, and that keyword's Message in the run detail says what was missed. It is a warning,
   not a problem with your account; runs stay allowed. Please report the keyword.
 
-### Safety defaults (conservative)
+### Safety defaults
 
 | Setting | Default | Notes |
 |---|---|---|
-| `SALES0_SCRAPE_MAX_RUNS_PER_DAY` | 2 | was 4 |
+| `SALES0_SCRAPE_MAX_RUNS_PER_DAY` | 10 | was 2 |
 | `SALES0_SCRAPE_MAX_PASSES_PER_KEYWORD` | 3 | was 6 |
-| `SALES0_SCRAPE_MAX_PAGELOADS_PER_DAY` | 600 | new, per account |
-| `SALES0_SCRAPE_MAX_CONSECUTIVE_ERRORS` | 3 | new |
+| `SALES0_SCRAPE_MAX_PAGELOADS_PER_DAY` | 2000 | was 600, per account |
+| `SALES0_SCRAPE_MAX_CONSECUTIVE_ERRORS` | 5 | was 3 |
 | `SALES0_WATCH_MAX_VISITS_PER_DAY` | 30 | new, per account |
-| `SALES0_WATCH_MAX_RUNS_PER_DAY` | 2 | new, per account |
+| `SALES0_WATCH_MAX_RUNS_PER_DAY` | 5 | was 2, per account |
 | `SALES0_WATCH_START_JITTER_MIN` | 30 | scheduled watch starts 0-30 min after its time, different each day |
 
-The arithmetic: a full run is 40 keywords x 3 passes = 120 searches, so two runs use 240 of the 600 page
+The arithmetic: a full run is 40 keywords x 3 passes = 120 searches, so ten runs use 1200 of the 2000 page
 loads, leaving room for permalink pages and the watch (30 visits). A normal run still scans 200+ posts
 (that needs about two result cards per pass). Raise the caps in `.env` at your own risk.
 
@@ -483,14 +483,14 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_LINKEDIN_MODE` | live \| fixture | `live` | `live` drives the real LinkedIn; `fixture` uses the local fake site (tests/demo). |
 | `SALES0_LINKEDIN_BROWSER_CHANNEL` | auto \| chrome \| chromium | `auto` | `auto` (installed Chrome, else bundled Chromium), `chrome`, or `chromium`. |
 | `SALES0_LINKEDIN_CONNECT_TIMEOUT_S` | int | `300` | How long the headed LinkedIn login window may stay open. |
-| `SALES0_SAFETY_COOLDOWN_MIN` | int | `60` | Minutes a LinkedIn account stays paused after a rate-limit/captcha stop (0 = off). |
-| `SALES0_SAFETY_COOLDOWN_CHECKPOINT_MIN` | int | `15` | Minutes paused after a checkpoint/logout stop. |
+| `SALES0_SAFETY_COOLDOWN_MIN` | int | `15` | Minutes a LinkedIn account stays paused after a rate-limit/captcha stop (0 = off). |
+| `SALES0_SAFETY_COOLDOWN_CHECKPOINT_MIN` | int | `5` | Minutes paused after a checkpoint/logout stop. |
 | `SALES0_SCRAPE_MAX_KEYWORDS_PER_RUN` | int | `40` | Max search phrases per discovery run. |
 | `SALES0_SCRAPE_MAX_POSTS_PER_KEYWORD` | int | `80` | Max posts read per phrase. |
-| `SALES0_SCRAPE_MAX_POSTS_PER_DAY` | int | `2000` | Max posts read per day. |
-| `SALES0_SCRAPE_MAX_RUNS_PER_DAY` | int | `2` | Max discovery runs per LinkedIn account per day (default 2; was 4). Watch runs have their own cap. |
-| `SALES0_SCRAPE_MAX_PAGELOADS_PER_DAY` | int | `600` | Max LinkedIn page loads (search passes, profile visits, permalink pages) per account per day (default 600). A run ends early when it is used up. |
-| `SALES0_SCRAPE_MAX_CONSECUTIVE_ERRORS` | int | `3` | Consecutive page errors (timeouts, failed loads) that stop a run as rate-limited and start the cool-down (default 3). |
+| `SALES0_SCRAPE_MAX_POSTS_PER_DAY` | int | `5000` | Max posts read per day. |
+| `SALES0_SCRAPE_MAX_RUNS_PER_DAY` | int | `10` | Max discovery runs per LinkedIn account per day (default 10; was 2). Watch runs have their own cap. |
+| `SALES0_SCRAPE_MAX_PAGELOADS_PER_DAY` | int | `2000` | Max LinkedIn page loads (search passes, profile visits, permalink pages) per account per day (default 2000). A run ends early when it is used up. |
+| `SALES0_SCRAPE_MAX_CONSECUTIVE_ERRORS` | int | `5` | Consecutive page errors (timeouts, failed loads) that stop a run as rate-limited and start the cool-down (default 5). |
 | `SALES0_SCRAPE_LAYOUT_SAMPLES` | bool | `True` | When a keyword ends with a layout warning, keep a cleaned copy of its result cards (structure and visible text only; no cookies, scripts or images) that the run page offers for download, so a LinkedIn markup change can be fixed from evidence. `false` = never keep one. |
 | `SALES0_SCRAPE_DELAY_MIN_S` | float | `3.0` | Min human-like delay between actions (seconds). |
 | `SALES0_SCRAPE_DELAY_MAX_S` | float | `9.0` | Max delay between actions (seconds). |
@@ -556,7 +556,7 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_WATCH_MIN_DAYS_BETWEEN_CHECKS` | float | `3.0` | Prospect watch: minimum days before the same profile is visited again. |
 | `SALES0_WATCH_MAX_POSTS_PER_PROFILE` | int | `15` | Prospect watch: max posts read per profile visit (also bounded by the daily post cap). |
 | `SALES0_WATCH_MAX_VISITS_PER_DAY` | int | `30` | Prospect watch: max profile visits per LinkedIn account per day (default 30); visits also count in the page-load cap. |
-| `SALES0_WATCH_MAX_RUNS_PER_DAY` | int | `2` | Prospect watch: max watch runs per LinkedIn account per day (default 2). |
+| `SALES0_WATCH_MAX_RUNS_PER_DAY` | int | `5` | Prospect watch: max watch runs per LinkedIn account per day (default 5). |
 | `SALES0_WATCH_START_JITTER_MIN` | int | `30` | Scheduled prospect watch starts `SALES0_SCHEDULER_WATCH_TIME` plus a per-day pseudo-random 0..N minute delay (default 30; 0 = exact time). |
 | `SALES0_WATCH_PROFILE_PAUSE_MIN_S` | float | `20.0` | Prospect watch: minimum pause between two profile visits (seconds). |
 | `SALES0_WATCH_PROFILE_PAUSE_MAX_S` | float | `60.0` | Prospect watch: maximum pause between two profile visits (seconds). |

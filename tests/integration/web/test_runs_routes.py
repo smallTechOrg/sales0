@@ -38,7 +38,7 @@ def test_empty_runs_page_disables_run_now_until_linkedin_is_connected(client: Te
     panel = _panel(html)
     assert _run_now_disabled(panel)
     assert "Connect LinkedIn first (Setup → Connect LinkedIn)." in panel
-    assert "Today: 0/50 runs · 0/2000 posts scanned · max 40 keywords × 80 posts per run" in panel
+    assert "Today: 0/50 runs · 0/5000 posts scanned · max 40 keywords × 80 posts per run" in panel
     assert "No runs yet." in html.split('id="run-history"', 1)[1]
 
     refused = client.post("/runs", headers=HX)
@@ -64,7 +64,7 @@ def test_daily_run_cap_disables_run_now_with_the_count(client: TestClient, monke
     make_run("succeeded", posts_seen=4, started_at=utcnow())  # not 5 minutes ago: just after midnight that is yesterday
     panel = unescape(_panel(client.get("/runs").text))
     assert "Daily run limit reached (1/1)." in panel and _run_now_disabled(panel)
-    assert "Today: 1/1 runs · 4/2000 posts scanned" in panel
+    assert "Today: 1/1 runs · 4/5000 posts scanned" in panel
 
 
 def test_running_run_polls_every_second_with_counters(client: TestClient) -> None:
