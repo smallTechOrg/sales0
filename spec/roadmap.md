@@ -621,3 +621,115 @@ What the tests assert:
 2. **S2 (SMA-229).** Log out, then press **Sign in with Google**. The address Zer0 receives contains `prompt=select_account` (check it in the browser's address bar or Network tab). Until Zer0 ships its side, sign-in works exactly as before. After Zer0 honours `prompt`, Google shows its account chooser every time, even when the browser is already signed in to one Google account.
 
 No surface this round is a stub.
+
+---
+
+### Phase scraper0 backend (SMA-187 Phase 4) — read LinkedIn through the person's scraper0 runner
+
+**Goal:** an admin switches one LinkedIn account to "scraper0 runner" in Setup, presses **Check scraper0** and sees the
+runner online and signed in, then **Run now** finds and triages posts exactly as a browser run does, a prospect-watch
+run reads tracked profiles, and **Research** fetches the company page, all through scraper0, locally and on the hosted
+app; every other account (and every account by default) keeps reading with the browser, unchanged.
+
+**Capabilities (spec):** [scraper0-backend](capabilities/scraper0-backend.md) (keyword discovery via `search_posts`,
+prospect watch via `recent_activity`, company page via `company_page_text`, the hosted step driver, the Setup row).
+Binding wire contract: `/Users/sai/workspace/code/web-scraper/spec/sales0-integration.md` (read only). Design:
+`architecture.md` → `## scraper0 backend (SMA-187 Phase 4)`; schema `data.md` → `## scraper0 backend (q44)`; routes
+`api.md` → `## scraper0 backend`; hooks `ui.md` → Test hooks.
+
+**Migration:** `q44_scraper0_6b1e9d27` (`down_revision = "q43_drop_gmail_3e8f1a5c"`): seven in-place columns and the
+leaf table `scraper0_run_state`; no rebuild of a referenced table.
+
+**AI-native lens:** no change to `agent.md`. Triage, its prompt and its few-shot are untouched; scraper0 changes only
+where the page is read. No AI is added (scraper0 itself runs zero AI, contract P3.14).
+
+**Independent slices (all seven fan out at once; file ownership is disjoint).** A slice may *read* any file but may
+*edit* only the files it owns. A dependency below means "codes against the signatures in `architecture.md` and finishes
+its tests after that slice lands"; nobody waits to start. If a slice's change breaks a test in a file it does not own,
+it stops and reports the failing test id; it does not edit that file. No slice edits `src/sales0/web/static/css/app.css`,
+`tests/conftest.py`, `pyproject.toml` or `uv.lock` (httpx is already a dependency; no new package).
+
+| Slice | Owns (edit rights; new files marked *new*) | Depends on |
+|---|---|---|
+| **A — Data, settings, account gates** | `src/sales0/db/models/enums.py` (`LINKEDIN_READ_BACKENDS`, `SCRAPER0_RUN_KINDS`, `SCRAPER0_PHASES`), `src/sales0/db/models/linkedin.py` (4 columns), `src/sales0/db/models/research.py` (`WorkerTask` 3 columns), *new* `src/sales0/db/models/scraper0.py` (`Scraper0RunState`), `src/sales0/db/models/__init__.py` (export), *new* `migrations/versions/q44_scraper0_6b1e9d27.py`, `src/sales0/config.py` (the eleven settings + validators + properties), `src/sales0/envdocs.py` (`HELP` entries), `README.md` (the env-docs block only, regenerated with `env-docs --write`), `.env.example` (the scraper0 block), `src/sales0/services/linkedin_accounts.py` (view fields, `read_backend_of`, `set_read_backend`, `scraper0_run_as`, `note_scraper0_cooldown`, `scraper0_account_ids`), `src/sales0/services/runs.py` (`_check` gates, `safety_cooldown_until`, `start_run` queue text), `src/sales0/services/session.py` (backend-aware messages), *new* `tests/integration/db/test_migration_q44_scraper0.py`, *new* `tests/unit/test_scraper0_settings.py`, *new* `tests/integration/services/test_linkedin_accounts_scraper0.py`, *new* `tests/integration/services/test_runs_scraper0_gates.py`; `tests/unit/docs/test_env_docs.py` only if it breaks | none |
+| **B — scraper0 client + adapters** | *new* `src/sales0/scraper/scraper0_client.py`, *new* `src/sales0/scraper/scraper0_adapt.py`, `src/sales0/scraper/errors.py` (`BackendUnavailable`, `RunnerLost`, `partial`, `SessionMissing(message=)`), *new* `tests/support/fake_scraper0.py`, *new* `tests/fixtures/scraper0/` (one synthetic JSON answer per contract row), *new* `tests/unit/scraper/test_scraper0_client.py`, *new* `tests/unit/scraper/test_scraper0_adapt.py`, *new* `tests/unit/scraper/test_scraper0_reactions.py`; `tests/unit/scraper/test_errors_and_types.py` only if it breaks | none (reads A's setting names from the spec; its tests build the client with explicit arguments) |
+| **C — Local backend, seam, jobs** | *new* `src/sales0/scraper/scraper0_backend.py` (`Scraper0Searcher`), *new* `src/sales0/services/read_backend.py`, `src/sales0/jobs/discovery_job.py` (factory via the seam, partial ingest, `BackendUnavailable`, backend-aware not-logged-in text), `src/sales0/jobs/watch_job.py` (factory via the seam, the `_WatchRun` split, `finalise_watch`, partial ingest, `RunnerLost`), *new* `tests/unit/scraper/test_scraper0_searcher.py`, *new* `tests/integration/jobs/test_discovery_scraper0.py`, *new* `tests/integration/jobs/test_watch_scraper0.py`; `tests/integration/jobs/test_discovery_job_logic.py`, `tests/integration/jobs/test_discovery_fixture_run.py` and the existing watch job tests only if they break | A (columns, `linkedin_accounts.*`), B (client, adapters, errors) |
+| **D — Hosted step driver** | *new* `src/sales0/services/scraper0_driver.py`, `src/sales0/services/worker_service.py` (`claim_run(db, run_id, *, worker_name, now) -> ScrapeRun \| None` with the conditional UPDATE; `claim` skips scraper0-account and watch runs; `reap_stale` split; `end_run_plain` = today's `_end_plain` made public; `SCRAPER0_LOST_MESSAGE`), `src/sales0/services/tracked_profiles.py` (`start_watch_run` hosted queueing for a scraper0 account, queue text), *new* `tests/integration/worker/test_scraper0_driver_discovery.py`, *new* `tests/integration/worker/test_scraper0_driver_watch.py`, *new* `tests/integration/worker/test_scraper0_driver_lease_stop_stale.py`, *new* `tests/integration/worker/test_laptop_claim_skips_scraper0.py`; `tests/integration/worker/test_worker_roundtrip.py` only if it breaks | A, B, C (`read_backend`, the `_WatchRun` split, `finalise_watch`), E (`advance_scraper0_task`, `pending_scraper0_tasks`) |
+| **E — Company page through scraper0** | `src/sales0/services/research/linkedin_page.py` (`advance_scraper0_task`, `pending_scraper0_tasks`, `queue_for_prospect` / `status_for` / `claim_next` / `_message` scraper0 paths), *new* `tests/integration/research/test_company_page_scraper0.py`; `tests/integration/research/test_company_page_task.py` only if it breaks | A, B; C (`read_backend.scraper0_client`, `backend_of`) |
+| **F — Web** | *new* `src/sales0/web/routes/scraper0.py` (four routes), `src/sales0/web/app.py` (include the router; nothing else), `src/sales0/web/routes/setup.py` (`_accounts_ctx` passes `scraper0_configured`; nothing else), `src/sales0/web/routes/runs.py` (`_panel_ctx` adds `scraper0_run` = driver-owned + email; nothing else), `src/sales0/web/routes/schedule.py` (the hosted watch guard), `src/sales0/web/templates/setup/_linkedin_accounts.html`, *new* `src/sales0/web/templates/setup/_scraper0_status.html`, `src/sales0/web/templates/runs/_panel.html`, *new* `src/sales0/services/scraper0_status.py`, *new* `tests/integration/web/test_scraper0_setup.py`, *new* `tests/integration/web/test_scraper0_advance_routes.py`, `tests/integration/web/test_every_page_renders.py` (add the "a scraper0 account" and "a driver-owned active run" states only) | A, B; D (`advance_due`); C (`read_backend`) |
+| **G — CLI live check + runbook** | `src/sales0/cli.py` (`scraper0-check --account ID [--keyword PHRASE \| --profile SLUG \| --company SLUG]`: prints the runner line, then at most ONE read, counts only: posts, new-to-pass, page loads, stop reason; never a write), *new* `docs/scraper0.md` (configure, pair, check, switch, switch back, hosted notes, the contract gaps), *new* `tests/unit/test_cli_scraper0_check.py` (fake transport) | B, C |
+
+**Shared files no slice edits:** `src/sales0/worker/**` (the laptop worker is unchanged), `src/sales0/scraper/search.py`,
+`profile_watch.py`, `company_page.py`, `permalink.py`, `variants.py`, `types.py` (`StopReason` already has
+`page_budget`), `src/sales0/web/context.py`, `src/sales0/web/templates/pipeline/_research.html` (its existing
+`li_status.detail` carries the new wording).
+
+**Gate** (each line separately, from `/Users/sai/workspace/code/sales0`; `.env` real keys as for every phase; no test
+touches the network, LinkedIn or a real scraper0; never `data/sales0.db`):
+
+```bash
+uv sync
+uv run ruff check
+Q44_DB="sqlite:///$(mktemp -d)/q44.db"
+SALES0_DATABASE_URL="$Q44_DB" uv run alembic upgrade head
+SALES0_DATABASE_URL="$Q44_DB" uv run alembic current        # must print: q44_scraper0_6b1e9d27 (head)
+SALES0_DATABASE_URL="$Q44_DB" uv run alembic check          # no drift between models and migrations
+uv run python -m sales0.cli env-docs --check README.md
+uv run pytest tests/unit -q -n auto
+uv run pytest tests/integration/db/test_migration_q44_scraper0.py tests/integration/services/test_linkedin_accounts_scraper0.py tests/integration/services/test_runs_scraper0_gates.py tests/integration/jobs/test_discovery_scraper0.py tests/integration/jobs/test_watch_scraper0.py tests/integration/worker tests/integration/research tests/integration/web/test_scraper0_setup.py tests/integration/web/test_scraper0_advance_routes.py tests/integration/web/test_every_page_renders.py -q
+uv run pytest tests/integration -q -n auto                 # the whole suite: every browser path unchanged
+uv run pytest tests/e2e -q                                  # unchanged journeys still pass (live server, headless Chromium)
+# production engine (hosted runs PostgreSQL): when a PG URL is available
+SALES0_TEST_POSTGRES_URL="$SALES0_TEST_POSTGRES_URL" uv run pytest tests/integration/db/test_migration_q44_scraper0.py tests/integration/worker tests/integration/research/test_company_page_scraper0.py -q
+```
+
+Per-slice fast loops (a slice is done when its own line is green AND the unit + integration lines above are):
+- A `uv run pytest tests/unit/test_scraper0_settings.py tests/unit/docs/test_env_docs.py tests/integration/db/test_migration_q44_scraper0.py tests/integration/services/test_linkedin_accounts_scraper0.py tests/integration/services/test_runs_scraper0_gates.py -q`
+- B `uv run pytest tests/unit/scraper/test_scraper0_client.py tests/unit/scraper/test_scraper0_adapt.py tests/unit/scraper/test_scraper0_reactions.py -q`
+- C `uv run pytest tests/unit/scraper/test_scraper0_searcher.py tests/integration/jobs -q`
+- D `uv run pytest tests/integration/worker -q`
+- E `uv run pytest tests/integration/research -q`
+- F `uv run pytest tests/integration/web/test_scraper0_setup.py tests/integration/web/test_scraper0_advance_routes.py tests/integration/web/test_every_page_renders.py -q`
+- G `uv run pytest tests/unit/test_cli_scraper0_check.py -q`
+
+What the tests assert (computed values, not status codes alone): the success criteria of
+[scraper0-backend](capabilities/scraper0-backend.md). In particular B's `test_scraper0_reactions.py` has one
+parametrised case per row of the contract's `/v2` table and per row of its polled-job table, each with `usage` /
+`partial` / `safety` absent and again null (and `data.result` null for `runner_offline` / `runner_busy` /
+`runner_lost`); C's and D's run tests compare the stored `seen_posts` / enquiries / run and keyword counters of a
+scraper0 run with the same fake posts read through the local and the hosted path (equal); D asserts each step's
+measured duration (fake clock) stays under `SALES0_SCRAPER0_STEP_BUDGET_S` and that the only cancel ever recorded is the
+Stop's; every suite asserts the sentinel API key appears in no captured log line or response body and that only the
+three read actions were submitted.
+
+**How the user tests it (handoff seed).** Local sales0 against your local scraper0 on `:5001`, your paired runner and
+your real LinkedIn account. Reads only; each keyword pass is one LinkedIn page load.
+1. **scraper0 side.** In the scraper0 dashboard (`http://127.0.0.1:5001`), **API keys** → create a key for the
+   workspace. On your machine: `uv run scraper0 agent pair` (once), `uv run scraper0 agent login linkedin-com`, then
+   keep `uv run scraper0 agent run` running.
+2. **sales0 `.env`:** `SALES0_SCRAPER0_BASE_URL=http://127.0.0.1:5001`, `SALES0_SCRAPER0_API_KEY=s0k_…`. For a short
+   first run also `SALES0_SCRAPE_MAX_KEYWORDS_PER_RUN=2`. Start `uv run python -m sales0` and sign in as an admin.
+3. **CLI check (optional):** `uv run python -m sales0.cli scraper0-check --account 1` prints "Runner '<name>' online ·
+   LinkedIn signed in · N / 2000 page loads today"; `… --keyword "hiring ai trainer"` reads one pass and prints counts
+   only (posts, page loads 1, stop reason).
+4. **Setup → LinkedIn accounts:** on your account set **Reads through** = *scraper0 runner*, leave the email (your
+   sign-in email is the default) or type your scraper0 email, **Save**. Connect / Re-check disappear for that row.
+   Press **Check scraper0**: the green line shows your runner online and signed in. Stop `scraper0 agent run` and press
+   it again: "offline - start `scraper0 agent run`"; start it again.
+5. **Run now** (Runs page). The step text says "through scraper0"; the scraper0 dashboard's jobs list shows one
+   `search_posts` job per pass. The run ends "Run finished - scanned … · new … · relevant …", the Inbox / Skipped by AI
+   tabs fill as with the browser, and a second run right after scans the same posts as "already seen".
+6. **Prospect watch:** with a tracked person (a company's **Add person to track**), **Schedule → Profile watch → Run now**: a
+   `recent_activity` job per profile; the watch log shows posts checked / new / relevant.
+7. **Research:** on a prospect whose company has a LinkedIn page, press **Research**; the "LinkedIn page:" line says
+   "being read through scraper0"; reload after a minute: "fetched <time>"; press **Research** again to use it.
+8. **Switch back:** set **Reads through** = *This app's browser* and **Save**; the next run opens the sales0 Chrome as
+   before (nothing was erased).
+9. **Hosted (after deploy, same settings as Secret Manager + env):** switch the hosted default account to scraper0,
+   **Run now**, and keep the Runs page open: it advances every 5 s ("This page keeps the run going while it is open").
+   Close the tab mid-run and reopen it: the run continues from where it was. **Stop** during a pass: the scraper0 job
+   shows `cancelled` and the run ends "Stopped by an admin." with the posts read so far kept.
+
+Labelled limits (not stubs): a hosted scraper0 run advances only while a page is open or something calls
+`POST /api/scraper0/tick` (configuring a scheduler for it is infra work, out of scope); the header status light still
+describes the laptop worker.

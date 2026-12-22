@@ -74,6 +74,8 @@ Group seeds: Training (1), Services (2), Products (3).
 | counter_day, runs_today, posts_today | str(10) null / int / int | Snapshot of this account's daily counters (local date), refreshed at the end of each run. Eligibility always recomputes from `scrape_runs`. |
 | created_at, updated_at | datetime | |
 
+q44 adds `read_backend`, `scraper0_run_as`, `scraper0_cooldown_until`, `scraper0_cooldown_kind` (`## scraper0 backend (q44)`).
+
 Constraints: CHECK on `status` and `backend`; index on `owner_member_id`. The migration creates the table, adds `scrape_runs.linkedin_account_id` (below), inserts the DEFAULT account from the `linkedin_session` singleton (status, last_* and error copied; folder backend; the profile name for the configured mode and channel) and stamps every existing run with it. `status_history` rows for account status changes keep `entity_type='linkedin_session'` with `entity_id` = the account id.
 
 ### linkedin_session (LEGACY since p8: singleton, id = 1, seeded; no longer read or written)
@@ -640,3 +642,60 @@ This section SUPERSEDES the Lifecycle block above wherever they differ. Words us
 No CHECK constraints on the new columns (validated in `services/crm/lifecycle.py` / `deals.py`; no rebuild of the FK-referenced tables). `prospects`, `leads` and `clients` stay: they are the company's outreach + deal ledger and the only things follow-ups, outreach, research, notes, flags, characteristics and the timeline attach to. `db/company_projection.py` (Session `after_flush`) derives the company columns from them (client > open lead > open prospect > off-ramp from the latest closure); `do_not_contact` / `lost_client` are company-only and never overwritten. One outreach record per company for NEW data (an accepted enquiry or a manual add for a company that already has one joins it); existing duplicates are not merged (they roll up: the most advanced wins).
 
 Backfill (no row deleted or re-keyed): every prospect / client without a company gets one (matched by name key, else created from its name: this is where an `outreach_person` prospect becomes a company of one); `leads.company_id` and accepted `enquiries.company_id` are filled from the prospect; each company's lifecycle is derived from its rows; each accepted enquiry gets a deal status (lead stage if the prospect has a lead, `no_response` / `lost` / `on_hold` if closed, else the prospect stage). Downgrade drops the new columns and deletes nothing.
+
+## scraper0 backend (q44)
+
+Migration `migrations/versions/q44_scraper0_6b1e9d27.py`, `down_revision = "q43_drop_gmail_3e8f1a5c"` (the head before
+this phase). See `capabilities/scraper0-backend.md` and `architecture.md` → `## scraper0 backend (SMA-187 Phase 4)`.
+
+| Table.column | Type | Notes |
+|---|---|---|
+| `linkedin_accounts.read_backend` | varchar(10) NOT NULL default `browser` | `browser` \| `scraper0` (`enums.LINKEDIN_READ_BACKENDS`). Which backend reads LinkedIn for this account. Service-validated in `linkedin_accounts.set_read_backend`, **no CHECK**: `linkedin_accounts` is FK-referenced (`scrape_runs`, `worker_tasks`), so a CHECK would need a rebuild. Independent of `backend` (`folder` \| `db`, the browser's session store), which keeps its CHECK unchanged. |
+| `linkedin_accounts.scraper0_run_as` | varchar(254) NULL | the person's scraper0 sign-in email, stored lower-cased and trimmed; NULL = use the owner member's `team_members.email`. Validated as `local@domain` (≤ 254). |
+| `linkedin_accounts.scraper0_cooldown_until` | datetime NULL | scraper0's own pause of this person's LinkedIn reads, as last reported (`safety.cooldown_until`, a 429 `cooldown`, or `GET /v1/runners` `pacing.cooldown.until`). `runs.safety_cooldown_until` takes the latest of this (while in the future), the latest aborted run and `last_stop_at`. Kept only ever later (`max(stored, new)`), except that **Check scraper0** showing no pause clears it. |
+| `linkedin_accounts.scraper0_cooldown_kind` | varchar(20) NULL | the reported kind (`rate_limited` \| `captcha` \| `checkpoint` \| `logout` \| `error_streak`), for the message only |
+| `worker_tasks.read_backend` | varchar(10) NULL | NULL / `browser` = a laptop-worker task (today); `scraper0` = driven through scraper0. Set at queue time. |
+| `worker_tasks.scraper0_job_id` | varchar(64) NULL | the scraper0 job of the task (`job_…`) |
+| `worker_tasks.scraper0_next_poll_at` | datetime NULL | throttle + lease of the task's next scraper0 request |
+
+**New table `scraper0_run_state`** (a leaf: nothing references it, so its CHECKs follow the `in_check` style of
+`db/models/linkedin.py`; model `db/models/scraper0.py::Scraper0RunState`):
+
+| Field | Type | Notes |
+|---|---|---|
+| run_id | int PK, FK `scrape_runs.id` ON DELETE CASCADE | one row per driver-owned (hosted, scraper0) run |
+| kind | varchar(10) NOT NULL | `discovery` \| `watch` (CHECK, `enums.SCRAPER0_RUN_KINDS`) |
+| phase | varchar(12) NOT NULL default `preflight` | `preflight` \| `submit` \| `poll` \| `upload` \| `links` \| `finish` \| `ingest` \| `complete` \| `done` (CHECK, `enums.SCRAPER0_PHASES`) |
+| row_id | int NULL | the current `scrape_run_keywords.id` (plain column, no FK: rows are deleted only with the run, which cascades this row) |
+| pass_index | int NOT NULL default 0 | next pass of the current keyword |
+| passes | JSON NULL | the planned passes of the current keyword (`[{query, date_filter, sort, kind}]`) |
+| merger | JSON NULL | `PassMerger.to_dict()` of the current keyword |
+| pending | JSON NULL | posts waiting to be uploaded (PostPayload dicts), or the mapped profile result (watch) |
+| short_links | JSON NULL | `{source_ref: copied lnkd.in URL}` of the current keyword |
+| link_refs | JSON NULL | refs the upload answers asked a permalink for |
+| keyword_error | varchar(300) NULL | the current keyword's page-error text (sent as `scan_error`) |
+| budget_hit | bool NOT NULL default false | the current keyword hit a page budget |
+| outcome | JSON NULL | the `CompleteRequest` fields to send at `complete` (`outcome`, `kind`, `url`, `row_id`, `cap_kind`, `error`) |
+| job_id | varchar(64) NULL | the scraper0 job in flight |
+| job_action | varchar(20) NULL | its action |
+| job_submitted_at | datetime NULL | |
+| next_poll_at | datetime NULL | |
+| not_before | datetime NULL | keyword / profile pause, interval 429 wait, 30 s busy retry |
+| cancel_sent | bool NOT NULL default false | the one cancel of a Stop was sent |
+| busy_retried | bool NOT NULL default false | `runner_busy` was retried once for the current call |
+| interval_waits | int NOT NULL default 0 | interval 429 waits of the current call (≤ 5) |
+| consecutive_errors | int NOT NULL default 0 | page errors in a row (the breaker) |
+| page_loads | int NOT NULL default 0 | scraper0 page loads of this run (`page_loads_of`), mirrored to `scrape_runs.page_loads` |
+| lease_until | datetime NULL | step lease (conditional UPDATE) |
+| created_at, updated_at | datetime | |
+
+Index: `ix_scraper0_run_state_phase` on (`phase`). No change to `scrape_runs` (`worker_name = 'scraper0'` marks a
+driver-owned run; `heartbeat_at`, `cancel_requested`, `page_loads` are reused).
+
+All new `linkedin_accounts` / `worker_tasks` columns are plain in-place `op.add_column` (nullable or with a
+`server_default`), no rebuild of a referenced table, SQLite and PostgreSQL alike; `scraper0_run_state` is
+`op.create_table`. Downgrade drops the table and the seven columns and deletes nothing else. Test
+`tests/integration/db/test_migration_q44_scraper0.py` upgrades a POPULATED q43 database (accounts incl. a db-backend one
+with an encrypted state, runs stamped with accounts, keyword rows, seen posts, enquiries, worker tasks) and asserts every
+row count and FK value survives, every account reads `read_backend = 'browser'`, the downgrade / upgrade round trip, one
+head, and `alembic check` clean (SQLite; PostgreSQL with `SALES0_TEST_POSTGRES_URL`).

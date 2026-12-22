@@ -118,7 +118,8 @@ approached.
   cool-down then blocks every run and task); not logged in marks it `not_connected`. Its page load counts in
   `runs.page_loads_today` (the daily counter shared with discovery and the watch). A claimed task silent for
   `SALES0_COMPANY_PAGE_STALE_S` (600 s) is failed ("worker lost"). The fetched text is used by the NEXT research /
-  summary press.
+  summary press. When the default account reads through scraper0 (SMA-187 Phase 4), the task is submitted to the
+  person's scraper0 runner instead (no worker token needed), with the same gates: [scraper0-backend.md](scraper0-backend.md).
 - **Notes.** Only the author edits / deletes a note (admins included, like outreach messages); a note without an author
   (migrated) may be edited by admins. `prospects.notes` (the old single field) was copied into a first note entry by
   the migration and is now legacy (kept, no longer written; `prospects.update(notes=...)` and the new-prospect form add a
