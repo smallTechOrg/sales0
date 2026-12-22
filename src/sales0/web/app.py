@@ -178,6 +178,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(ai_settings_routes.router)  # SMA-48: admin AI provider settings + Test
     app.include_router(criteria.router)  # inbox feedback A3: editable triage criteria + discard reasons
     app.include_router(worker_api.router)  # hosted: the laptop worker (bearer token; 404 without SALES0_WORKER_TOKEN)
+    from sales0.web.routes import scraper0 as scraper0_routes
+
+    app.include_router(scraper0_routes.router)  # SMA-187 P4: scraper0 Setup row, Runs poller, bearer tick (hosted)
     app.include_router(mcp.router)  # read-only MCP for Zer0 (bearer token SALES0_MCP_TOKEN; 401 when unset)
     for r in (pipeline.router, company.router, contacts.router, registries.router, importer.router, sync.router, tracked.router):
         app.include_router(r)

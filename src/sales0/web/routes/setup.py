@@ -97,6 +97,7 @@ def _accounts_ctx(db: Session, *, notice: str | None = None, error: str | None =
         "accounts_notice": notice,
         "accounts_error": error,
         "fixture_mode": get_settings().linkedin_mode == "fixture",
+        "scraper0_configured": get_settings().scraper0_configured,  # SMA-187 P4: offer "Reads through" scraper0
     }
 
 

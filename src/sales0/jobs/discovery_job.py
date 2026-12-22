@@ -62,7 +62,15 @@ from sales0.llm import LLMClient, get_llm_client
 from sales0.logging import bind_context, get_logger, unbind_context
 from sales0.jobs.session_log import log_run_start
 from sales0.scraper.urls import urn_from_href
-from sales0.scraper.errors import BROWSER_CLOSED_MESSAGE, AccountSafetyStop, BrowserClosed, ScrapeError, SessionMissing
+from sales0.scraper.errors import (
+    BROWSER_CLOSED_MESSAGE,
+    AccountSafetyStop,
+    BackendUnavailable,
+    BrowserClosed,
+    RunnerLost,
+    ScrapeError,
+    SessionMissing,
+)
 from sales0.services import criteria as criteria_service
 from sales0.services import keywords as keywords_service
 from sales0.services import seen_posts
@@ -98,16 +106,14 @@ class _FatalLLM(Exception):
 def _default_searcher_factory(
     settings: Settings, account_id: int | None = None, page_load_budget: int | None = None
 ) -> Any:
-    """A ``LinkedInSearcher`` on the run's LinkedIn account (None = the default account).
+    """The searcher of the run's LinkedIn account (None = the default account), chosen by its read backend
+    (``services.read_backend``: ``LinkedInSearcher`` for ``browser``, ``Scraper0Searcher`` for ``scraper0``).
 
     ``page_load_budget``: the account's page loads left today (fixscrape D #8); the searcher stops its
     scans with stop_reason ``page_budget`` when it is used up."""
-    from sales0.scraper.search import LinkedInSearcher
-    from sales0.services import linkedin_accounts
+    from sales0.services import read_backend
 
-    return LinkedInSearcher(
-        settings, account=linkedin_accounts.build_handle(account_id), page_load_budget=page_load_budget
-    )
+    return read_backend.open_searcher(settings, account_id, page_load_budget=page_load_budget)
 
 
 def select_keywords(db: Session, limit: int) -> list[tuple[int, str]]:
@@ -220,8 +226,9 @@ class _Run:
         max_posts = max(1, min(self.settings.scrape_max_posts_per_keyword, remaining_today))
         try:
             result = searcher.scan(row.keyword_text, max_posts)
-        except AccountSafetyStop:
+        except AccountSafetyStop as stop:
             self.note_page_loads(searcher, None)
+            self.ingest_partial(row, stop)
             row.status = "error"
             row.duration_ms = int((time.monotonic() - started) * 1000)
             # The keyword that tripped LinkedIn counts as "just run": the next run plans it
@@ -229,11 +236,17 @@ class _Run:
             self._mark_keyword_run(row, at=utcnow())
             self.db.commit()
             raise
+        except BackendUnavailable:
+            # scraper0 cannot serve the account (offline, paused, key refused, ...): the run ends in _execute.
+            self.note_page_loads(searcher, None)
+            self.db.commit()
+            raise
         except ScrapeError as exc:
             self.note_page_loads(searcher, None)
+            self.ingest_partial(row, exc)
             row.status = "error"
             row.errors += 1
-            row.error_message = clip(f"Page error: {exc}", 300)
+            row.error_message = clip(str(exc) if isinstance(exc, RunnerLost) else f"Page error: {exc}", 300)
             row.duration_ms = int((time.monotonic() - started) * 1000)
             run.errors_count += 1
             run.keywords_done += 1
@@ -261,6 +274,19 @@ class _Run:
                 raise
 
         self.finish_keyword(row, result, keyword_id, started)
+
+    def ingest_partial(self, row: ScrapeRunKeyword, exc: BaseException) -> None:
+        """scraper0: the posts a stopped / failed pass had read are saved and triaged before the stop is handled
+        (no LinkedIn request). The browser never sets ``partial``, so this is a no-op there."""
+        partial = getattr(exc, "partial", None)
+        posts = list(getattr(partial, "posts", None) or [])
+        if not posts:
+            return
+        keyword_id = self._live_keyword_id(row)
+        self.begin_keyword()
+        _, _, keyword_id = self.ingest_batch(row, posts, keyword_id)
+        keywords_service.record_yield(self.db, keyword_id, row.posts_seen, row.posts_relevant)
+        self.db.commit()
 
     # ------------------------------------------------------------------ ingest / finish (shared with the worker API)
     def begin_keyword(self) -> None:
@@ -693,6 +719,7 @@ def _execute(
     abort_kind: str | None = None
     abort_url: str | None = None
     open_error: str | None = None
+    open_skip: str | None = None
     session_missing = False
     entered = False
     cap_hit = False
@@ -740,6 +767,10 @@ def _execute(
         if not entered:
             log_run_start("needs_attention", stop.kind, url=stop.url, cookie_present=True)
         log.warning("scrape_safety_stop", kind=stop.kind, url=stop.url, at_run_start=not entered)
+    except BackendUnavailable as exc:  # scraper0 cannot serve this account: the fix is in the message
+        db.rollback()
+        open_error = open_skip = clip(exc.message, 500)
+        log.error("scrape_backend_unavailable", code=exc.code, at_run_start=not entered)
     except ScrapeError as exc:  # only the session check on open raises it outside a keyword
         db.rollback()
         open_error = clip(f"Could not open LinkedIn: {exc}", 500)
@@ -748,7 +779,7 @@ def _execute(
     finalise_run(
         db, state, rows, account_id, settings,
         abort_kind=abort_kind, abort_url=abort_url, session_missing=session_missing, open_error=open_error,
-        cap_hit=cap_hit, cap_kind=cap_kind,
+        cap_hit=cap_hit, cap_kind=cap_kind, open_skip=open_skip,
     )
 
 
@@ -765,9 +796,13 @@ def finalise_run(
     open_error: str | None = None,
     cap_hit: bool = False,
     cap_kind: str = "post",
+    open_skip: str | None = None,
 ) -> None:
     """Close a run: status, message, skipped keywords, account state. Shared with the hosted worker API
-    (``services.worker_service.complete``), which reports the same outcomes the local job observes itself."""
+    (``services.worker_service.complete``), which reports the same outcomes the local job observes itself.
+
+    ``open_skip`` (scraper0 ``BackendUnavailable``): the keywords are skipped "Not searched — <open_skip>" and the
+    step names it, instead of the browser's "LinkedIn could not be opened"."""
     run = state.run
     now = utcnow()
     if abort_kind is not None:
@@ -791,20 +826,24 @@ def finalise_run(
         state.set_status("aborted", note=abort_kind)
         run.current_step = clip(f"Run stopped: {SAFETY_LABELS.get(abort_kind, abort_kind)} — {summary_text(run)}", 200)
     elif session_missing:
-        message = session_service.not_logged_in_message()
+        message = session_service.not_logged_in_message(db, account_id)
         session_service.mark_not_connected(db, message, account_id=account_id)
         state.skip_remaining(rows, NOT_LOGGED_IN_SKIP)
         run = state.run
         run.error_message = message
         state.set_status("failed", note="not_logged_in")
-        run.current_step = "Run failed — not logged in to LinkedIn in sales0's browser"
+        run.current_step = (
+            "Run failed — LinkedIn is not signed in on the scraper0 runner"
+            if _reads_through_scraper0(db, account_id)
+            else "Run failed — not logged in to LinkedIn in sales0's browser"
+        )
     elif open_error is not None:
-        state.skip_remaining(rows, "Not searched — LinkedIn could not be opened")
+        state.skip_remaining(rows, f"Not searched — {open_skip}" if open_skip else "Not searched — LinkedIn could not be opened")
         run = state.run
         run.error_message = open_error
         run.errors_count += 1
         state.set_status("failed", note="open_failed")
-        run.current_step = "Run failed — LinkedIn could not be opened"
+        run.current_step = clip(f"Run failed — {open_skip}", 200) if open_skip else "Run failed — LinkedIn could not be opened"
     elif state.fatal_llm is not None:
         state.skip_remaining(rows, "Not searched — AI triage stopped")
         run = state.run
@@ -838,7 +877,10 @@ def finalise_run(
     runs_service.sync_account_state(db, account_id, now)  # per-account counters + cool-down snapshot
     db.commit()
 
+def _reads_through_scraper0(db: Session, account_id: int | None) -> bool:
+    from sales0.services import read_backend
+
+    return read_backend.backend_of(db, account_id) == "scraper0"
 
 
-
-__all__ = ["execute", "relevance_pct", "select_keywords", "summary_text"]
+__all__ = ["execute", "finalise_run", "relevance_pct", "select_keywords", "summary_text"]

@@ -11,6 +11,7 @@ import tempfile
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -532,6 +533,207 @@ def _pull_data(out: str, server_url: str | None, token: str | None, tables: str 
     return 0
 
 
+SCRAPER0_CHECK_MAX_POSTS = 10
+_SCRAPER0_LOGIN = "run `uv run scraper0 agent login linkedin-com` on that machine"
+
+
+def scraper0_runner_line(runner: object | None, *, now: datetime, tz: tzinfo) -> tuple[str, bool]:
+    """One status line for a ``RunnerInfo`` (``None`` = no runner for the email) and whether reads may be sent."""
+    if runner is None:
+        return (
+            "No scraper0 runner is paired for this account's email in this workspace - run `uv run scraper0 agent "
+            "pair` on that machine, or fix the scraper0 email in Setup",
+            False,
+        )
+    name = getattr(runner, "name", None) or getattr(runner, "runner_id", "?")
+    if getattr(runner, "status", None) != "online":
+        return f"Runner '{name}' {getattr(runner, 'status', None) or 'offline'} - start `uv run scraper0 agent run` on that machine", False
+    if getattr(runner, "session_state", None) != "ok":
+        return f"Runner '{name}' online · LinkedIn signed out - {_SCRAPER0_LOGIN}", False
+    today, cap = getattr(runner, "page_loads_today", None), getattr(runner, "page_loads_cap", None)
+    loads = f"{today if today is not None else '?'} / {cap if cap is not None else '?'} page loads today"
+    line = f"Runner '{name}' online · LinkedIn signed in · {loads}"
+    until = getattr(runner, "cooldown_until", None)
+    if until is not None and until > now:
+        kind = getattr(runner, "cooldown_kind", None)
+        return f"{line} · paused until {until.astimezone(tz):%H:%M}{f' ({kind})' if kind else ''}", False
+    if today is not None and cap is not None and today >= cap:
+        return f"{line} · daily page-load budget used up", False
+    return line, True
+
+
+def scraper0_check(
+    settings: Settings,
+    account_id: int,
+    *,
+    keyword: str | None = None,
+    profile: str | None = None,
+    company: str | None = None,
+    max_posts: int = SCRAPER0_CHECK_MAX_POSTS,
+    client: object | None = None,
+    resolve_target: Callable[[int], object | None] | None = None,
+    known_refs: Callable[[list[str]], set[str]] | None = None,
+    now: datetime | None = None,
+    sleep: Callable[[float], None] | None = None,
+) -> int:
+    """``scraper0-check``: the runner line from ``GET /v1/runners``, then at most ONE small read, counts only.
+
+    Never writes (no DB write, no cool-down noted, no triage, no short-link HEAD); never prints the key, the email or
+    post text. Exit 0 ready / read ok, 1 not ready / read stopped, 2 configuration. ``client`` / ``resolve_target`` /
+    ``known_refs`` / ``sleep`` are test seams; by default the client comes from ``read_backend.scraper0_client`` and the target and
+    the already-seen refs from a read-only database session."""
+    from sales0.scraper.scraper0_client import Scraper0Error
+
+    if sum(v is not None for v in (keyword, profile, company)) > 1:
+        print("scraper0-check: give at most one of --keyword, --profile, --company", file=sys.stderr)
+        return 2
+    if not settings.scraper0_configured:
+        print("scraper0-check: scraper0 is not configured (SALES0_SCRAPER0_BASE_URL, SALES0_SCRAPER0_API_KEY)", file=sys.stderr)
+        return 2
+    target = (resolve_target or _scraper0_target_from_db)(account_id)
+    if target is None:
+        print(
+            f"scraper0-check: account {account_id} has no scraper0 email (set it in Setup, or give the account an owner with an email)",
+            file=sys.stderr,
+        )
+        return 2
+    if client is None:
+        from sales0.services import read_backend
+
+        client = read_backend.scraper0_client(settings)
+    try:
+        try:
+            runner = client.find_runner(target.run_as)  # type: ignore[attr-defined]
+        except Scraper0Error as exc:
+            print(f"scraper0-check: {exc.message}", file=sys.stderr)
+            return 1
+        line, ready = scraper0_runner_line(runner, now=now or datetime.now(UTC), tz=settings.tz)
+        print(line)
+        if not ready:
+            return 1
+        if keyword is None and profile is None and company is None:
+            return 0
+        return _scraper0_one_read(
+            settings, target, client, keyword=keyword, profile=profile, company=company, max_posts=max_posts,
+            known_refs=known_refs or _seen_refs_from_db, sleep=sleep,
+        )
+    finally:
+        client.close()  # type: ignore[attr-defined]
+
+
+def _scraper0_one_read(  # type: ignore[no-untyped-def]
+    settings: Settings, target, client, *, keyword, profile, company, max_posts: int, known_refs, sleep
+) -> int:
+    """ONE scraper0 call through ``Scraper0Searcher`` with a one-page-load budget: one pass, no variants."""
+    from sales0.scraper.errors import AccountSafetyStop, BackendUnavailable, ScrapeError, SessionMissing
+    from sales0.scraper.scraper0_backend import Scraper0Searcher
+
+    one_pass = settings.model_copy(update={
+        "scrape_variants": False,
+        "scrape_max_passes_per_keyword": 1,
+        "scrape_date_filters": tuple(settings.scrape_date_filters)[:1] or ("past-week",),
+    })
+    max_posts = max(1, min(max_posts, 80))
+    try:
+        extra = {"sleep": sleep} if sleep is not None else {}
+        with Scraper0Searcher(one_pass, target, client=client, page_load_budget=1, **extra) as searcher:
+            try:
+                if company is not None:
+                    page = searcher.read_company_page(company)
+                    print(f"company_page_text '{company}': text {len(page.text)} chars · page loads {searcher.page_loads}")
+                    return 0
+                if keyword is not None:
+                    label, result = f"search_posts '{keyword}'", searcher.scan(keyword, max_posts)
+                else:
+                    label, result = f"recent_activity '{profile}'", searcher.scan_profile(profile, max_posts)
+            except (AccountSafetyStop, BackendUnavailable, ScrapeError, SessionMissing) as exc:
+                print(_scraper0_stop_line(exc, searcher.page_loads))
+                return 1
+    except ValueError as exc:
+        print(f"scraper0-check: {exc}", file=sys.stderr)
+        return 2
+    except (BackendUnavailable, SessionMissing, AccountSafetyStop) as exc:
+        print(_scraper0_stop_line(exc, 0))
+        return 1
+    refs = [p.source_ref for p in result.posts if p.source_ref]
+    new = len(set(refs) - known_refs(refs))
+    print(
+        f"{label}: posts {len(result.posts)} · new to sales0 {new} · page loads {result.page_loads or searcher.page_loads}"
+        f" · stop {result.stop_reason}"
+    )
+    return 0
+
+
+def _scraper0_stop_line(exc: Exception, page_loads: int) -> str:
+    from sales0.scraper.errors import AccountSafetyStop, BackendUnavailable, SessionMissing
+
+    if isinstance(exc, AccountSafetyStop):
+        partial = getattr(exc, "partial", None)
+        kept = len(partial.posts) if partial is not None else 0
+        return f"Read stopped: LinkedIn safety stop '{exc.kind}' (posts read before it {kept}) · page loads {page_loads}"
+    if isinstance(exc, SessionMissing):
+        return f"Read stopped: LinkedIn signed out - {_SCRAPER0_LOGIN}"
+    if isinstance(exc, BackendUnavailable):
+        return f"Read stopped: {exc.message}"
+    return f"Read failed: {str(exc)[:300]} · page loads {page_loads}"
+
+
+def _scraper0_target_from_db(account_id: int):  # type: ignore[no-untyped-def]
+    """The account's ``Scraper0Target`` from a session that is rolled back (never commits)."""
+    from sales0.db.engine import get_sessionmaker
+    from sales0.db.models import LinkedInAccount
+    from sales0.services import read_backend
+
+    db = get_sessionmaker()()
+    try:
+        if db.get(LinkedInAccount, account_id) is None:
+            return None
+        return read_backend.scraper0_target(db, account_id)
+    finally:
+        db.rollback()
+        db.close()
+
+
+def _seen_refs_from_db(refs: list[str]) -> set[str]:
+    """The ``source_ref``s among ``refs`` already in ``seen_posts`` (read-only)."""
+    if not refs:
+        return set()
+    from sqlalchemy import select
+
+    from sales0.db.engine import get_sessionmaker
+    from sales0.db.models import SeenPost
+
+    db = get_sessionmaker()()
+    try:
+        return set(db.scalars(select(SeenPost.source_ref).where(SeenPost.source_ref.in_(refs))))
+    finally:
+        db.rollback()
+        db.close()
+
+
+def _scraper0_check(account_id: int, keyword: str | None, profile: str | None, company: str | None, max_posts: int) -> int:
+    from pydantic import ValidationError
+
+    from sales0.config import get_settings
+
+    try:
+        settings = get_settings()
+    except ValidationError as exc:
+        print(f"scraper0-check: invalid configuration: {exc.error_count()} error(s) - see .env.example", file=sys.stderr)
+        return 2
+    from sales0.db.engine import get_engine
+    from sales0.db.migrate_check import DatabaseNotAtHead, assert_at_head
+    from sales0.logging import configure_logging
+
+    configure_logging(settings, stream=sys.stderr)
+    try:
+        assert_at_head(get_engine())
+    except DatabaseNotAtHead:
+        print(f"scraper0-check ERROR {NOT_MIGRATED}", file=sys.stderr)
+        return 3
+    return scraper0_check(settings, account_id, keyword=keyword, profile=profile, company=company, max_posts=max_posts)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m sales0.cli", description="sales0 operator commands")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -581,7 +783,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Re-encrypt stored Gmail tokens, LinkedIn sessions and the AI key with SALES0_SECRET_KEY "
         "(needs SALES0_SECRET_KEY_PREVIOUS = the old key; prints counts only)",
     )
+    sc = sub.add_parser(
+        "scraper0-check",
+        help="Live check of an account's scraper0 runner (GET /v1/runners), optionally ONE small read; counts only, never a write",
+    )
+    sc.add_argument("--account", type=int, required=True, metavar="ID", help="the LinkedIn account id (Setup -> LinkedIn accounts)")
+    one = sc.add_mutually_exclusive_group()
+    one.add_argument("--keyword", default=None, metavar="PHRASE", help="one search_posts pass for this phrase (one page load)")
+    one.add_argument("--profile", default=None, metavar="SLUG", help="one recent_activity read, e.g. in/<handle> or company/<slug>")
+    one.add_argument("--company", default=None, metavar="SLUG", help="one company_page_text read, e.g. company/<slug>")
+    sc.add_argument("--max-posts", type=int, default=SCRAPER0_CHECK_MAX_POSTS,
+                    help=f"posts to read at most (default {SCRAPER0_CHECK_MAX_POSTS}, capped at 80)")
     args = parser.parse_args(argv)
+    if args.command == "scraper0-check":
+        return _scraper0_check(args.account, args.keyword, args.profile, args.company, args.max_posts)
     if args.command == "rotate-secret-key":
         return _rotate_secret_key()
     if args.command == "worker":

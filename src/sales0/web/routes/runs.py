@@ -90,6 +90,25 @@ def _caps() -> dict[str, int]:
     return {"max_keywords": s.scrape_max_keywords_per_run, "max_posts": s.scrape_max_posts_per_keyword}
 
 
+def _scraper0_run(db: Session, run: RunView | None, active: bool) -> dict | None:
+    """Hosted, an active run the scraper0 step driver owns (or will claim: its account reads through scraper0): the
+    Runs panel's note + step poller. ``email`` is the account's scraper0 email (shown, never logged)."""
+    settings = get_settings()
+    if not (active and run is not None and settings.is_hosted):
+        return None
+    from sales0.db.models import ScrapeRun
+    from sales0.services import linkedin_accounts, read_backend
+    from sales0.services.scraper0_driver import WORKER_NAME
+
+    row = db.get(ScrapeRun, run.id)
+    if row is None:
+        return None
+    account_id = row.linkedin_account_id
+    if row.worker_name != WORKER_NAME and read_backend.backend_of(db, account_id) != "scraper0":
+        return None
+    return {"email": linkedin_accounts.scraper0_run_as(db, account_id), "poll_s": f"{settings.scraper0_poll_s:g}"}
+
+
 def _panel_ctx(db: Session, run: RunView | None, last_run: RunView | None = None) -> dict:
     """``run`` is the run this panel tracks (data-run-id, polling); ``last_run`` is only
     shown as a "Last run …" outcome on a fresh idle page and never sets data-run-id, so a
@@ -116,6 +135,7 @@ def _panel_ctx(db: Session, run: RunView | None, last_run: RunView | None = None
         "caps": _caps(),
         "hosted": get_settings().is_hosted,
         "worker": hosted_worker(db),
+        "scraper0_run": _scraper0_run(db, run, active),
     }
 
 

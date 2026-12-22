@@ -49,10 +49,18 @@ def set_enabled(name: str, enabled: str = Form("1")) -> RedirectResponse:
     return _redirect(f"{name.replace('_', ' ').capitalize()} {'enabled' if on else 'disabled'}.")
 
 
+def _hosted_watch_refused(db: Session) -> bool:
+    """Hosted prospect watch needs the default account to read through scraper0 (the step driver runs it); a browser
+    account would need a LinkedIn browser in the hosted process (SMA-187 P4)."""
+    from sales0.services import read_backend
+
+    return read_backend.backend_of(db, None) != "scraper0"
+
+
 @router.post("/schedule/{name}/run", dependencies=[Depends(require_admin)])
-def run_now(name: str) -> RedirectResponse:
+def run_now(name: str, db: Session = Depends(get_db)) -> RedirectResponse:
     _known(name)
-    if get_settings().is_hosted and name == "profile_watch":
+    if get_settings().is_hosted and name == "profile_watch" and _hosted_watch_refused(db):
         raise DomainError("hosted_mode", "Prospect watch drives a LinkedIn browser and is not available on the hosted app.", 409)
     result = get_scheduler().run_now(name)
     kind = "ok" if result.status == "ok" else "error"
