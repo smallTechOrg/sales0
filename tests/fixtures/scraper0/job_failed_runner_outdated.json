@@ -1,0 +1,18 @@
+{
+  "source": "job",
+  "note": "runner_outdated",
+  "status": 200,
+  "headers": {},
+  "body": {
+    "data": {
+      "id": "job_rec0001",
+      "kind": "site_lookup",
+      "input": {},
+      "status": "failed",
+      "error": "fake runner_outdated",
+      "error_code": "runner_outdated",
+      "progress": {},
+      "result": null
+    }
+  }
+}

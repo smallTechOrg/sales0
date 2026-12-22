@@ -1,0 +1,18 @@
+{
+  "source": "job",
+  "note": "runner_busy: server-recorded, result null",
+  "status": 200,
+  "headers": {},
+  "body": {
+    "data": {
+      "id": "job_rec0001",
+      "kind": "site_lookup",
+      "input": {},
+      "status": "failed",
+      "error": "fake runner_busy",
+      "error_code": "runner_busy",
+      "progress": {},
+      "result": null
+    }
+  }
+}

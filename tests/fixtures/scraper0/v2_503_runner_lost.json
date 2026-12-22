@@ -1,0 +1,16 @@
+{
+  "source": "v2",
+  "note": "runner_lost",
+  "status": 503,
+  "headers": {},
+  "body": {
+    "error": {
+      "code": "runner_lost",
+      "message": "fake runner_lost",
+      "job_id": "job_rec0001",
+      "safety": null,
+      "partial": null,
+      "usage": null
+    }
+  }
+}

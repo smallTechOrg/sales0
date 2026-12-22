@@ -40,6 +40,7 @@ from sales0.db.models.research import ProspectDoc, ProspectNote, WorkerTask
 from sales0.db.models.replies import OutreachReply, ReplyPollState, Suppression
 from sales0.db.models.registries import ChannelGroup, Competitor, CompetitorMention, ImportBatch
 from sales0.db.models.runs import ScrapeRun, ScrapeRunKeyword, WatchRun
+from sales0.db.models.scraper0 import Scraper0RunState
 from sales0.db.models.seen_posts import SeenPost
 from sales0.db.models.sheetdata import SheetMetric, SheetMetricWeek, SheetSource
 from sales0.db.models.team import MemberSession, TeamMember
@@ -112,6 +113,7 @@ __all__ = [
     "ReplyPollState",
     "ScrapeRun",
     "ScrapeRunKeyword",
+    "Scraper0RunState",
     "SeenPost",
     "SheetSyncState",
     "StatusHistory",

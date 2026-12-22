@@ -1,0 +1,39 @@
+{
+  "source": "job",
+  "note": "page error off_site_redirect",
+  "status": 200,
+  "headers": {},
+  "body": {
+    "data": {
+      "id": "job_rec0001",
+      "kind": "site_lookup",
+      "input": {},
+      "status": "failed",
+      "error": "fake off_site_redirect",
+      "error_code": "off_site_redirect",
+      "progress": {},
+      "result": {
+        "error": {
+          "code": "off_site_redirect",
+          "message": "fake off_site_redirect",
+          "step": "posts",
+          "evidence": {
+            "url": "https://www.linkedin.com/search/results/content/"
+          }
+        },
+        "runner": {
+          "runner_id": "run_fake01",
+          "agent_version": "0.4.0",
+          "duration_ms": 12000
+        },
+        "partial": null,
+        "usage": {
+          "page_loads": 1,
+          "scrolls": 2,
+          "expands": 1,
+          "menus": 1
+        }
+      }
+    }
+  }
+}

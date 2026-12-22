@@ -1,0 +1,16 @@
+{
+  "source": "v2",
+  "note": "a code not listed",
+  "status": 503,
+  "headers": {},
+  "body": {
+    "error": {
+      "code": "runner_on_fire",
+      "message": "something new",
+      "job_id": null,
+      "safety": null,
+      "partial": null,
+      "usage": null
+    }
+  }
+}

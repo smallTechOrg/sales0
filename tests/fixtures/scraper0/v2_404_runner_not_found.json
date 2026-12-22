@@ -1,0 +1,12 @@
+{
+  "source": "v2",
+  "note": "not paired",
+  "status": 404,
+  "headers": {},
+  "body": {
+    "error": {
+      "code": "runner_not_found",
+      "message": "no paired runner for that person"
+    }
+  }
+}

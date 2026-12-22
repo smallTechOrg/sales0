@@ -1,0 +1,74 @@
+{
+  "source": "runners",
+  "status": 200,
+  "headers": {},
+  "body": {
+    "data": [
+      {
+        "id": "run_fake01",
+        "name": "Asha's laptop",
+        "account": {
+          "user_id": "usr_fake01",
+          "email": "asha@acme.example",
+          "name": "Asha Rao"
+        },
+        "mine": false,
+        "status": "online",
+        "busy": false,
+        "platform": "darwin",
+        "agent_version": "0.4.0",
+        "token_prefix": "s0r_ab12",
+        "created_at": "2026-12-01T08:00:00+00:00",
+        "paired_at": "2026-12-01T08:00:00+00:00",
+        "last_seen_at": "2026-12-23T08:00:00+00:00",
+        "sessions": {
+          "linkedin-com": {
+            "state": "ok",
+            "checked_at": "2026-12-23T08:00:00+00:00"
+          }
+        },
+        "pacing": {
+          "linkedin-com": {
+            "page_loads_today": 0,
+            "page_loads_cap": 2000,
+            "cooldown": null
+          }
+        }
+      },
+      {
+        "id": "run_fake02",
+        "name": "Ravi's desktop",
+        "account": {
+          "user_id": "usr_fake01",
+          "email": "ravi@acme.example",
+          "name": "Asha Rao"
+        },
+        "mine": false,
+        "status": "offline",
+        "busy": false,
+        "platform": "darwin",
+        "agent_version": "0.4.0",
+        "token_prefix": "s0r_ab12",
+        "created_at": "2026-12-01T08:00:00+00:00",
+        "paired_at": "2026-12-01T08:00:00+00:00",
+        "last_seen_at": "2026-12-23T08:00:00+00:00",
+        "sessions": {
+          "linkedin-com": {
+            "state": "logged_out",
+            "checked_at": "2026-12-23T08:00:00+00:00"
+          }
+        },
+        "pacing": {
+          "linkedin-com": {
+            "page_loads_today": 12,
+            "page_loads_cap": 2000,
+            "cooldown": {
+              "kind": "captcha",
+              "until": "2026-12-23T09:15:00+00:00"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

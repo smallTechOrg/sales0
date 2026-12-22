@@ -1,0 +1,311 @@
+"""Pure adapters: inputs, FeedResult → ScrapedPost / KeywordScrapeResult, the multi-pass merge, page loads, the
+company page, and short links (resolved after triage; the redirect's ``rcm=`` is never stored)."""
+
+from __future__ import annotations
+
+import copy
+import json
+import threading
+import time
+from datetime import UTC, date, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from sales0.scraper import permalink
+from sales0.scraper import scraper0_adapt as A
+from sales0.scraper.search import apply_links
+from sales0.scraper.types import KeywordScrapeResult
+from sales0.scraper.variants import SearchPass
+from tests.support.fake_scraper0 import Answer, FakeScraper0, load_fixture
+
+F = FakeScraper0
+NOW = datetime(2026, 12, 23, 9, 0, tzinfo=UTC)
+SETTINGS = SimpleNamespace(scrape_max_scrolls=20, scrape_expand_max_per_keyword=40)
+
+
+# ------------------------------------------------------------------ inputs
+
+
+def test_search_input_maps_sort_and_clamps() -> None:
+    p = SearchPass("hiring ai trainer", "past-week", "latest", "baseline")
+    assert A.search_input(p, max_posts=20, settings=SETTINGS, permalinks_left=15) == {  # type: ignore[arg-type]
+        "keywords": "hiring ai trainer", "date_posted": "past-week", "sort": "date_posted", "max_posts": 20,
+        "max_scrolls": 20, "max_expands": 40, "max_permalinks": 15,
+    }
+    big = SimpleNamespace(scrape_max_scrolls=99, scrape_expand_max_per_keyword=500)
+    q = SearchPass("x" * 300, "past-month", "relevance", "other_sort")
+    got = A.search_input(q, max_posts=500, settings=big, permalinks_left=-3)  # type: ignore[arg-type]
+    assert (len(got["keywords"]), got["sort"], got["max_posts"], got["max_scrolls"], got["max_expands"],
+            got["max_permalinks"]) == (200, "relevance", 80, 20, 40, 0)
+    assert A.search_input(q, max_posts=0, settings=big, permalinks_left=40)["max_posts"] == 1  # type: ignore[arg-type]
+    assert A.search_input(q, max_posts=0, settings=big, permalinks_left=40)["max_permalinks"] == 15  # type: ignore[arg-type]
+
+
+def test_activity_input_profile_vs_company_and_never_a_menu() -> None:
+    assert A.activity_input("in/meera-iyer-1", max_posts=30, settings=SETTINGS) == {  # type: ignore[arg-type]
+        "profile": "in/meera-iyer-1", "max_posts": 15, "max_scrolls": 20, "max_expands": 40}
+    got = A.activity_input("company/acme-example", max_posts=5, settings=SETTINGS)  # type: ignore[arg-type]
+    assert got["company"] == "company/acme-example" and "profile" not in got and "max_permalinks" not in got
+    assert A.activity_input("in/josé-garcía", max_posts=1, settings=SETTINGS)["profile"] == "in/josé-garcía"  # type: ignore[arg-type]
+    for bad in ("meera", "school/acme", "in/", "", "https://www.linkedin.com/in/x"):
+        with pytest.raises(ValueError):
+            A.activity_input(bad, max_posts=5, settings=SETTINGS)  # type: ignore[arg-type]
+
+
+def test_company_input() -> None:
+    assert A.company_input("company/acme-example") == {"company": "company/acme-example"}
+    for bad in ("in/meera", "acme", "company/"):
+        with pytest.raises(ValueError):
+            A.company_input(bad)
+
+
+# ------------------------------------------------------------------ FeedResult → ScrapedPost
+
+
+def test_scraped_post_maps_every_field_and_keeps_raw_card() -> None:
+    raw = F.post(3, short_link=True)
+    raw["raw_card"]["trimmed"] = True
+    post = A.scraped_post(raw)
+    assert post is not None
+    assert (post.source_ref, post.url, post.link_kind) == ("ck:fakeKey0003", "https://www.linkedin.com/in/meera-iyer-3", "profile")
+    assert (post.author_name, post.author_headline, post.posted_relative, post.posted_date) == (
+        "Meera Iyer 3", "L&D lead at Acme Example", "2d", date(2026, 12, 21))
+    assert post.author_profile_url == "https://www.linkedin.com/in/meera-iyer-3"
+    assert post.text.startswith("We are hiring") and post.truncated is False
+    assert post.search_url and post.search_url.startswith("https://www.linkedin.com/search/")
+    assert post.raw_card["copied_url"] == "https://lnkd.in/p/fAk3003" and post.raw_card["trimmed"] is True
+
+
+@pytest.mark.parametrize(("value", "expected"), [("2026-12-21", date(2026, 12, 21)), (None, None), ("2d", None),
+                                                  ("2026-13-40", None), (20261221, None), ("20261221", None)])
+def test_posted_date_iso_null_or_garbage(value, expected) -> None:
+    assert A.scraped_post(F.post(posted_date=value)).posted_date == expected  # type: ignore[union-attr]
+
+
+def test_scraped_post_is_lenient() -> None:
+    assert A.scraped_post({"url": "x"}) is None
+    assert A.scraped_post({"source_ref": 5}) is None
+    assert A.scraped_post("nope") is None
+    p = A.scraped_post({"source_ref": "ck:k", "link_kind": "weird", "search_url": "https://s.example/q",
+                        "truncated": "yes", "raw_card": [1], "text": None, "new_field": {"x": 1}})
+    assert p is not None
+    assert (p.url, p.link_kind, p.text, p.truncated, p.raw_card, p.author_name) == (
+        "https://s.example/q", "other", "", False, None, None)
+    assert A.scraped_post({"source_ref": "ck:k"}).url == ""  # type: ignore[union-attr]
+
+
+# ------------------------------------------------------------------ one pass → KeywordScrapeResult
+
+
+def test_pass_result_is_the_contract_construction() -> None:
+    out = F.feed(posts=[F.post(1), F.post(2)], scrolls=6, expanded=9, parse_errors=1, cards_found=11,
+                 field_misses={"author_headline": 1, "bogus": "x", "zero": 0}, permalink_attempts=4, permalinks_found=2,
+                 stop_reason="deadline", keywords='"ai trainer"')
+    r = A.pass_result(out, keyword="ai trainer", usage={"page_loads": 1, "scrolls": 6})
+    assert r.keyword == "ai trainer"  # the phrase, not the variant query (contract gap 9)
+    assert [p.source_ref for p in r.posts] == ["urn:li:activity:7300000000000000001", "urn:li:activity:7300000000000000002"]
+    assert (r.scrolls, r.expanded, r.parse_errors, r.cards_found, r.permalink_attempts, r.permalinks_found) == (6, 9, 1, 11, 4, 2)
+    assert r.field_misses == {"author_headline": 1}
+    assert (r.stop_reason, r.passes, r.page_loads, r.strategy, r.layout_sample) == ("max_scrolls", 1, 1, "sdui", None)
+
+
+def test_pass_result_drops_posts_without_source_ref_into_parse_errors() -> None:
+    out = F.feed(posts=[F.post(1), {"url": "x"}, {"source_ref": None}], parse_errors=2)
+    r = A.pass_result(out, keyword="k", usage=None)
+    assert len(r.posts) == 1 and r.parse_errors == 4
+
+
+def test_pass_result_defaults_and_unknown_stop_reason() -> None:
+    r = A.pass_result({"posts": "nope", "stop_reason": "aliens", "strategy": "magic", "scrolls": -2, "no_results": 1},
+                      keyword="k", usage=None, runner_reported=False)
+    assert (r.posts, r.stop_reason, r.strategy, r.scrolls, r.no_results, r.page_loads) == ([], "no_growth", "none", 0, False, 0)
+    assert A.pass_result(None, keyword="k", usage=None).page_loads == 1
+
+
+@pytest.mark.parametrize(("usage", "out", "reported", "expected"), [
+    ({"page_loads": 2}, {"page_loads": 1}, True, 2),
+    ({"page_loads": "2"}, {"page_loads": 1}, True, 1),
+    (None, {"page_loads": 0}, True, 0),
+    (None, None, True, 1),
+    (None, {}, False, 0),
+    ({"page_loads": -1}, None, False, 0),
+])
+def test_page_loads_of(usage, out, reported, expected) -> None:
+    assert A.page_loads_of(usage, out, runner_reported=reported) == expected
+
+
+def test_a_recorded_job_maps_through_react_and_pass_result() -> None:
+    fake = FakeScraper0().job("job_rec0001", Answer(200, load_fixture("job_succeeded_deadline")["body"]))
+    with fake.client() as client:
+        r = A.react_job(client.job("job_rec0001"), now=NOW)
+    result = A.pass_result(r.output, keyword="hiring ai trainer", usage=r.usage, runner_reported=r.runner_reported)
+    assert (result.stop_reason, result.page_loads, len(result.posts)) == ("max_scrolls", 1, 1)
+
+
+def test_company_page() -> None:
+    page = A.company_page(F.company_text())
+    assert (page.title, page.url) == ("Acme Example | LinkedIn", "https://www.linkedin.com/company/acme-example/")
+    assert page.text.startswith("Acme Example")
+    empty = A.company_page({"company_url": "https://www.linkedin.com/company/x/", "title": None})
+    assert (empty.title, empty.url, empty.text) == ("", "https://www.linkedin.com/company/x/", "")
+
+
+# ------------------------------------------------------------------ merging passes
+
+
+def _pass(posts, **fields) -> KeywordScrapeResult:
+    return A.pass_result(F.feed(posts=posts, **fields), keyword="hiring ai trainer", usage=None)
+
+
+def test_merger_first_sighting_wins_cap_and_sums() -> None:
+    m = A.PassMerger("hiring ai trainer", cap=3)
+    first = F.post(1, text="first sighting")
+    new1 = m.add(_pass([first, F.post(2)], scrolls=4, expanded=2, permalink_attempts=1, field_misses={"text": 1}))
+    again = F.post(1, text="second sighting")
+    new2 = m.add(_pass([again, F.post(3), F.post(4)], scrolls=5, expanded=1, permalink_attempts=2, cards_found=20,
+                       field_misses={"text": 2}))
+    assert [p.source_ref[-1] for p in new1] == ["1", "2"] and [p.source_ref[-1] for p in new2] == ["3"]
+    assert m.full and len(m.posts) == 3 and m.posts[0].text == "first sighting"
+    r = m.result()
+    assert (r.passes, r.scrolls, r.expanded, r.page_loads, r.permalink_attempts, r.cards_found) == (2, 9, 3, 2, 3, 20)
+    assert r.field_misses == {"text": 3} and r.stop_reason == "cap"
+
+
+def test_merger_stop_reasons_match_the_browser_scan() -> None:
+    m = A.PassMerger("k", cap=5)
+    m.add(_pass([F.post(1)], stop_reason="no_growth"))
+    assert m.result().stop_reason == "no_growth"
+    assert m.result(budget_hit=True).stop_reason == "page_budget"
+    nothing = A.PassMerger("k", cap=5)
+    nothing.add(_pass([], no_results=True, cards_found=0, stop_reason="no_results"))
+    assert nothing.result().stop_reason == "no_results" and not nothing.drift
+    drift = A.PassMerger("k", cap=5)
+    drift.add(_pass([], drift_warning=True, cards_found=9))
+    assert drift.drift and drift.result().stop_reason == "drift" and drift.result().drift_warning
+    late = A.PassMerger("k", cap=5)
+    late.add(_pass([F.post(1)]))
+    late.add(_pass([], drift_warning=True))
+    assert late.drift and late.result().stop_reason == "no_growth" and not late.result().drift_warning  # posts exist
+    assert A.PassMerger("k", cap=0).full
+
+
+def test_merger_json_round_trip() -> None:
+    m = A.PassMerger("hiring ai trainer", cap=4)
+    m.add(_pass([F.post(1), F.post(3, short_link=True)], scrolls=3, field_misses={"truncated": 1}, cards_found=7))
+    d = json.loads(json.dumps(m.to_dict()))
+    back = A.PassMerger.from_dict(d)
+    assert back.result() == m.result()
+    assert back.posts == m.posts and back.posts[0].posted_date == date(2026, 12, 21)
+    assert A.post_from_dict(A.post_to_dict(m.posts[1])) == m.posts[1]
+
+
+# ------------------------------------------------------------------ short links (live finding, rcm never stored)
+
+REDIRECT = load_fixture("short_link_redirect")
+
+
+def _recorded_resolver(calls: list[str]):
+    """``permalink.resolve_short_link`` with the recorded 301 Location injected (no network)."""
+
+    def fetch(url: str) -> str | None:
+        calls.append(url)
+        return REDIRECT["location"] if url == REDIRECT["request"] else None
+
+    return lambda link: permalink.resolve_short_link(link, fetch=fetch)
+
+
+def test_short_links_picks_lnkd_in_copied_urls_only() -> None:
+    posts = [A.scraped_post(F.post(1)), A.scraped_post(F.post(3, short_link=True)),
+             A.scraped_post(F.post(4, raw_card={"copied_url": "https://www.linkedin.com/feed/update/urn:li:activity:1/"})),
+             A.scraped_post(F.post(5, raw_card=None))]
+    assert A.short_links([p for p in posts if p]) == {"ck:fakeKey0003": "https://lnkd.in/p/fAk3003"}
+
+
+def test_resolved_short_link_becomes_the_post_permalink_and_rcm_is_never_stored() -> None:
+    assert "rcm=" in REDIRECT["location"]  # the recorded live shape carries the sharer's member id
+    fake = FakeScraper0().job("job_rec0001", Answer(200, load_fixture("job_succeeded")["body"]))
+    with fake.client() as client:
+        r = A.react_job(client.job("job_rec0001"), now=NOW)
+    result = A.pass_result(r.output, keyword="hiring ai trainer", usage=r.usage)
+    short = A.short_links(result.posts)
+    assert list(short) == ["ck:fakeKey0003"]
+    before = next(p for p in result.posts if p.source_ref == "ck:fakeKey0003")
+    assert (before.link_kind, before.url) == ("profile", "https://www.linkedin.com/in/meera-iyer-3")
+    calls: list[str] = []
+    got = A.resolve_links(short, budget_s=5, resolve=_recorded_resolver(calls))
+    assert calls == ["https://lnkd.in/p/fAk3003"]
+    assert (got.attempts, got.found) == (1, 1)
+    url = got.links["ck:fakeKey0003"]
+    assert url == "https://www.linkedin.com/feed/update/urn:li:activity:7300000000000000003/"
+    posts = apply_links(result.posts, got.links)
+    resolved = next(p for p in posts if p.url == url)
+    assert (resolved.source_ref, resolved.link_kind) == ("urn:li:activity:7300000000000000003", "post")
+    stored = json.dumps([A.post_to_dict(p) for p in posts]) + json.dumps(got.links)
+    assert "rcm" not in stored and "ACoAAFAKEsharer" not in stored and "utm_" not in stored
+
+
+def test_a_resolved_posts_path_keeps_the_path_only() -> None:
+    loc = "https://www.linkedin.com/posts/meera-iyer-3_hiring-share-AbCd/?utm_source=share&rcm=ACoAAFAKEsharer"
+    got = A.resolve_links({"ck:k": "https://lnkd.in/p/x1"}, budget_s=5,
+                          resolve=lambda link: permalink.resolve_short_link(link, fetch=lambda u: loc))
+    assert got.links == {"ck:k": "https://www.linkedin.com/posts/meera-iyer-3_hiring-share-AbCd/"}
+
+
+def test_an_unresolved_short_link_is_a_miss_and_the_post_keeps_its_profile_link() -> None:
+    post = A.scraped_post(F.post(3, short_link=True))
+    assert post is not None
+    for resolver in (lambda link: link,  # resolve_short_link returns the input when it cannot resolve
+                     lambda link: permalink.resolve_short_link(link, fetch=lambda u: None),
+                     lambda link: "https://evil.example/posts/x",
+                     lambda link: (_ for _ in ()).throw(RuntimeError("boom"))):
+        got = A.resolve_links(A.short_links([post]), budget_s=5, resolve=resolver)
+        assert (got.links, got.attempts, got.found) == ({}, 1, 0)
+        (kept,) = apply_links([post], got.links)
+        assert (kept.url, kept.link_kind) == ("https://www.linkedin.com/in/meera-iyer-3", "profile")
+
+
+def test_resolution_over_budget_is_a_miss_and_does_not_wait() -> None:
+    release = threading.Event()
+
+    def slow(link: str) -> str:
+        release.wait(5)
+        return "https://www.linkedin.com/feed/update/urn:li:activity:9/"
+
+    wanted = {f"ck:{i}": f"https://lnkd.in/p/s{i}" for i in range(3)}
+    started = time.monotonic()
+    try:
+        got = A.resolve_links(wanted, budget_s=0.2, resolve=slow, max_workers=2)
+    finally:
+        release.set()
+    assert time.monotonic() - started < 2
+    assert (got.links, got.found) == ({}, 0) and got.attempts == 2  # two started, the third never did
+
+
+def test_resolve_links_empty_is_free() -> None:
+    def boom(link: str) -> str:
+        raise AssertionError("never called")
+
+    assert A.resolve_links({}, budget_s=1, resolve=boom).attempts == 0
+
+
+def test_non_genuine_posts_short_links_are_never_resolved() -> None:
+    """Resolution is per wanted ref (discovery asks only for the posts triage kept): others never get a HEAD."""
+    posts = [A.scraped_post(F.post(n, short_link=True)) for n in (3, 4, 5)]
+    short = A.short_links([p for p in posts if p])
+    calls: list[str] = []
+
+    def resolver(link: str) -> str:
+        calls.append(link)
+        return link
+
+    wanted_refs = ["ck:fakeKey0004"]  # e.g. only post 4 was triaged genuine
+    A.resolve_links({r: short[r] for r in wanted_refs if r in short}, budget_s=5, resolve=resolver)
+    assert calls == ["https://lnkd.in/p/fAk3004"]
+
+
+def test_fixtures_never_mutated_by_loading() -> None:
+    a = load_fixture("job_succeeded")
+    b = copy.deepcopy(a)
+    a["body"]["data"]["status"] = "x"
+    assert load_fixture("job_succeeded") == b

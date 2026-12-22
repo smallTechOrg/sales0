@@ -1,0 +1,96 @@
+{
+  "source": "v2",
+  "note": "safety stop rate_limited",
+  "status": 503,
+  "headers": {
+    "Retry-After": "900"
+  },
+  "body": {
+    "error": {
+      "code": "site_rate_limited",
+      "message": "linkedin-com showed rate_limited (this person's linkedin-com reads are paused until 14:45 India time)",
+      "job_id": "job_rec0001",
+      "safety": {
+        "kind": "rate_limited",
+        "url": "https://www.linkedin.com/checkpoint/challenge/",
+        "cooldown_until": "2026-12-23T09:15:00+00:00",
+        "retry_after_s": 900
+      },
+      "partial": {
+        "output": {
+          "search_url": "https://www.linkedin.com/search/results/content/?keywords=hiring%20ai%20trainer",
+          "posts": [
+            {
+              "source_ref": "urn:li:activity:7300000000000000001",
+              "url": "https://www.linkedin.com/feed/update/urn:li:activity:7300000000000000001/",
+              "link_kind": "post",
+              "author_name": "Meera Iyer 1",
+              "author_profile_url": "https://www.linkedin.com/in/meera-iyer-1",
+              "author_headline": "L&D lead at Acme Example",
+              "posted_relative": "2d",
+              "posted_date": "2026-12-21",
+              "text": "We are hiring an AI trainer for a 2-day workshop (post 1). DM me.",
+              "search_url": "https://www.linkedin.com/search/results/content/?keywords=hiring%20ai%20trainer",
+              "truncated": false,
+              "raw_card": {
+                "inner_text": "Meera Iyer 1\nWe are hiring an AI trainer",
+                "reactions": 3,
+                "links": [
+                  "https://www.linkedin.com/in/meera-iyer-1"
+                ],
+                "strategy": "sdui",
+                "card_index": 0
+              }
+            },
+            {
+              "source_ref": "ck:fakeKey0003",
+              "url": "https://www.linkedin.com/in/meera-iyer-3",
+              "link_kind": "profile",
+              "author_name": "Meera Iyer 3",
+              "author_profile_url": "https://www.linkedin.com/in/meera-iyer-3",
+              "author_headline": "L&D lead at Acme Example",
+              "posted_relative": "2d",
+              "posted_date": "2026-12-21",
+              "text": "We are hiring an AI trainer for a 2-day workshop (post 3). DM me.",
+              "search_url": "https://www.linkedin.com/search/results/content/?keywords=hiring%20ai%20trainer",
+              "truncated": false,
+              "raw_card": {
+                "inner_text": "Meera Iyer 3\nWe are hiring an AI trainer",
+                "reactions": 3,
+                "links": [
+                  "https://www.linkedin.com/in/meera-iyer-3"
+                ],
+                "strategy": "sdui",
+                "card_index": 2,
+                "copied_url": "https://lnkd.in/p/fAk3003",
+                "component_key": "fakeKey0003"
+              }
+            }
+          ],
+          "cards_found": 2,
+          "no_results": false,
+          "drift_warning": false,
+          "strategy": "sdui",
+          "scrolls": 2,
+          "expanded": 1,
+          "parse_errors": 0,
+          "field_misses": {},
+          "permalink_attempts": 1,
+          "permalinks_found": 1,
+          "short_links": 1,
+          "stop_reason": "no_growth",
+          "keywords": "hiring ai trainer",
+          "date_posted": "past-week",
+          "sort": "date_posted",
+          "page_loads": 1
+        }
+      },
+      "usage": {
+        "page_loads": 1,
+        "scrolls": 2,
+        "expands": 1,
+        "menus": 1
+      }
+    }
+  }
+}

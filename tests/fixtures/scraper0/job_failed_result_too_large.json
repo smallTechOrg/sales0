@@ -1,0 +1,39 @@
+{
+  "source": "job",
+  "note": "page error result_too_large",
+  "status": 200,
+  "headers": {},
+  "body": {
+    "data": {
+      "id": "job_rec0001",
+      "kind": "site_lookup",
+      "input": {},
+      "status": "failed",
+      "error": "fake result_too_large",
+      "error_code": "result_too_large",
+      "progress": {},
+      "result": {
+        "error": {
+          "code": "result_too_large",
+          "message": "fake result_too_large",
+          "step": "posts",
+          "evidence": {
+            "url": "https://www.linkedin.com/search/results/content/"
+          }
+        },
+        "runner": {
+          "runner_id": "run_fake01",
+          "agent_version": "0.4.0",
+          "duration_ms": 12000
+        },
+        "partial": null,
+        "usage": {
+          "page_loads": 1,
+          "scrolls": 2,
+          "expands": 1,
+          "menus": 1
+        }
+      }
+    }
+  }
+}

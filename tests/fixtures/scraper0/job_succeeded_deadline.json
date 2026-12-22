@@ -1,0 +1,73 @@
+{
+  "source": "job",
+  "note": "stop_reason deadline",
+  "status": 200,
+  "headers": {},
+  "body": {
+    "data": {
+      "id": "job_rec0001",
+      "kind": "site_lookup",
+      "input": {},
+      "status": "succeeded",
+      "error": null,
+      "error_code": null,
+      "progress": {},
+      "result": {
+        "data": {
+          "search_url": "https://www.linkedin.com/search/results/content/?keywords=hiring%20ai%20trainer",
+          "posts": [
+            {
+              "source_ref": "urn:li:activity:7300000000000000001",
+              "url": "https://www.linkedin.com/feed/update/urn:li:activity:7300000000000000001/",
+              "link_kind": "post",
+              "author_name": "Meera Iyer 1",
+              "author_profile_url": "https://www.linkedin.com/in/meera-iyer-1",
+              "author_headline": "L&D lead at Acme Example",
+              "posted_relative": "2d",
+              "posted_date": "2026-12-21",
+              "text": "We are hiring an AI trainer for a 2-day workshop (post 1). DM me.",
+              "search_url": "https://www.linkedin.com/search/results/content/?keywords=hiring%20ai%20trainer",
+              "truncated": false,
+              "raw_card": {
+                "inner_text": "Meera Iyer 1\nWe are hiring an AI trainer",
+                "reactions": 3,
+                "links": [
+                  "https://www.linkedin.com/in/meera-iyer-1"
+                ],
+                "strategy": "sdui",
+                "card_index": 0
+              }
+            }
+          ],
+          "cards_found": 1,
+          "no_results": false,
+          "drift_warning": false,
+          "strategy": "sdui",
+          "scrolls": 3,
+          "expanded": 1,
+          "parse_errors": 0,
+          "field_misses": {},
+          "permalink_attempts": 0,
+          "permalinks_found": 0,
+          "short_links": 0,
+          "stop_reason": "deadline",
+          "keywords": "hiring ai trainer",
+          "date_posted": "past-week",
+          "sort": "date_posted",
+          "page_loads": 1
+        },
+        "runner": {
+          "runner_id": "run_fake01",
+          "agent_version": "0.4.0",
+          "duration_ms": 61000
+        },
+        "usage": {
+          "page_loads": 1,
+          "scrolls": 3,
+          "expands": 1,
+          "menus": 0
+        }
+      }
+    }
+  }
+}

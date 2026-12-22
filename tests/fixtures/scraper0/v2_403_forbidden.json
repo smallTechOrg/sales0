@@ -1,0 +1,12 @@
+{
+  "source": "v2",
+  "note": "key not allowed",
+  "status": 403,
+  "headers": {},
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "this key may not call that action"
+    }
+  }
+}

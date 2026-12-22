@@ -1,0 +1,39 @@
+{
+  "source": "job",
+  "note": "page error plan_failed",
+  "status": 200,
+  "headers": {},
+  "body": {
+    "data": {
+      "id": "job_rec0001",
+      "kind": "site_lookup",
+      "input": {},
+      "status": "failed",
+      "error": "fake plan_failed",
+      "error_code": "plan_failed",
+      "progress": {},
+      "result": {
+        "error": {
+          "code": "plan_failed",
+          "message": "fake plan_failed",
+          "step": "posts",
+          "evidence": {
+            "url": "https://www.linkedin.com/search/results/content/"
+          }
+        },
+        "runner": {
+          "runner_id": "run_fake01",
+          "agent_version": "0.4.0",
+          "duration_ms": 12000
+        },
+        "partial": null,
+        "usage": {
+          "page_loads": 1,
+          "scrolls": 2,
+          "expands": 1,
+          "menus": 1
+        }
+      }
+    }
+  }
+}
