@@ -263,3 +263,20 @@ def test_recipient_suppressed_surfaces_as_error_flash(web: TestClient, team: Tea
     resp = web.post(f"/outreach/messages/{msg.id}/edit", data={"to": "p@acme.example", "subject": "s", "body": "b"}, follow_redirects=True)
     assert resp.status_code == 200 and 'class="flash flash--error"' in resp.text and "p@acme.example" in resp.text
     assert "suppress" in resp.text.lower()
+
+
+def test_reply_badges_show_exact_counts(web: TestClient, team: Team, db) -> None:  # noqa: ANN001
+    m1 = sent_message(db, team.ann)
+    m2 = sent_message(db, team.ann, subject="second")
+    for _ in range(3):
+        add_reply(team.ann.id, m1.id)
+    add_reply(team.ann.id, m2.id)
+    add_reply(team.ann.id, m2.id, handled=True)
+    for m in (m1, m2):
+        m.reply_status = "replied"
+    db.commit()
+    act_as(web, team.ann)
+    nav = re.search(r'id="replies-unread"[^>]*>\s*(\d+)\s*<', web.get("/replies").text)
+    assert nav and nav.group(1) == "4"
+    outbox = web.get("/outreach").text
+    assert "Replied (3)" in outbox and "Replied (2)" in outbox
