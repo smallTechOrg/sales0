@@ -1,0 +1,21 @@
+{
+  "source": "v2",
+  "note": "no session cookie",
+  "status": 503,
+  "headers": {},
+  "body": {
+    "error": {
+      "code": "runner_session_missing",
+      "message": "the runner's profile has no linkedin-com session",
+      "job_id": "job_rec0001",
+      "safety": {
+        "kind": "session_missing",
+        "url": "https://www.linkedin.com/",
+        "cooldown_until": null,
+        "retry_after_s": null
+      },
+      "partial": null,
+      "usage": null
+    }
+  }
+}

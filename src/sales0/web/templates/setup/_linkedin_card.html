@@ -1,4 +1,6 @@
-{# LinkedIn connection card (Phase 1.1 copy, ui.md). Needs: session (SessionStatusView). Polls while busy. #}
+{# LinkedIn connection card (Phase 1.1 copy, ui.md). Needs: session (SessionStatusView), default_scraper0
+   (LinkedInAccountView | None; SMA-187 P4: the default account reads through scraper0, so Connect / Re-check are not
+   rendered and its "LinkedIn accounts" row offers "Check scraper0" instead). Polls while busy. #}
 {% set busy = session.status == "busy" %}
 {% set key = session.status ~ ":" ~ (session.busy_action or "") %}
 {% set chrome = browser_is_chrome(session) %}
@@ -29,6 +31,8 @@
     {% elif busy %}
       <p class="row"><span class="spinner" aria-hidden="true"></span>
         <span>A run is in progress — Connect and Re-check wait until it finishes. <a href="/runs">Watch the run</a></span></p>
+    {% elif default_scraper0 %}
+      <p id="linkedin-card-scraper0" class="muted">This account reads LinkedIn through the scraper0 runner{% if default_scraper0.scraper0_email %} of {{ default_scraper0.scraper0_email }}{% endif %}; this app's browser is not used. Use "Check scraper0" on its row under LinkedIn accounts.</p>
     {% elif session.status == "connected" %}
       <p>LinkedIn is connected. Checks and runs reuse this login invisibly in the background — no window opens.</p>
     {% elif session.status == "needs_attention" %}
@@ -48,7 +52,7 @@
   <div class="card__footer">
     {% if busy and session.busy_action == "connect" %}
       <button class="btn" type="button" hx-post="/setup/linkedin/connect/cancel" hx-target="#linkedin-card" hx-disabled-elt="this">Cancel</button>
-    {% else %}
+    {% elif not default_scraper0 %}
       <form method="post" action="/setup/linkedin/connect" hx-post="/setup/linkedin/connect" hx-target="#linkedin-card">
         <button id="connect-linkedin" class="btn {{ 'btn--ghost' if was_connected else 'btn--primary' }}" type="submit"
                 {% if busy %}disabled{% endif %} hx-disabled-elt="this">

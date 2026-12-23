@@ -79,6 +79,7 @@ COVERED_PARAMLESS = {"/", "/inbox", "/setup", "/setup/offerings", "/outreach/ins
                     "/auth/zer0/start", "/auth/zer0/callback"}
 
 FALLBACK_NOTE = "Google Chrome not found — using the built-in browser"
+SCRAPER0_SENTINEL_KEY = "s0k_SENTINEL_every_page_never_renders_it"
 
 
 @dataclass
@@ -271,6 +272,32 @@ def _seed(name: str, blocker: _Blocker, monkeypatch: pytest.MonkeyPatch) -> Stat
             monkeypatch.setattr(f"{module}.resolve_browser", browser.resolve_browser, raising=False)
         return State(name, light="LinkedIn not connected", run_id=_finished_run(), extra_setup=[FALLBACK_NOTE])
 
+    if name in ("scraper0_account", "driver_owned_run"):
+        # SMA-187 P4: the default account reads through scraper0 (configured with a sentinel key that must never render).
+        from sales0.db.models import ScrapeRun
+        from sales0.services import linkedin_accounts
+
+        monkeypatch.setenv("SALES0_SCRAPER0_BASE_URL", "http://127.0.0.1:5999")
+        monkeypatch.setenv("SALES0_SCRAPER0_API_KEY", SCRAPER0_SENTINEL_KEY)
+        reset_settings()
+        with session_scope() as db:
+            account = linkedin_accounts.ensure_default_account(db)
+            account.read_backend = "scraper0"
+            account.scraper0_run_as = "asha@acme.example"
+            account_id = account.id
+        extra_setup = [f'id="scraper0-check-{account_id}"', f'id="reads-{account_id}"', "scraper0 runner of asha@acme.example"]
+        if name == "scraper0_account":
+            return State(name, light="LinkedIn not connected", run_id=_finished_run(), extra_setup=extra_setup)
+        finished = _finished_run()
+        active = make_run("running", keywords_planned=2, keywords_done=0, worker_name="scraper0", linkedin_account_id=account_id,
+                          current_step="Searching 'ai workshop' (1/2), pass 1/3, through scraper0",
+                          keywords=[("ai workshop", "running")])
+        with session_scope() as db:
+            assert db.get(ScrapeRun, active).worker_name == "scraper0"
+        # local mode: the header light describes the (idle) job runner; the Runs panel shows the active row.
+        return State(name, light="LinkedIn not connected", run_id=finished, progress_run_id=active, runs_key="Run in progress",
+                     extra_setup=extra_setup, extra_runs=["through scraper0"])
+
     raise AssertionError(name)
 
 
@@ -285,6 +312,8 @@ STATES = (
     "safety_cooldown",
     "layout_drift",
     "browser_fallback",
+    "scraper0_account",
+    "driver_owned_run",
 )
 
 
@@ -394,6 +423,9 @@ def test_every_page_renders_200_with_its_key_text(seeded: tuple[TestClient, Stat
     _assert_contains(accounts, ['id="linkedin-accounts"', 'id="paste-cookie"'], where("/setup/linkedin/accounts"))
     progress = _get(client, f"/runs/{state.progress_run_id or state.run_id}/progress")
     _assert_contains(progress, ['id="run-panel"'], where("progress"))
+    if state.name in ("scraper0_account", "driver_owned_run"):  # SMA-187 P4: the key is a secret, never rendered
+        for path in ("/setup", "/runs", "/setup/linkedin/accounts", f"/runs/{state.progress_run_id or state.run_id}/progress"):
+            assert SCRAPER0_SENTINEL_KEY not in _get(client, path), where(path)
 
 
 def _api_routes(routes: list, prefix: str = "") -> Iterator[tuple[str, APIRoute]]:

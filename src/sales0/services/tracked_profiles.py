@@ -307,21 +307,28 @@ def start_watch_run(
     db: Session, origin: str = "manual", actor_user_id: int | None = None, linkedin_account_id: int | None = None
 ) -> RunView:
     """Queue a watch run on one LinkedIn account (None = the default) and hand it to the job runner
-    (the one browser slot, same as discovery)."""
+    (the one browser slot, same as discovery).
+
+    SMA-187 Phase 4: a browser account still needs the local browser (refused ``hosted_mode`` when hosted). A
+    scraper0 account is queued "reading through scraper0": hosted, the step driver (``services.scraper0_driver``)
+    claims it, so nothing is submitted here; locally the JobRunner starts it as today."""
     from sales0.jobs import watch_job
-    from sales0.services import linkedin_accounts
+    from sales0.services import linkedin_accounts, read_backend
     from sales0.services._common import require_local_browser
 
-    require_local_browser("A prospect-watch run")  # watch runs have no worker protocol yet
-    now = utcnow()
+    settings = get_settings()
     account_id = linkedin_accounts.default_account_id(db) if linkedin_account_id is None else linkedin_account_id
+    scraper0 = read_backend.backend_of(db, account_id) == "scraper0"
+    if not scraper0:
+        require_local_browser("A prospect-watch run")  # a browser watch run has no laptop-worker protocol
+    now = utcnow()
     error, _ = watch_eligibility(db, now, account_id)
     if error is not None:
         raise error
     run = ScrapeRun(
-        trigger="manual", mode=get_settings().linkedin_mode, status="queued", started_at=now,
-        current_step="Queued - starting the browser", actor_user_id=actor_user_id,
-        linkedin_account_id=account_id,
+        trigger="manual", mode=settings.linkedin_mode, status="queued", started_at=now,
+        current_step="Queued — reading through scraper0" if scraper0 else "Queued - starting the browser",
+        actor_user_id=actor_user_id, linkedin_account_id=account_id,
     )
     db.add(run)
     db.flush()
@@ -329,6 +336,8 @@ def start_watch_run(
     record_history(db, "scrape_run", run.id, "status", None, "queued", actor_user_id=actor_user_id, now=now)
     db.commit()
     run_id = run.id
+    if scraper0 and settings.is_hosted:
+        return runs_service.run_view(run)  # the scraper0 step driver claims it; nothing runs in this process
     try:
         get_runner().submit("run", lambda: watch_job.execute(run_id))
     except DomainError:

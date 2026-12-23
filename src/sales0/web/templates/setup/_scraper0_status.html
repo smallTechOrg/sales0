@@ -1,0 +1,10 @@
+{# Check scraper0 result (SMA-187 P4). Needs: account_id (int), status (services.scraper0_status.Scraper0Status).
+   One line from GET /v1/runners; swapped into #scraper0-status-{id} of the LinkedIn accounts card. Never shows the API key. #}
+{% set badges = {"ok": "badge--genuine", "paused": "badge--warn", "signed_out": "badge--warn", "offline": "badge--discard",
+                 "not_paired": "badge--discard", "unreachable": "badge--discard", "not_configured": "badge--discard", "no_email": "badge--warn"} %}
+{% set titles = {"ok": "Ready", "paused": "Paused", "signed_out": "Signed out", "offline": "Offline", "not_paired": "Not paired",
+                 "unreachable": "Unreachable", "not_configured": "Not configured", "no_email": "No email"} %}
+<span id="scraper0-status-{{ account_id }}" class="row" data-state="{{ status.state }}" aria-live="polite"{% if status.state != "ok" %} role="status"{% endif %}>
+  <span class="badge {{ badges[status.state] }}">{{ titles[status.state] }}</span>
+  <span class="scraper0-status-line">{{ status.line }}</span>
+</span>

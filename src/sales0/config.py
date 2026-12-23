@@ -95,6 +95,21 @@ class Settings(BaseSettings):
     worker_upload_batch: int = Field(25, ge=1, le=200)  # raw posts per upload request
     worker_name: str | None = None  # label shown in the hosted UI (default: this machine's host name)
 
+    # --- scraper0 (second LinkedIn read backend, SMA-187 Phase 4) ---
+    # Optional: an account switched to "scraper0 runner" in Setup reads LinkedIn through the person's own scraper0
+    # runner (https; http only for a loopback host). The key (s0k_...) is sent as X-API-Key and never logged.
+    scraper0_base_url: str | None = None
+    scraper0_api_key: SecretStr | None = None
+    scraper0_timeout_s: float = Field(15.0, gt=0, le=60)  # per HTTP request read / write / pool
+    scraper0_connect_timeout_s: float = Field(5.0, gt=0, le=30)
+    scraper0_max_retries: int = Field(3, ge=0, le=10)  # retries of one request on a transient failure
+    scraper0_poll_s: float = Field(5.0, ge=1, le=60)  # job polls, and the Runs page step poller interval
+    scraper0_step_budget_s: float = Field(20.0, ge=5, le=25)  # hosted: no new unit after this many seconds
+    scraper0_upload_batch: int = Field(8, ge=1, le=50)  # hosted: posts registered + triaged per step
+    scraper0_short_link_budget_s: float = Field(8.0, ge=1, le=20)  # one keyword's lnkd.in resolution
+    scraper0_stale_s: int = Field(1800, ge=300)  # hosted: a scraper0 run with no step for this long is ended
+    scraper0_tick_token: SecretStr | None = None  # bearer for POST /api/scraper0/tick (>= 32 chars); unset = 404
+
     # --- Server ---
     host: str = "127.0.0.1"
     port: int = Field(8765, ge=1, le=65535)
@@ -449,9 +464,9 @@ class Settings(BaseSettings):
         value = _clean_enum_value(value)
         return value.lower() if isinstance(value, str) else value
 
-    @field_validator("worker_token", mode="before")
+    @field_validator("worker_token", "scraper0_tick_token", mode="before")
     @classmethod
-    def _worker_token_strong(cls, value: Any) -> Any:
+    def _worker_token_strong(cls, value: Any, info: ValidationInfo) -> Any:
         raw = value.get_secret_value() if isinstance(value, SecretStr) else value
         if not isinstance(raw, str):
             return value
@@ -459,9 +474,43 @@ class Settings(BaseSettings):
         if not raw:
             return None
         if len(raw) < MIN_WORKER_TOKEN_CHARS:
+            name = f"SALES0_{(info.field_name or 'worker_token').upper()}"
             raise ValueError(
-                f"SALES0_WORKER_TOKEN must be at least {MIN_WORKER_TOKEN_CHARS} characters; generate one with: openssl rand -base64 36"
+                f"{name} must be at least {MIN_WORKER_TOKEN_CHARS} characters; generate one with: openssl rand -base64 36"
             )
+        return raw
+
+    @field_validator("scraper0_api_key", mode="before")
+    @classmethod
+    def _scraper0_key_blank(cls, value: Any) -> Any:
+        raw = value.get_secret_value() if isinstance(value, SecretStr) else value
+        if not isinstance(raw, str):
+            return value
+        raw = raw.strip()
+        return raw or None
+
+    @field_validator("scraper0_base_url", mode="before")
+    @classmethod
+    def _scraper0_url(cls, value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        raw = value.strip().rstrip("/")
+        if not raw:
+            return None
+        from urllib.parse import urlsplit
+
+        hint = "SALES0_SCRAPER0_BASE_URL must be scraper0's origin, https:// (http:// only for 127.0.0.1 / localhost / ::1)"
+        try:
+            parts = urlsplit(raw)
+            host = (parts.hostname or "").lower()
+            _ = parts.port
+        except ValueError as exc:
+            raise ValueError(f"{hint}: {exc}") from None
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https") or not host or parts.username or parts.password or parts.query or parts.fragment:
+            raise ValueError(hint)
+        if scheme == "http" and host not in LOOPBACK_HOSTS:
+            raise ValueError(f"{hint}; the API key would travel in clear to {host}")
         return raw
 
     @field_validator("data_dir", "database_url", "test_database_url", "log_file", "db_host", "worker_server_url", "worker_name", "attachments_bucket", mode="before")
@@ -632,6 +681,19 @@ class Settings(BaseSettings):
     @property
     def worker_token_value(self) -> str | None:
         return self.worker_token.get_secret_value() if self.worker_token else None
+
+    @property
+    def scraper0_configured(self) -> bool:
+        """The scraper0 read backend can be offered (base URL and API key both set)."""
+        return bool(self.scraper0_base_url and self.scraper0_api_key_value)
+
+    @property
+    def scraper0_api_key_value(self) -> str | None:
+        return self.scraper0_api_key.get_secret_value() if self.scraper0_api_key else None
+
+    @property
+    def scraper0_tick_token_value(self) -> str | None:
+        return self.scraper0_tick_token.get_secret_value() if self.scraper0_tick_token else None
 
     @property
     def is_loopback_host(self) -> bool:

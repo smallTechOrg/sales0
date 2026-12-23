@@ -1,7 +1,10 @@
-{# Run panel. Needs: run (RunView|None), last_run (RunView|None — fresh-load outcome only, no data-run-id), active (bool), outcome, drift_alert (str|None), eligibility (Eligibility|None), caps. #}
+{# Run panel. Needs: run (RunView|None), last_run (RunView|None — fresh-load outcome only, no data-run-id), active (bool), outcome, drift_alert (str|None), eligibility (Eligibility|None), caps,
+   scraper0_run ({email, poll_s}|None: hosted, an active run driven by the scraper0 step driver - the note + the hidden
+   step poller, kept across the panel's own refreshes by hx-preserve so its timer is not reset every poll; the poller
+   is omitted for a read-only (Zer0 viewer) session). #}
 {% set outcome_run = run or last_run %}
 <section id="run-panel" class="card" aria-labelledby="run-panel-title" aria-live="polite"
-  {% if active %}data-run-id="{{ run.id }}" data-status="{{ run.status }}" hx-get="/runs/{{ run.id }}/progress" hx-trigger="every {{ 3 if hosted else 1 }}s" hx-swap="outerHTML"{% elif run %}data-run-id="{{ run.id }}" data-status="{{ run.status }}"{% endif %}>
+  {% if active %}data-run-id="{{ run.id }}" data-status="{{ run.status }}" hx-get="/runs/{{ run.id }}/progress" hx-trigger="every {{ 3 if hosted else 1 }}s{% if scraper0_run %}, scraper0-advanced from:body{% endif %}" hx-swap="outerHTML"{% elif run %}data-run-id="{{ run.id }}" data-status="{{ run.status }}"{% endif %}>
   <div class="card__header">
     <h2 id="run-panel-title">{% if active %}Run in progress{% else %}Run now{% endif %}</h2>
     {% if outcome_run %}<a class="btn btn--ghost btn--sm" href="/runs/{{ outcome_run.id }}">Run #{{ outcome_run.id }} details</a>{% endif %}
@@ -10,7 +13,7 @@
     {% if active %}
       <div class="stack stack--tight">
         <label class="field__label" for="run-progress">
-          {% if run.status == "queued" %}{{ "Waiting for the laptop worker…" if hosted else "Starting…" }}{% else %}<span class="run-keyword-index">Keyword {{ [run.keywords_done + 1, run.keywords_planned] | min }}/{{ run.keywords_planned }}</span>{% if run.current_keyword %} · {{ run.current_keyword }}{% endif %}{% endif %}
+          {% if run.status == "queued" %}{{ "Waiting for scraper0…" if scraper0_run else ("Waiting for the laptop worker…" if hosted else "Starting…") }}{% else %}<span class="run-keyword-index">Keyword {{ [run.keywords_done + 1, run.keywords_planned] | min }}/{{ run.keywords_planned }}</span>{% if run.current_keyword %} · {{ run.current_keyword }}{% endif %}{% endif %}
         </label>
         <progress id="run-progress" class="progress" max="{{ [run.keywords_planned, 1] | max }}" value="{{ run.keywords_done }}">
           {{ run.keywords_done }}/{{ run.keywords_planned }}
@@ -20,7 +23,16 @@
       {% include "runs/_summary.html" %}
       <p class="counters"><span>Elapsed <strong class="mono">{{ duration_text(elapsed_ms(run.started_at)) }}</strong></span></p>
       {% if hosted %}
-        {% if worker and not worker.online %}<p class="outcome outcome--warn" id="worker-offline-hint">{{ worker.offline_hint }}</p>{% endif %}
+        {% if scraper0_run %}
+        {# api.md: the step poller is for editors and admins; a viewer's POST would be refused (read-only) every poll #}
+        {% set read_only = request is defined and request.state.login_zer0_role is defined and request.state.login_zer0_role == "viewer" %}
+        {% if read_only %}
+        <p class="muted" id="scraper0-run-note">Reading through scraper0 for {{ scraper0_run.email or "this account" }}. The run goes on while an editor or admin has the Runs page open.</p>
+        {% else %}
+        <p class="muted" id="scraper0-run-note">Reading through scraper0 for {{ scraper0_run.email or "this account" }}. This page keeps the run going while it is open.</p>
+        <div id="scraper0-advance" hidden hx-preserve="true" hx-post="/scraper0/advance" hx-trigger="every {{ scraper0_run.poll_s }}s" hx-swap="none"></div>
+        {% endif %}
+        {% elif worker and not worker.online %}<p class="outcome outcome--warn" id="worker-offline-hint">{{ worker.offline_hint }}</p>{% endif %}
         <form method="post" action="/runs/{{ run.id }}/cancel" hx-post="/runs/{{ run.id }}/cancel" hx-target="#run-panel">
           <button id="stop-run" class="btn btn--sm" type="submit" hx-disabled-elt="this">{{ "Cancel queued run" if run.status == "queued" else "Stop run" }}</button>
         </form>

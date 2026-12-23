@@ -1,0 +1,21 @@
+{
+  "source": "v2",
+  "note": "cooldown",
+  "status": 429,
+  "headers": {
+    "Retry-After": "900"
+  },
+  "body": {
+    "error": {
+      "code": "runner_rate_limited",
+      "message": "linkedin-com reads are paused until 14:45 India time",
+      "job_id": null,
+      "safety": null,
+      "partial": null,
+      "usage": null,
+      "limit": "cooldown",
+      "cooldown_kind": "captcha",
+      "retry_after_s": 900
+    }
+  }
+}

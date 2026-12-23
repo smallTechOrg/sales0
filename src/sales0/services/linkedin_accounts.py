@@ -26,10 +26,11 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.orm import Session
 
-from sales0.clock import utcnow
+from sales0.clock import ensure_utc, utcnow
 from sales0.config import Settings, get_settings
 from sales0.db.engine import session_scope
-from sales0.db.models import LinkedInAccount, ScrapeRun
+from sales0.db.models import LinkedInAccount, ScrapeRun, TeamMember
+from sales0.db.models.enums import LINKEDIN_READ_BACKENDS
 from sales0.errors import DomainError
 from sales0.logging import get_logger
 from sales0.services._common import clip, not_found, now_or, record_history
@@ -83,6 +84,13 @@ class LinkedInAccountView(BaseModel):
     viewport: str | None
     runs_today: int
     posts_today: int
+    # q44 (SMA-187 Phase 4): which backend reads LinkedIn for this account, the explicit scraper0 email, the
+    # effective one (explicit, else the active owner's email, else None) and scraper0's own stored pause.
+    read_backend: str = "browser"
+    scraper0_run_as: str | None = None
+    scraper0_email: str | None = None
+    scraper0_cooldown_until: datetime | None = None
+    scraper0_cooldown_kind: str | None = None
 
 
 # ---------------------------------------------------------------------- lookup
@@ -131,7 +139,25 @@ def account_runs_clause(db: Session, account_id: int) -> ColumnElement[bool]:
 
 
 # ---------------------------------------------------------------------- views / list
-def _view(row: LinkedInAccount, default_id: int | None) -> LinkedInAccountView:
+def _owner_emails(db: Session, rows: list[LinkedInAccount]) -> dict[int, str]:
+    """Active owner members' emails of ``rows`` (one query)."""
+    ids = {r.owner_member_id for r in rows if r.owner_member_id is not None}
+    if not ids:
+        return {}
+    found = db.execute(
+        select(TeamMember.id, TeamMember.email).where(TeamMember.id.in_(ids), TeamMember.active.is_(True))
+    ).all()
+    return {mid: (email or "").strip().lower() for mid, email in found if (email or "").strip()}
+
+
+def _effective_run_as(row: LinkedInAccount, owner_emails: dict[int, str]) -> str | None:
+    explicit = (row.scraper0_run_as or "").strip().lower()
+    if explicit:
+        return explicit
+    return owner_emails.get(row.owner_member_id) if row.owner_member_id is not None else None
+
+
+def _view(row: LinkedInAccount, default_id: int | None, owner_emails: dict[int, str] | None = None) -> LinkedInAccountView:
     stored = row.status if row.status in STORED_STATUSES else "not_connected"
     return LinkedInAccountView(
         id=row.id,
@@ -158,6 +184,11 @@ def _view(row: LinkedInAccount, default_id: int | None) -> LinkedInAccountView:
         viewport=row.viewport,
         runs_today=row.runs_today,
         posts_today=row.posts_today,
+        read_backend=row.read_backend if row.read_backend in LINKEDIN_READ_BACKENDS else "browser",
+        scraper0_run_as=row.scraper0_run_as,
+        scraper0_email=_effective_run_as(row, owner_emails or {}),
+        scraper0_cooldown_until=row.scraper0_cooldown_until,
+        scraper0_cooldown_kind=row.scraper0_cooldown_kind,
     )
 
 
@@ -168,13 +199,131 @@ def list_accounts(db: Session, *, include_disabled: bool = True) -> list[LinkedI
     rows = db.scalars(query).all()
     first = _first_active(db)
     default_id = first.id if first else None
-    return [_view(r, default_id) for r in rows]
+    emails = _owner_emails(db, list(rows))
+    return [_view(r, default_id, emails) for r in rows]
 
 
 def account_view(db: Session, account_id: int) -> LinkedInAccountView:
     row = get_account(db, account_id)
     first = _first_active(db)
-    return _view(row, first.id if first else None)
+    return _view(row, first.id if first else None, _owner_emails(db, [row]))
+
+
+# ---------------------------------------------------------------------- read backend (SMA-187 Phase 4)
+RUN_AS_MAX = 254
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+SCRAPER0_NOT_CONFIGURED = (
+    "scraper0 is not configured (SALES0_SCRAPER0_BASE_URL, SALES0_SCRAPER0_API_KEY) - set both to read through it."
+)
+SCRAPER0_EMAIL_MISSING = (
+    "Set the scraper0 email for this account: its owner has no email (it is the email the person signs in to "
+    "scraper0 with)."
+)
+
+
+def read_backend_of(db: Session, account_id: int | None) -> str:
+    """``browser`` | ``scraper0`` for ``account_id`` (None = the default account). Unknown values read as browser."""
+    row = resolve_account(db, account_id)
+    return row.read_backend if row.read_backend in LINKEDIN_READ_BACKENDS else "browser"
+
+
+def _clean_run_as(value: str | None) -> str | None:
+    text = (value or "").strip().lower()
+    if not text:
+        return None
+    if len(text) > RUN_AS_MAX or not _EMAIL.match(text):
+        raise DomainError("field_invalid", "The scraper0 email must look like name@example.com.", 400)
+    return text
+
+
+def scraper0_run_as(db: Session, account_id: int | None) -> str | None:
+    """The person's scraper0 email: the explicit one (lower-cased), else the active owner's email, else None."""
+    row = resolve_account(db, account_id)
+    return _effective_run_as(row, _owner_emails(db, [row]))
+
+
+def set_read_backend(
+    db: Session,
+    account_id: int,
+    read_backend: str,
+    run_as: str | None,
+    *,
+    settings: Settings | None = None,
+    now: datetime | None = None,
+) -> LinkedInAccountView:
+    """Switch which backend reads LinkedIn for one account (admin action; the caller checks the role).
+
+    ``read_backend`` is ``browser`` | ``scraper0`` (trimmed, case-insensitive). ``run_as`` is the person's scraper0
+    email (trimmed, lower-cased):
+
+    - choosing ``scraper0`` always stores it: an email sets the explicit one, blank clears it so the active owner's
+      email is used (``scraper0_run_as``);
+    - choosing ``browser`` keeps the stored email unless a new one is given (switching back to scraper0 later
+      reuses it).
+
+    A changed backend is written to ``status_history`` (field ``read_backend``). Never erases the browser's
+    ``session_state`` / ``profile_dirname``: switching back to ``browser`` uses them again. Never calls scraper0.
+
+    Raises ``DomainError``: ``not_found`` (404, no such account), ``read_backend_invalid`` (400),
+    ``field_invalid`` (400, a malformed email), ``scraper0_not_configured`` (409, scraper0 chosen without
+    ``SALES0_SCRAPER0_BASE_URL`` + ``SALES0_SCRAPER0_API_KEY``), ``scraper0_email_missing`` (409, scraper0 chosen
+    with no email and no owner email). Nothing is written when it raises.
+    """
+    choice = (read_backend or "").strip().lower()
+    if choice not in LINKEDIN_READ_BACKENDS:
+        raise DomainError("read_backend_invalid", "Reads through must be 'browser' or 'scraper0'.", 400)
+    settings = settings or get_settings()
+    row = get_account(db, account_id)
+    clean = _clean_run_as(run_as)
+    if choice == "scraper0":
+        if not settings.scraper0_configured:
+            raise DomainError("scraper0_not_configured", SCRAPER0_NOT_CONFIGURED, 409)
+        owner_email = _owner_emails(db, [row]).get(row.owner_member_id) if row.owner_member_id is not None else None
+        if clean is None and owner_email is None:
+            raise DomainError("scraper0_email_missing", SCRAPER0_EMAIL_MISSING, 409)
+    now = now_or(now)
+    if row.read_backend != choice:
+        record_history(db, HISTORY_ENTITY, row.id, "read_backend", row.read_backend, choice, now=now)
+        row.read_backend = choice
+    if choice == "scraper0" or clean is not None:
+        row.scraper0_run_as = clean
+    row.updated_at = now
+    db.flush()
+    log.info("linkedin_read_backend_set", linkedin_account_id=row.id, read_backend=choice)  # never the email
+    return account_view(db, account_id)
+
+
+def note_scraper0_cooldown(
+    db: Session,
+    account_id: int,
+    until: datetime | None,
+    kind: str | None,
+    *,
+    clear: bool = False,
+) -> None:
+    """Store scraper0's own pause of this account's reads: only ever later (``max(stored, until)``).
+
+    ``clear=True`` (Check scraper0 shows no pause) sets both columns NULL; it never touches sales0's own cool-down.
+    """
+    row = get_account(db, account_id)
+    if clear:
+        row.scraper0_cooldown_until = None
+        row.scraper0_cooldown_kind = None
+        db.flush()
+        return
+    if until is None:
+        return
+    until = ensure_utc(until)
+    stored = ensure_utc(row.scraper0_cooldown_until) if row.scraper0_cooldown_until else None
+    if stored is None or until > stored:
+        row.scraper0_cooldown_until = until
+        row.scraper0_cooldown_kind = clip(kind, 20)
+    db.flush()
+
+
+def scraper0_account_ids(db: Session) -> set[int]:
+    """Accounts that read through scraper0 (the laptop worker's claim filter)."""
+    return set(db.scalars(select(LinkedInAccount.id).where(LinkedInAccount.read_backend == "scraper0")).all())
 
 
 # ---------------------------------------------------------------------- add / rename / disable
@@ -525,6 +674,8 @@ __all__ = [
     "COOKIE_INVALID",
     "DEFAULT_LABEL",
     "LinkedInAccountView",
+    "SCRAPER0_EMAIL_MISSING",
+    "SCRAPER0_NOT_CONFIGURED",
     "SAFETY_KINDS",
     "account_runs_clause",
     "account_view",
@@ -545,13 +696,18 @@ __all__ = [
     "mark_not_connected",
     "mark_successful_run",
     "note_error",
+    "note_scraper0_cooldown",
+    "read_backend_of",
     "parse_viewport",
     "paste_cookie",
     "rename_account",
     "resolve_account",
     "save_session_state",
+    "scraper0_account_ids",
+    "scraper0_run_as",
     "set_owner",
     "set_pins",
+    "set_read_backend",
     "spec_for",
     "storage_state_for_cookie",
     "store_counters",

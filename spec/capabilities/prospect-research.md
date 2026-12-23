@@ -9,7 +9,7 @@ On the prospect page (`/pipeline/prospects/{id}`), three cards next to the timel
 1. **Research** - button "Research" (re-run: "Re-run research"). One press = one AI run = one new **version** of the
    prospect's research brief. Sources: (1) the company website (bounded ReAct loop, SSRF-guarded `SafeFetcher`), (2) our
    own data (enquiries / post text, author headlines, contacts + titles, sheet row, our notes) passed as quoted records,
-   (3) the LinkedIn company page text fetched earlier by the laptop worker, (4) Anthropic server-side web search, only when the provider in use is Anthropic: with an OpenAI-compatible provider
+   (3) the LinkedIn company page text fetched earlier by the laptop worker (or by scraper0 when the default LinkedIn account reads through it, `scraper0-backend.md`; the info tip then says "once scraper0 has read it", not "once the laptop worker has fetched it"), (4) Anthropic server-side web search, only when the provider in use is Anthropic: with an OpenAI-compatible provider
    (production: router0, set by the deployment) research runs without it, without an error, and the Research card's
    info tip says "No web search" (`#research-no-web-search`).
    Shows the current version (what they do, size, fit, AI-training needs, hooks), its **sources** (chips Website /
@@ -118,7 +118,8 @@ approached.
   cool-down then blocks every run and task); not logged in marks it `not_connected`. Its page load counts in
   `runs.page_loads_today` (the daily counter shared with discovery and the watch). A claimed task silent for
   `SALES0_COMPANY_PAGE_STALE_S` (600 s) is failed ("worker lost"). The fetched text is used by the NEXT research /
-  summary press.
+  summary press. When the default account reads through scraper0 (SMA-187 Phase 4), the task is submitted to the
+  person's scraper0 runner instead (no worker token needed), with the same gates: [scraper0-backend.md](scraper0-backend.md).
 - **Notes.** Only the author edits / deletes a note (admins included, like outreach messages); a note without an author
   (migrated) may be edited by admins. `prospects.notes` (the old single field) was copied into a first note entry by
   the migration and is now legacy (kept, no longer written; `prospects.update(notes=...)` and the new-prospect form add a

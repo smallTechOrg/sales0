@@ -77,15 +77,40 @@ def check_replies() -> JSONResponse:
     return _reply(p.ReplyCheckResponse(**answer))
 
 
+SCRAPER0_TASK_MESSAGE = "Task {task_id} is read through scraper0 by the server - a laptop worker cannot report on it."
+
+
 @router.post("/tasks/{task_id}/result", dependencies=[Depends(require_worker)])
 def task_result(task_id: int, body: p.TaskResultRequest, db: Session = Depends(get_db)) -> JSONResponse:
+    """A scraper0 company-page task (``worker_tasks.read_backend = 'scraper0'``) is the server's alone: a laptop
+    worker's report on it answers 409 ``task_owned_by_scraper0`` and the task is not touched. An unknown task falls
+    through to ``record_result``'s own 404."""
+    from sales0.db.models import WorkerTask
     from sales0.services.research import linkedin_page
 
+    task = db.get(WorkerTask, task_id)
+    if task is not None and task.read_backend == "scraper0":
+        raise DomainError("task_owned_by_scraper0", SCRAPER0_TASK_MESSAGE.format(task_id=task_id), 409)
     return _reply(linkedin_page.record_result(db, task_id, body))
+
+
+SCRAPER0_RUN_MESSAGE = "Run {run_id} is driven by the hosted scraper0 driver - a laptop worker cannot report on it."
+
+
+def _not_driver_owned(db: Session, run_id: int) -> None:
+    """A run the hosted scraper0 driver owns (``worker_name = 'scraper0'``) is the driver's alone: a laptop worker's
+    heartbeat / upload / complete on it answers 409 ``run_owned_by_scraper0`` (the driver calls the services directly,
+    never these routes). An unknown run falls through to the service's own 404."""
+    from sales0.db.models import ScrapeRun
+
+    run = db.get(ScrapeRun, run_id)
+    if run is not None and run.worker_name == worker_service.SCRAPER0_WORKER_NAME:
+        raise DomainError("run_owned_by_scraper0", SCRAPER0_RUN_MESSAGE.format(run_id=run_id), 409)
 
 
 @router.post("/runs/{run_id}/heartbeat", dependencies=[Depends(require_worker)])
 def heartbeat(run_id: int, body: p.HeartbeatRequest, db: Session = Depends(get_db)) -> JSONResponse:
+    _not_driver_owned(db, run_id)
     return _reply(worker_service.heartbeat(db, run_id, body))
 
 
@@ -93,16 +118,19 @@ def heartbeat(run_id: int, body: p.HeartbeatRequest, db: Session = Depends(get_d
 def upload_posts(
     run_id: int, row_id: int, body: p.UploadPostsRequest, db: Session = Depends(get_db), llm: LLMClient = Depends(get_llm)
 ) -> JSONResponse:
+    _not_driver_owned(db, run_id)
     return _reply(worker_service.upload_posts(db, run_id, row_id, body, llm=llm))
 
 
 @router.post("/runs/{run_id}/keywords/{row_id}/links", dependencies=[Depends(require_worker)])
 def upload_links(run_id: int, row_id: int, body: p.UploadLinksRequest, db: Session = Depends(get_db)) -> JSONResponse:
+    _not_driver_owned(db, run_id)
     return _reply(worker_service.upload_links(db, run_id, row_id, body))
 
 
 @router.post("/runs/{run_id}/complete", dependencies=[Depends(require_worker)])
 def complete(run_id: int, body: p.CompleteRequest, db: Session = Depends(get_db), llm: LLMClient = Depends(get_llm)) -> JSONResponse:
+    _not_driver_owned(db, run_id)
     return _reply(worker_service.complete(db, run_id, body, llm=llm))
 
 

@@ -83,6 +83,13 @@ class LinkedInAccount(Base):
     counter_day: Mapped[str | None] = mapped_column(String(10))
     runs_today: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     posts_today: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # q44 (SMA-187 Phase 4): the read backend (browser | scraper0, enums.LINKEDIN_READ_BACKENDS, service-validated:
+    # no CHECK because this table is FK-referenced), the person's scraper0 email (NULL = the owner member's email)
+    # and scraper0's own pause of this person's LinkedIn reads as last reported (kept only ever later).
+    read_backend: Mapped[str] = mapped_column(String(10), nullable=False, default="browser", server_default="browser")
+    scraper0_run_as: Mapped[str | None] = mapped_column(String(254))
+    scraper0_cooldown_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    scraper0_cooldown_kind: Mapped[str | None] = mapped_column(String(20))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), nullable=False, default=now_utc, onupdate=now_utc

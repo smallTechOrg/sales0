@@ -1,0 +1,12 @@
+{
+  "source": "v2",
+  "note": "a status and code not listed",
+  "status": 418,
+  "headers": {},
+  "body": {
+    "error": {
+      "code": "teapot",
+      "message": "something new"
+    }
+  }
+}

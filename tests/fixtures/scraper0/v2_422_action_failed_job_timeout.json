@@ -1,0 +1,22 @@
+{
+  "source": "v2",
+  "note": "action_failed job_timeout",
+  "status": 422,
+  "headers": {},
+  "body": {
+    "error": {
+      "code": "action_failed",
+      "message": "the action failed: job_timeout",
+      "job_id": "job_rec0001",
+      "safety": null,
+      "partial": null,
+      "usage": {
+        "page_loads": 1,
+        "scrolls": 2,
+        "expands": 1,
+        "menus": 1
+      },
+      "reason": "job_timeout"
+    }
+  }
+}

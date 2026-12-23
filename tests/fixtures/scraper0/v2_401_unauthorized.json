@@ -1,0 +1,12 @@
+{
+  "source": "v2",
+  "note": "missing / wrong key",
+  "status": 401,
+  "headers": {},
+  "body": {
+    "error": {
+      "code": "unauthorized",
+      "message": "API key required"
+    }
+  }
+}

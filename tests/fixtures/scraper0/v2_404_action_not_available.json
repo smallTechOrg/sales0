@@ -1,0 +1,12 @@
+{
+  "source": "v2",
+  "note": "not locked",
+  "status": 404,
+  "headers": {},
+  "body": {
+    "error": {
+      "code": "action_not_available",
+      "message": "search_posts has no locked version"
+    }
+  }
+}

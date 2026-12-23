@@ -13,6 +13,7 @@ Conventions -> Logging). Presence booleans only — never a cookie value, never 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 from urllib.parse import urlsplit
 
 from sales0.config import get_settings
@@ -41,6 +42,16 @@ def _browser() -> tuple[str | None, str | None]:
     return choice.channel, choice.version
 
 
+def backend_for_log(db: Any, account_id: int | None) -> str:
+    """``scraper0`` | ``browser``: the read backend of the run's account, for log lines (never raises)."""
+    from sales0.services import read_backend
+
+    try:
+        return read_backend.backend_of(db, account_id)
+    except Exception:  # noqa: BLE001 — logging must never fail a job
+        return "browser"
+
+
 def log_session_state(action: str, outcome: str, reason: str | None, *, headless: bool,
                       browser: str | None = None) -> None:
     """``linkedin_session_state``: the stored-session outcome of a connect / check job."""
@@ -57,18 +68,22 @@ def log_session_state(action: str, outcome: str, reason: str | None, *, headless
 
 
 def log_run_start(outcome: str, reason: str | None, *, url: str | None, cookie_present: bool,
-                  soft_hints: Sequence[str] = ()) -> None:
-    """The ``linkedin_session`` line for the run-start login check (always headless)."""
-    channel, version = _browser()
+                  soft_hints: Sequence[str] = (), backend: str = "browser") -> None:
+    """The ``linkedin_session`` line for the run-start login check (always headless). A scraper0-backed run logs
+    ``backend: scraper0`` and no local browser fields (no local browser is opened); a browser run is unchanged."""
     hints = list(soft_hints)
+    where: dict[str, object]
+    if backend == "scraper0":
+        where = {"backend": "scraper0"}
+    else:
+        channel, version = _browser()
+        where = {"browser": channel, "browser_version": version, "headless": True}
     log.info(
         "linkedin_session",
         action="run_start",
         result=outcome,
         reason=reason,
-        browser=channel,
-        browser_version=version,
-        headless=True,
+        **where,
         cookie_present=cookie_present,
         final_path=final_path(url),
         soft_hints=hints,
@@ -76,4 +91,4 @@ def log_run_start(outcome: str, reason: str | None, *, url: str | None, cookie_p
     # linkedin_dom_hints_missing is logged by scraper.session_check.verify_with_details.
 
 
-__all__ = ["final_path", "log_run_start", "log_session_state"]
+__all__ = ["backend_for_log", "final_path", "log_run_start", "log_session_state"]

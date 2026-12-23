@@ -58,11 +58,53 @@ def hosted_wording(message: str) -> str:
     )
 
 
-def not_logged_in_message() -> str:
+# SMA-187 Phase 4: an account that reads through scraper0 is fixed on the person's own machine (their runner), never
+# from Setup's Connect LinkedIn; the same wording locally and hosted.
+SCRAPER0_LOGIN_COMMAND = "uv run scraper0 agent login linkedin-com"
+_SCRAPER0_SAFETY_TEMPLATES: dict[str, str] = {
+    "logout": "Logged out of LinkedIn (login page at {path}) — run `{login}` on {who} machine to log in again",
+    "checkpoint": "Checkpoint page at {path} — run `{login}` on {who} machine and resolve it in its Chrome window",
+    "captcha": "Captcha shown at {path} — run `{login}` on {who} machine and solve it in its Chrome window",
+    "rate_limited": "LinkedIn rate-limited the session at {path} — wait a few hours, then press Check scraper0 in Setup",
+}
+
+
+def _whose(email: str | None) -> str:
+    return f"{email}'s" if email else "the account owner's"
+
+
+def scraper0_login_fix(email: str | None) -> str:
+    """The fix for a scraper0 account that is not signed in to LinkedIn on its runner."""
+    return f"run `{SCRAPER0_LOGIN_COMMAND}` on {_whose(email)} machine"
+
+
+def scraper0_not_logged_in_message(email: str | None) -> str:
+    return f"Not logged in to LinkedIn on the scraper0 runner — {scraper0_login_fix(email)}"
+
+
+def _backend_and_email(db: Session | None, account_id: int | None) -> tuple[str, str | None]:
+    if db is None:
+        return "browser", None
+    backend = accounts.read_backend_of(db, account_id)
+    return backend, (accounts.scraper0_run_as(db, account_id) if backend == "scraper0" else None)
+
+
+def not_logged_in_message(db: Session | None = None, account_id: int | None = None) -> str:
+    """Why a run found no LinkedIn login. With ``db``, a scraper0 account gets the runner's login instruction;
+    without it (old callers) today's browser text."""
+    backend, email = _backend_and_email(db, account_id)
+    if backend == "scraper0":
+        return scraper0_not_logged_in_message(email)
     return hosted_wording(NOT_LOGGED_IN_MESSAGE) if get_settings().is_hosted else NOT_LOGGED_IN_MESSAGE
 
 
-def safety_message(kind: str, url: str | None) -> str:
+def safety_message(kind: str, url: str | None, *, read_backend: str = "browser", email: str | None = None) -> str:
+    """The account-status text of a LinkedIn safety stop. ``read_backend="scraper0"`` names the fix on the person's
+    machine (``email`` = their scraper0 email) instead of Setup's Connect LinkedIn."""
+    if read_backend == "scraper0":
+        template = _SCRAPER0_SAFETY_TEMPLATES.get(kind, "LinkedIn stopped the session ({kind}) at {path}")
+        message = template.format(path=_path(url), kind=kind, login=SCRAPER0_LOGIN_COMMAND, who=_whose(email))
+        return clip(message, 300) or ""
     template = _SAFETY_TEMPLATES.get(kind, "LinkedIn stopped the session ({kind}) at {path}")
     message = template.format(path=_path(url), kind=kind)
     if get_settings().is_hosted:
@@ -90,7 +132,8 @@ def mark_not_connected(
 def mark_needs_attention(
     db: Session, kind: str, url: str | None, *, now: datetime | None = None, account_id: int | None = None
 ) -> str:
-    message = safety_message(kind, url)
+    backend, email = _backend_and_email(db, account_id)
+    message = safety_message(kind, url, read_backend=backend, email=email)
     accounts.mark_needs_attention(db, kind, message, account_id, now=now)
     return message
 
@@ -157,6 +200,21 @@ def session_status(db: Session, account_id: int | None = None) -> SessionStatusV
     )
 
 
+SCRAPER0_BROWSER_ACTION = (
+    "That account reads LinkedIn through its scraper0 runner - use Check scraper0, or switch Reads through back to "
+    "This app's browser first."
+)
+
+
+def _refuse_scraper0_account(db: Session, row: LinkedInAccount) -> None:
+    """Connect / Re-check are browser actions; a scraper0 account's login lives on the person's runner."""
+    if accounts.read_backend_of(db, row.id) == "scraper0":
+        raise DomainError("account_reads_through_scraper0", SCRAPER0_BROWSER_ACTION, 409)
+
+
+refuse_scraper0_account = _refuse_scraper0_account  # public name: the cookie-paste route refuses before storing
+
+
 def start_connect(db: Session, account_id: int | None = None) -> SessionStatusView:
     from sales0.jobs import connect_job
 
@@ -164,6 +222,7 @@ def start_connect(db: Session, account_id: int | None = None) -> SessionStatusVi
     row = get_session_row(db, account_id)
     if row.disabled:
         raise DomainError("account_disabled", "That LinkedIn account is disabled - enable it first.", 409)
+    _refuse_scraper0_account(db, row)
     if row.backend == "db":
         raise DomainError(
             "account_uses_cookie",
@@ -204,6 +263,7 @@ def start_check(db: Session, account_id: int | None = None) -> SessionStatusView
     row = get_session_row(db, account_id)
     if row.disabled:
         raise DomainError("account_disabled", "That LinkedIn account is disabled - enable it first.", 409)
+    _refuse_scraper0_account(db, row)
     assert_recheck_allowed(db, row.id)
     aid = row.id
     get_runner().submit("check", lambda: check_job.execute(linkedin_account_id=aid))
@@ -215,6 +275,11 @@ __all__ = [
     "CHROME_MISSING_LABEL",
     "NOT_LOGGED_IN_MESSAGE",
     "not_logged_in_message",
+    "SCRAPER0_BROWSER_ACTION",
+    "refuse_scraper0_account",
+    "SCRAPER0_LOGIN_COMMAND",
+    "scraper0_login_fix",
+    "scraper0_not_logged_in_message",
     "browser_channel",
     "browser_info",
     "get_session_row",

@@ -19,6 +19,10 @@ LinkedInAccountStatus = Literal["not_connected", "connected", "needs_attention",
 LINKEDIN_ACCOUNT_STATUSES: tuple[str, ...] = ("not_connected", "connected", "needs_attention", "disabled")
 LinkedInBackend = Literal["folder", "db"]
 LINKEDIN_BACKENDS: tuple[str, ...] = ("folder", "db")
+# q44 (SMA-187 Phase 4): which backend READS LinkedIn for an account (independent of ``backend`` above, the
+# browser's session store). Service-validated, no CHECK (linkedin_accounts is FK-referenced: a CHECK needs a rebuild).
+LinkedInReadBackend = Literal["browser", "scraper0"]
+LINKEDIN_READ_BACKENDS: tuple[str, ...] = ("browser", "scraper0")
 
 RunTrigger = Literal["manual"]
 RUN_TRIGGERS: tuple[str, ...] = ("manual",)
@@ -89,3 +93,20 @@ SEEN_TRIAGE_STATUSES: tuple[str, ...] = ("pending", "done", "failed")
 
 ProfileKind = Literal["person", "company"]
 PROFILE_KINDS: tuple[str, ...] = ("person", "company")
+
+# q44 (SMA-187 Phase 4): the hosted scraper0 step driver's per-run state (scraper0_run_state)
+Scraper0RunKind = Literal["discovery", "watch"]
+SCRAPER0_RUN_KINDS: tuple[str, ...] = ("discovery", "watch")
+
+Scraper0Phase = Literal["preflight", "submit", "poll", "upload", "links", "finish", "ingest", "complete", "done"]
+SCRAPER0_PHASES: tuple[str, ...] = (
+    "preflight",
+    "submit",
+    "poll",
+    "upload",
+    "links",
+    "finish",
+    "ingest",
+    "complete",
+    "done",
+)

@@ -324,7 +324,8 @@ def safety_cooldown_until(
     kind. rate_limited / captcha -> ``SALES0_SAFETY_COOLDOWN_MIN``; checkpoint / logout ->
     ``SALES0_SAFETY_COOLDOWN_CHECKPOINT_MIN``. None when that instant is not in the future
     or the applicable setting is 0. Derived from stored columns only (no migration): the latest aborted run
-    AND the account's own ``last_stop_at`` (a stop found by a Re-check), whichever ends later.
+    AND the account's own ``last_stop_at`` (a stop found by a Re-check), whichever ends later, and (SMA-187
+    Phase 4) scraper0's own stored pause ``scraper0_cooldown_until``.
     """
     now = ensure_utc(now_or(now))
     row = db.execute(
@@ -351,6 +352,9 @@ def safety_cooldown_until(
         stopped = ensure_utc(account.last_stop_at)
         if stopped <= now:
             candidates.append(stopped + timedelta(minutes=_cooldown_minutes(account.safety_state)))
+    # SMA-187 Phase 4: scraper0's own pause of this person's LinkedIn reads (as last reported), while in the future.
+    if account is not None and account.scraper0_cooldown_until is not None:
+        candidates.append(ensure_utc(account.scraper0_cooldown_until))
     until = max(candidates, default=None)
     return until if until is not None and until > now else None
 
@@ -395,6 +399,9 @@ def _check(
     runs_today, posts_today = _day_counts(db, now, account_id, ignore_run_id)
     error: DomainError | None = None
     session = linkedin_accounts.get_account(db, account_id)
+    # SMA-187 Phase 4: the two browser gates (needs_attention, not_connected) are the local browser's state; a
+    # scraper0 account's readiness is the pre-flight against its runner (GET /v1/runners) when the run starts.
+    browser_gates = not hosted and linkedin_accounts.read_backend_of(db, account_id) == "browser"
     busy = None if hosted else get_runner().busy()
     active_q = select(ScrapeRun.id).where(ScrapeRun.status.in_(ACTIVE_STATUSES))
     if ignore_run_id is not None:
@@ -404,7 +411,7 @@ def _check(
         error = DomainError("run_in_progress", "A run is already in progress.", 409)
     elif session.disabled:
         error = DomainError("account_disabled", f"LinkedIn account '{session.label}' is disabled - enable it in Setup.", 409)
-    elif not hosted and session.status == "needs_attention":
+    elif browser_gates and session.status == "needs_attention":
         detail = (session.last_error or "resolve the LinkedIn warning").rstrip(". ")
         error = DomainError(
             "needs_attention",
@@ -414,7 +421,7 @@ def _check(
         )
     elif (cooldown := safety_cooldown_until(db, now, account_id)) is not None:
         error = DomainError("safety_cooldown", cooldown_reason(cooldown, now), 429)
-    elif not hosted and session.status != "connected":
+    elif browser_gates and session.status != "connected":
         error = DomainError("not_connected", "Connect LinkedIn first (Setup → Connect LinkedIn).", 409)
     elif busy is not None:
         error = job_busy_error(busy)
@@ -474,6 +481,19 @@ def run_eligibility(db: Session, now: datetime | None = None, account_id: int | 
 
 
 # ---------------------------------------------------------------------- start / recover
+QUEUED_SCRAPER0 = "Queued — reading through scraper0"
+QUEUED_WORKER = "Queued — waiting for the laptop worker (`sales0 worker`)"
+QUEUED_BROWSER = "Queued — starting the browser"
+
+
+def queued_step(db: Session, account_id: int | None, *, hosted: bool) -> str:
+    """The ``current_step`` of a freshly queued run (hosted scraper0: the step driver claims it; local: the
+    JobRunner starts it as today)."""
+    if linkedin_accounts.read_backend_of(db, account_id) == "scraper0":
+        return QUEUED_SCRAPER0
+    return QUEUED_WORKER if hosted else QUEUED_BROWSER
+
+
 def start_run(db: Session, actor_user_id: int | None = None, linkedin_account_id: int | None = None) -> RunView:
     """Queue a run for one LinkedIn account (default: the first active) and hand it to the job runner.
     Commits so the job thread can see the row."""
@@ -491,9 +511,7 @@ def start_run(db: Session, actor_user_id: int | None = None, linkedin_account_id
         mode=settings.linkedin_mode,
         status="queued",
         started_at=now,
-        current_step=(
-            "Queued — waiting for the laptop worker (`sales0 worker`)" if hosted else "Queued — starting the browser"
-        ),
+        current_step=queued_step(db, account_id, hosted=hosted),
         actor_user_id=actor_user_id,
         linkedin_account_id=account_id,
     )
@@ -621,6 +639,9 @@ def recover_interrupted_runs_on_startup() -> int:
 
 __all__ = [
     "active_run",
+    "QUEUED_BROWSER",
+    "QUEUED_SCRAPER0",
+    "QUEUED_WORKER",
     "cooldown_clock",
     "cooldown_reason",
     "get_run",
@@ -632,6 +653,7 @@ __all__ = [
     "recover_interrupted_runs_on_startup",
     "run_eligibility",
     "run_view",
+    "queued_step",
     "safety_cooldown_until",
     "start_run",
     "sync_account_state",

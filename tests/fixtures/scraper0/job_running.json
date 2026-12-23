@@ -1,0 +1,23 @@
+{
+  "source": "job",
+  "note": "running",
+  "status": 200,
+  "headers": {},
+  "body": {
+    "data": {
+      "id": "job_rec0001",
+      "kind": "site_lookup",
+      "input": {},
+      "status": "running",
+      "error": null,
+      "error_code": null,
+      "progress": {
+        "page_loads": 1,
+        "scrolls": 2,
+        "cards": 8,
+        "posts": 5
+      },
+      "result": null
+    }
+  }
+}

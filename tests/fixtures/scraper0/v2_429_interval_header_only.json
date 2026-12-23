@@ -1,0 +1,19 @@
+{
+  "source": "v2",
+  "note": "interval, Retry-After header only",
+  "status": 429,
+  "headers": {
+    "Retry-After": "9"
+  },
+  "body": {
+    "error": {
+      "code": "runner_rate_limited",
+      "message": "calls must be 20 s apart",
+      "job_id": null,
+      "safety": null,
+      "partial": null,
+      "usage": null,
+      "limit": "interval"
+    }
+  }
+}

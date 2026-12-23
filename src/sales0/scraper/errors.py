@@ -7,11 +7,19 @@
 - ``BrowserUnavailable`` (Phase 1.1): the requested browser is missing or failed to launch.
 - ``BrowserClosed``: the browser died under an open searcher (e.g. Chrome quit to install an update). Not
   LinkedIn's doing: never a safety stop, never part of the consecutive-error breaker.
+- SMA-187 Phase 4 (scraper0 backend): ``BackendUnavailable`` (the account cannot be served by its read backend:
+  the run fails with the fix named, no cool-down), ``RunnerLost`` (a keyword / profile error the breakers skip),
+  ``partial`` on ``AccountSafetyStop`` / ``ScrapeError`` (the posts read before the stop; scraper0 only) and
+  ``SessionMissing(url, message=)``.
 """
 
 from __future__ import annotations
 
-from typing import Literal, get_args
+from datetime import datetime
+from typing import TYPE_CHECKING, Literal, get_args
+
+if TYPE_CHECKING:
+    from sales0.scraper.types import KeywordScrapeResult
 
 SafetyKind = Literal["logout", "checkpoint", "captcha", "rate_limited"]
 SAFETY_KINDS: frozenset[str] = frozenset(get_args(SafetyKind))
@@ -33,11 +41,13 @@ class AccountSafetyStop(Exception):
     can never swallow it.
     """
 
-    def __init__(self, kind: SafetyKind, url: str) -> None:
+    def __init__(self, kind: SafetyKind, url: str, *, partial: KeywordScrapeResult | None = None) -> None:
         if kind not in SAFETY_KINDS:
             raise ValueError(f"Unknown safety stop kind: {kind!r}")
         self.kind: SafetyKind = kind
         self.url: str = url
+        # scraper0 only: the posts read before the stop (saved and triaged before the stop is handled).
+        self.partial: KeywordScrapeResult | None = partial
         super().__init__(f"{_MESSAGES[kind]} ({kind}) at {url}")
 
     @property
@@ -46,7 +56,17 @@ class AccountSafetyStop(Exception):
 
 
 class ScrapeError(Exception):
-    """A non-safety page failure (navigation error, timeout). The job marks the keyword ``error``."""
+    """A non-safety page failure (navigation error, timeout). The job marks the keyword ``error``.
+
+    ``partial`` (scraper0 only; the browser never sets it): the posts read before the failure.
+    ``breaker_exempt``: True for errors the consecutive-error breakers must not count (``RunnerLost``).
+    """
+
+    breaker_exempt: bool = False
+
+    def __init__(self, *args: object, partial: KeywordScrapeResult | None = None) -> None:
+        super().__init__(*args)
+        self.partial: KeywordScrapeResult | None = partial
 
 
 class SessionMissing(Exception):
@@ -56,13 +76,14 @@ class SessionMissing(Exception):
     ``failed`` + ``not_connected`` with no cool-down.
     """
 
-    def __init__(self, url: str) -> None:
+    def __init__(self, url: str, message: str | None = None) -> None:
         self.url: str = url
-        super().__init__(f"{SESSION_MISSING_MESSAGE} ({url})")
+        self._message: str | None = message
+        super().__init__(f"{message or SESSION_MISSING_MESSAGE} ({url})")
 
     @property
     def message(self) -> str:
-        return SESSION_MISSING_MESSAGE
+        return self._message or SESSION_MISSING_MESSAGE
 
 
 BROWSER_CLOSED_MESSAGE = (
@@ -88,3 +109,46 @@ class BrowserClosed(Exception):
 
 class BrowserUnavailable(ScrapeError):
     """Google Chrome was requested but is not installed, or the browser failed to launch."""
+
+
+class BackendUnavailable(Exception):
+    """The account's read backend cannot serve it (scraper0 not configured or unreachable, the key refused, the
+    runner offline / outdated / not paired, the action not locked, scraper0's pause, a refused input).
+
+    Deliberately NOT a ``ScrapeError`` (a per-keyword ``except ScrapeError`` must not swallow it: every later call
+    would get the same answer) and NOT an ``AccountSafetyStop`` (no cool-down). The run fails with ``message``.
+    ``cooldown_until`` is set when scraper0 is pausing the account (already stored on the account by the caller).
+    """
+
+    def __init__(self, message: str, *, code: str | None = None, cooldown_until: datetime | None = None) -> None:
+        self.message: str = message
+        self.code: str | None = code
+        self.cooldown_until: datetime | None = cooldown_until
+        super().__init__(message)
+
+
+RUNNER_LOST_MESSAGE = "scraper0 runner stopped answering mid-call — retry later"
+
+
+class RunnerLost(ScrapeError):
+    """scraper0's ``runner_lost``: the person's machine stopped answering mid-call. The keyword / profile ends
+    ``error``; not LinkedIn's doing, so the consecutive-error breakers skip it (``breaker_exempt``)."""
+
+    breaker_exempt = True
+
+    def __init__(self, message: str = RUNNER_LOST_MESSAGE, *, partial: KeywordScrapeResult | None = None) -> None:
+        super().__init__(message, partial=partial)
+
+
+ADMIN_STOP_MESSAGE = "Stopped by an admin."
+
+
+class CancelledRead(ScrapeError):
+    """scraper0's ``cancelled`` (capability reaction table, "cancelled" row): the read was cancelled by an admin
+    Stop. The posts read so far (``partial``) are kept, no error is counted (``breaker_exempt``) and the run ends
+    as an admin Stop: ``aborted`` "Stopped by an admin.", no cool-down. The jobs catch it before ``ScrapeError``."""
+
+    breaker_exempt = True
+
+    def __init__(self, message: str = ADMIN_STOP_MESSAGE, *, partial: KeywordScrapeResult | None = None) -> None:
+        super().__init__(message, partial=partial)

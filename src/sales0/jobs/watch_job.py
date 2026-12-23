@@ -30,11 +30,19 @@ from sales0.db.engine import get_sessionmaker
 from sales0.db.models import Enquiry, LinkedinProfile, ScrapeRun, ScrapeRunKeyword, SeenPost, WatchRun
 from sales0.jobs import discovery_job
 from sales0.jobs.discovery_job import SAFETY_LABELS, _Run
-from sales0.jobs.session_log import log_run_start
+from sales0.jobs.session_log import backend_for_log, log_run_start
 from sales0.llm import LLMClient
 from sales0.logging import bind_context, get_logger, unbind_context
-from sales0.scraper.errors import AccountSafetyStop, ScrapeError, SessionMissing
+from sales0.scraper.errors import (
+    AccountSafetyStop,
+    BackendUnavailable,
+    CancelledRead,
+    RunnerLost,
+    ScrapeError,
+    SessionMissing,
+)
 from sales0.scraper.profile_watch import own_posts, scan_profile
+from sales0.scraper.types import KeywordScrapeResult
 from sales0.services import events, linkedin_accounts, seen_posts
 from sales0.services import runs as runs_service
 from sales0.services import session as session_service
@@ -67,50 +75,91 @@ class _WatchRun(_Run):
     cap_kind = "post"  # which daily cap ended watch_phase early: post | page | visit
     consecutive_errors = 0  # profile page errors in a row (fixscrape D #3 breaker)
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._partial_hits: dict[int, int] = {}  # row id -> hits published from a partial read (scraper0)
+
     def scrape_profile(self, searcher: Any, row: ScrapeRunKeyword, index: int, total: int) -> None:
+        started = time.monotonic()
+        begun = self.begin_profile(row, index, total)
+        if begun is None:
+            return
+        profile_id, profile_url, slug = begun
+        remaining = self.settings.scrape_max_posts_per_day - posts_seen_today(self.db, account_id=self.account_id)
+        max_posts = max(1, min(self.settings.watch_max_posts_per_profile, remaining))
+        scan = getattr(searcher, "scan_profile", None) or partial(scan_profile, searcher)
+        try:
+            result = scan(slug, max_posts)
+        except AccountSafetyStop as stop:
+            self.note_page_loads(searcher, None, at_least=1)
+            self._ingest_partial(row, profile_id, profile_url, slug, stop, started)
+            self.stop_profile(row, profile_id, started)
+            raise
+        except BackendUnavailable:
+            # scraper0 cannot serve the account: the row is skipped with the message and the run fails in _execute.
+            self.note_page_loads(searcher, None)
+            self.db.commit()
+            raise
+        except CancelledRead as exc:
+            # scraper0 "cancelled" (an admin Stop): partial posts kept, no error counted (not the breaker either);
+            # the run ends as an admin Stop in _execute.
+            self.note_page_loads(searcher, None, at_least=1)
+            self._ingest_partial(row, profile_id, profile_url, slug, exc, started)
+            self.cancel_profile(row, profile_id, str(exc), started)
+            raise
+        except RunnerLost as exc:
+            self.note_page_loads(searcher, None, at_least=1)
+            self._ingest_partial(row, profile_id, profile_url, slug, exc, started)
+            self.fail_profile(row, profile_id, str(exc), started, breaker=False)
+            return
+        except (ScrapeError, ValueError) as exc:
+            self.note_page_loads(searcher, None, at_least=1)
+            self._ingest_partial(row, profile_id, profile_url, slug, exc, started)
+            # Breaker: N page errors in a row means LinkedIn is throttling us - stop like a rate limit
+            # (the caller records needs_attention + the safety cool-down) instead of visiting the rest.
+            if self.fail_profile(row, profile_id, f"Page error: {exc}", started):
+                raise AccountSafetyStop("rate_limited", profile_url)
+            return
+        self.consecutive_errors = 0
+        self.note_page_loads(searcher, result, at_least=1)
+        self.ingest_profile_result(row, profile_id, profile_url, slug, result, started)
+
+    # ------------------------------------------------------------------ the split (shared with the hosted driver)
+    def begin_profile(
+        self, row: ScrapeRunKeyword, index: int | None = None, total: int | None = None
+    ) -> tuple[int, str, str] | None:
+        """``(profile_id, profile_url, slug)`` of the row's tracked profile, the row ``running`` and the step text
+        set; None when the profile is no longer tracked (the row is skipped and committed: never visited)."""
         slug = row.keyword_text.removeprefix(tracked.WATCH_PREFIX)
         profile = self.db.scalar(select(LinkedinProfile).where(LinkedinProfile.slug == slug))
         if profile is None or profile.tracked is not True:  # untracked since planning: never visit
             row.status = "skipped"
             row.error_message = "No longer tracked"
             self.db.commit()
-            return
+            return None
         profile_id, profile_url = profile.id, profile.profile_url
-        started = time.monotonic()
         row.status = "running"
-        self.step(f"Checking {profile.display_name or slug} ({index}/{total})", slug)
-        remaining = self.settings.scrape_max_posts_per_day - posts_seen_today(self.db, account_id=self.account_id)
-        max_posts = max(1, min(self.settings.watch_max_posts_per_profile, remaining))
-        scan = getattr(searcher, "scan_profile", None) or partial(scan_profile, searcher)
-        try:
-            result = scan(slug, max_posts)
-        except AccountSafetyStop:
-            self.note_page_loads(searcher, None, at_least=1)
-            row.status = "error"
-            row.duration_ms = int((time.monotonic() - started) * 1000)
-            tracked.record_check(self.db, profile_id, "stopped")
-            self.db.commit()
-            raise
-        except (ScrapeError, ValueError) as exc:
-            row.status = "error"
-            row.errors += 1
-            row.error_message = clip(f"Page error: {exc}", 300)
-            row.duration_ms = int((time.monotonic() - started) * 1000)
-            self.run.errors_count += 1
-            self.run.keywords_done += 1
-            tracked.record_check(self.db, profile_id, "error")
-            self.note_page_loads(searcher, None, at_least=1)
-            self.db.commit()
-            # Breaker: N page errors in a row means LinkedIn is throttling us - stop like a rate limit
-            # (the caller records needs_attention + the safety cool-down) instead of visiting the rest.
-            self.consecutive_errors += 1
-            if self.consecutive_errors >= self.settings.scrape_max_consecutive_errors:
-                log.warning("watch_error_breaker", consecutive=self.consecutive_errors)
-                raise AccountSafetyStop("rate_limited", profile_url)
-            return
-        self.consecutive_errors = 0
-        self.note_page_loads(searcher, result, at_least=1)
+        where = f" ({index}/{total})" if index is not None and total is not None else ""
+        self.step(f"Checking {profile.display_name or slug}{where}", slug)
+        return profile_id, profile_url, slug
 
+    def _ingest_partial(
+        self, row: ScrapeRunKeyword, profile_id: int, profile_url: str, slug: str, exc: BaseException, started: float
+    ) -> None:
+        """scraper0: posts read before a stop / page error are saved and triaged first (the browser sets none)."""
+        result = getattr(exc, "partial", None)
+        if result is not None and list(getattr(result, "posts", None) or []):
+            self.ingest_profile_result(row, profile_id, profile_url, slug, result, started, final=False)
+
+    def ingest_profile_result(
+        self, row: ScrapeRunKeyword, profile_id: int, profile_url: str, slug: str, result: KeywordScrapeResult,
+        started: float, *, final: bool = True,
+    ) -> None:
+        """Everything a successful visit does after the scan: own posts, register, triage, hits, notes, the check.
+
+        ``final=False`` (a partial read before a stop / page error) only saves, triages and publishes hits; the
+        row status, the check stamp and the profile counter are then left to ``stop_profile`` / ``fail_profile``
+        (which add the hits found here)."""
         posts, foreign = own_posts(list(result.posts), slug, profile_url)
         keyword_id: int | None = None
         to_triage: list[int] = []
@@ -138,6 +187,9 @@ class _WatchRun(_Run):
 
         self.triage_batch(row, to_triage, keyword_id, set())
         hits = self._publish_hits(profile_id, to_triage)
+        if not final:
+            self._partial_hits[row.id] = self._partial_hits.get(row.id, 0) + hits
+            return
 
         notes = []
         status, check = "done", "ok"
@@ -164,6 +216,43 @@ class _WatchRun(_Run):
             posts_relevant=row.posts_relevant, errors=row.errors, hits=hits, cards_found=result.cards_found,
             strategy=str(result.strategy), duration_ms=row.duration_ms, status=check,
         )
+
+    def fail_profile(
+        self, row: ScrapeRunKeyword, profile_id: int, message: str, started: float, *, breaker: bool = True
+    ) -> bool:
+        """A page error on this profile: row ``error`` with ``message``, the check stamped ``error``. True when the
+        consecutive-error breaker tripped (the caller raises ``AccountSafetyStop('rate_limited')``)."""
+        row.status = "error"
+        row.errors += 1
+        row.error_message = clip(message, 300)
+        row.duration_ms = int((time.monotonic() - started) * 1000)
+        self.run.errors_count += 1
+        self.run.keywords_done += 1
+        tracked.record_check(self.db, profile_id, "error", hits=self._partial_hits.pop(row.id, 0))
+        self.db.commit()
+        if not breaker:
+            return False
+        self.consecutive_errors += 1
+        if self.consecutive_errors >= self.settings.scrape_max_consecutive_errors:
+            log.warning("watch_error_breaker", consecutive=self.consecutive_errors)
+            return True
+        return False
+
+    def cancel_profile(self, row: ScrapeRunKeyword, profile_id: int, message: str, started: float) -> None:
+        """An admin Stop cancelled this visit: row ``skipped`` with ``message``, no error, the visit stamped
+        ``stopped`` (not a check; hits of the partial read still count)."""
+        row.status = "skipped"
+        row.error_message = clip(message, 300)
+        row.duration_ms = int((time.monotonic() - started) * 1000)
+        tracked.record_check(self.db, profile_id, "stopped", hits=self._partial_hits.pop(row.id, 0))
+        self.db.commit()
+
+    def stop_profile(self, row: ScrapeRunKeyword, profile_id: int, started: float) -> None:
+        """A safety stop on this profile: row ``error``, the visit stamped ``stopped`` (not a check)."""
+        row.status = "error"
+        row.duration_ms = int((time.monotonic() - started) * 1000)
+        tracked.record_check(self.db, profile_id, "stopped", hits=self._partial_hits.pop(row.id, 0))
+        self.db.commit()
 
     def _publish_hits(self, profile_id: int, seen_post_ids: list[int]) -> int:
         """One ``TrackedProfileHit`` per post of this visit that became an enquiry."""
@@ -268,10 +357,11 @@ def execute(
 
 
 def _default_factory(settings: Settings, account_id: int | None = None) -> Any:
-    """A ``LinkedInSearcher`` on the run's LinkedIn account (None = the default account)."""
-    from sales0.scraper.search import LinkedInSearcher
+    """The searcher of the run's LinkedIn account (None = the default account), chosen by its read backend
+    (``services.read_backend``: ``LinkedInSearcher`` for ``browser``, ``Scraper0Searcher`` for ``scraper0``)."""
+    from sales0.services import read_backend
 
-    return LinkedInSearcher(settings, account=linkedin_accounts.build_handle(account_id))
+    return read_backend.open_searcher(settings, account_id)
 
 
 def _execute(
@@ -291,6 +381,7 @@ def _execute(
     bind_context(linkedin_account_id=account_id)
     if factory is None:
         factory = lambda s: _default_factory(s, account_id)  # noqa: E731
+    backend = backend_for_log(db, account_id)
     seen_posts.purge_expired(db)
     rows = plan_rows(db, run_id)
     run.keywords_planned = len(rows)
@@ -307,32 +398,69 @@ def _execute(
     abort_kind: str | None = None
     abort_url: str | None = None
     open_error: str | None = None
+    open_skip: str | None = None
     session_missing = False
     cap_hit = False
     entered = False
+    cancelled = False
     try:
         with factory(settings) as searcher:
             entered = True
             check = getattr(searcher, "session", None)
             log_run_start("connected", "ok", url=getattr(check, "url", None), cookie_present=True,
-                          soft_hints=tuple(getattr(check, "soft_hints", ()) or ()))
+                          soft_hints=tuple(getattr(check, "soft_hints", ()) or ()), backend=backend)
             cap_hit = watch_phase(state, searcher, rows, sleep, rng)
     except SessionMissing as missing:
         db.rollback()
         session_missing = True
-        log_run_start("not_connected", "no_cookie", url=getattr(missing, "url", None), cookie_present=False)
+        log_run_start("not_connected", "no_cookie", url=getattr(missing, "url", None), cookie_present=False, backend=backend)
     except AccountSafetyStop as stop:
         db.rollback()
         abort_kind = stop.kind
         abort_url = stop.url
         if not entered:
-            log_run_start("needs_attention", stop.kind, url=stop.url, cookie_present=True)
+            log_run_start("needs_attention", stop.kind, url=stop.url, cookie_present=True, backend=backend)
         log.warning("watch_safety_stop", kind=stop.kind, url=abort_url, at_run_start=not entered)
+    except BackendUnavailable as exc:  # scraper0 cannot serve this account: the fix is in the message
+        db.rollback()
+        open_error = open_skip = clip(exc.message, 500)
+        log.error("watch_backend_unavailable", code=exc.code, at_run_start=not entered)
+    except CancelledRead:  # scraper0 "cancelled": an admin Stop (partial posts already saved by scrape_profile)
+        db.rollback()
+        cancelled = True
+        log.warning("watch_read_cancelled")
     except ScrapeError as exc:
         db.rollback()
         open_error = clip(f"Could not open LinkedIn: {exc}", 500)
         log.error("watch_open_failed", error=str(exc)[:200])
 
+    if cancelled:
+        discovery_job.end_admin_stop(db, state.run, rows)
+        return
+    finalise_watch(
+        db, state, rows, account_id, settings, abort_kind=abort_kind, abort_url=abort_url,
+        session_missing=session_missing, open_error=open_error, cap_hit=cap_hit, open_skip=open_skip,
+    )
+
+
+def finalise_watch(
+    db: Session,
+    state: _WatchRun,
+    rows: list[ScrapeRunKeyword],
+    account_id: int | None,
+    settings: Settings,
+    *,
+    abort_kind: str | None = None,
+    abort_url: str | None = None,
+    session_missing: bool = False,
+    open_error: str | None = None,
+    cap_hit: bool = False,
+    open_skip: str | None = None,
+) -> None:
+    """Close a watch run: status, message, skipped profiles, account state (the hosted driver calls it too).
+
+    ``open_skip`` (scraper0 ``BackendUnavailable``): profiles are skipped "Not checked - <open_skip>" and the step
+    names it, instead of the browser's "LinkedIn could not be opened"."""
     run = state.run
     now = utcnow()
     if abort_kind is not None:
@@ -351,20 +479,26 @@ def _execute(
         state.set_status("aborted", note=abort_kind)
         run.current_step = clip(f"Run stopped: {label} - {summary_text(run, state.hits)}", 200)
     elif session_missing:
-        message = session_service.NOT_LOGGED_IN_MESSAGE
+        scraper0 = discovery_job._reads_through_scraper0(db, account_id)
+        message = (
+            session_service.not_logged_in_message(db, account_id) if scraper0 else session_service.NOT_LOGGED_IN_MESSAGE
+        )
         session_service.mark_not_connected(db, message, account_id=account_id)
         state.skip_remaining(rows, "Not checked - not logged in")
         run = state.run
         run.error_message = message
         state.set_status("failed", note="not_logged_in")
-        run.current_step = "Run failed - not logged in to LinkedIn in sales0's browser"
+        run.current_step = (
+            "Run failed - LinkedIn is not signed in on the scraper0 runner" if scraper0
+            else "Run failed - not logged in to LinkedIn in sales0's browser"
+        )
     elif open_error is not None:
-        state.skip_remaining(rows, "Not checked - LinkedIn could not be opened")
+        state.skip_remaining(rows, f"Not checked - {open_skip}" if open_skip else "Not checked - LinkedIn could not be opened")
         run = state.run
         run.error_message = open_error
         run.errors_count += 1
         state.set_status("failed", note="open_failed")
-        run.current_step = "Run failed - LinkedIn could not be opened"
+        run.current_step = clip(f"Run failed - {open_skip}", 200) if open_skip else "Run failed - LinkedIn could not be opened"
     elif state.fatal_llm is not None:
         state.skip_remaining(rows, "Not checked - AI triage stopped")
         run = state.run
@@ -395,4 +529,4 @@ def _execute(
     db.commit()
 
 
-__all__ = ["execute", "plan_rows", "summary_text", "watch_phase"]
+__all__ = ["execute", "finalise_watch", "plan_rows", "summary_text", "watch_phase"]

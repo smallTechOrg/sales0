@@ -100,6 +100,11 @@ class WorkerTask(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)
     claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # q44 (SMA-187 Phase 4): NULL / browser = a laptop-worker task; scraper0 = driven through scraper0 (set at
+    # queue time), its scraper0 job, and the throttle + lease of its next scraper0 request.
+    read_backend: Mapped[str | None] = mapped_column(String(10))
+    scraper0_job_id: Mapped[str | None] = mapped_column(String(64))
+    scraper0_next_poll_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
 __all__ = ["DOC_TYPES", "ProspectDoc", "ProspectNote", "WorkerTask"]

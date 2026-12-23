@@ -21,6 +21,7 @@ Queued/claimed/finished `scrape_runs` rows, `workers` heartbeat rows, enquiries/
 - **Auth.** `/api/worker/*` is outside the login and takes `Authorization: Bearer $SALES0_WORKER_TOKEN` (constant-time compare). Without a configured token the routes are 404.
 - **Resilience.** The client retries connection errors/timeouts/408/429/5xx with backoff 1..60 s for up to 30 minutes, then abandons the run quietly. A re-claim by the same worker name resumes its running run (the in-progress keyword is re-searched). A claimed run silent for `SALES0_WORKER_STALE_S` is ended "worker lost" (no cool-down) when the next claim or Runs page load sees it. Admins can Stop a running run (honoured at the next heartbeat) or cancel a queued one.
 - **Not available hosted** (409 `hosted_mode`): Connect LinkedIn, Re-check, cookie paste, prospect-watch runs. LinkedIn cookies and the Chrome profile never leave the laptop.
+- **scraper0 accounts (SMA-187 Phase 4).** An account switched to read through scraper0 is not served by the laptop worker: the hosted app drives its discovery and prospect-watch runs (and company-page tasks) itself in short steps, and prospect watch is then available hosted. See [scraper0-backend.md](scraper0-backend.md).
 - **Boot refusals** (`check_startup`): SQLite, missing secret key, non-https public URL, no worker token, open mode, fixture LinkedIn mode.
 - **PostgreSQL.** Portable migrations, small pool (2 + 2), `SELECT ... FOR UPDATE` on the accept path, sequences moved past seeded ids (`db/pgseq.py`).
 

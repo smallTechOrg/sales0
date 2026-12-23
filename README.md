@@ -424,6 +424,17 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_WORKER_HEARTBEAT_S` | float | `30.0` | `sales0 worker` only: seconds between heartbeats while a run is in progress. |
 | `SALES0_WORKER_UPLOAD_BATCH` | int | `25` | `sales0 worker` only: raw posts per upload request. |
 | `SALES0_WORKER_NAME` | str | unset | `sales0 worker` only: label shown on the hosted Setup page (default: this machine's host name). |
+| `SALES0_SCRAPER0_BASE_URL` | str | unset | scraper0's origin (e.g. `http://127.0.0.1:5001`, `https://scraper0.smalltech.in`): with `SALES0_SCRAPER0_API_KEY`, Setup offers "Reads through: scraper0 runner" per LinkedIn account, whose reads then run on the person's own scraper0 runner (docs/scraper0.md). `https://`, or `http://` only for a loopback host; trailing `/` removed. Unset = scraper0 is not offered; every account reads with the browser. |
+| `SALES0_SCRAPER0_API_KEY` | secret | (secret) | The scraper0 tenant API key (`s0k_...`, scraper0 dashboard -> API keys), sent as `X-API-Key`. Secret: never logged, shown or returned (hosted: Secret Manager). |
+| `SALES0_SCRAPER0_TIMEOUT_S` | float | `15.0` | Per-request read / write timeout of a scraper0 call, in seconds (max 60). |
+| `SALES0_SCRAPER0_CONNECT_TIMEOUT_S` | float | `5.0` | Connect timeout of a scraper0 call, in seconds (max 30). |
+| `SALES0_SCRAPER0_MAX_RETRIES` | int | `3` | Retries of one scraper0 request on a transient failure (a submit is retried only when it never reached scraper0). |
+| `SALES0_SCRAPER0_POLL_S` | float | `5.0` | Seconds between polls of one scraper0 job; also the interval of the hosted Runs page step poller. |
+| `SALES0_SCRAPER0_STEP_BUDGET_S` | float | `20.0` | Hosted: a scraper0 step starts no new unit of work after this many seconds (5-25). |
+| `SALES0_SCRAPER0_UPLOAD_BATCH` | int | `8` | Hosted: posts registered and triaged per scraper0 step (small, so triage fits the step budget). |
+| `SALES0_SCRAPER0_SHORT_LINK_BUDGET_S` | float | `8.0` | Total seconds one keyword's copied `lnkd.in` short links may take to resolve. |
+| `SALES0_SCRAPER0_STALE_S` | int | `1800` | Hosted: a scraper0 run with no step for this many seconds is ended "nobody kept it going" (no cool-down). |
+| `SALES0_SCRAPER0_TICK_TOKEN` | secret | (secret) | Hosted: bearer token for `POST /api/scraper0/tick`, which an external scheduler can call to advance scraper0 runs (>= 32 chars; `openssl rand -base64 36`). Unset = the route answers 404. |
 | `SALES0_HOST` | str | `127.0.0.1` | Bind address. A non-loopback host refuses to start without the four `SALES0_ZER0_*` sign-in settings (local open mode is loopback only). |
 | `SALES0_PORT` | int | `8765` | Bind port. |
 | `SALES0_DATA_DIR` | str | `data` | Runtime directory: SQLite DB, Chrome profile, secret key, uploads. Put it on a persistent volume when hosted. |

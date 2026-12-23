@@ -1,0 +1,12 @@
+{
+  "source": "v2",
+  "note": "bad input",
+  "status": 422,
+  "headers": {},
+  "body": {
+    "error": {
+      "code": "invalid_input",
+      "message": "company: invalid value"
+    }
+  }
+}

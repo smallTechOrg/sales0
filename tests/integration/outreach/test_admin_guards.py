@@ -33,6 +33,8 @@ ADMIN_ONLY = {
     ("POST", "/setup/linkedin/accounts/{account_id}/disable"), ("POST", "/setup/linkedin/accounts/{account_id}/enable"),
     ("POST", "/setup/linkedin/accounts/{account_id}/connect"), ("POST", "/setup/linkedin/accounts/{account_id}/check"),
     ("POST", "/setup/linkedin/cookie"),
+    # scraper0.py: per-account read backend + scraper0 runner check
+    ("POST", "/setup/linkedin/accounts/{account_id}/reads"), ("POST", "/setup/linkedin/accounts/{account_id}/scraper0-check"),
     # schedule / sync / runs
     ("POST", "/schedule/{name}/enable"), ("POST", "/schedule/{name}/run"),
     ("POST", "/sync/run"), ("POST", "/sync/enable"), ("POST", "/sync/disable"), ("POST", "/sync/dry-run"),

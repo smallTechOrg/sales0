@@ -23,17 +23,18 @@ from __future__ import annotations
 
 import random
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import exists, func, select, text, update
+from sqlalchemy.orm import Session, aliased
 
 from sales0.clock import ensure_utc, utcnow
 from sales0.config import Settings, get_settings
-from sales0.db.models import ScrapeRun, ScrapeRunKeyword, SeenPost, Worker
+from sales0.db.models import LinkedInAccount, ScrapeRun, ScrapeRunKeyword, SeenPost, WatchRun, Worker
 from sales0.errors import DomainError
 from sales0.jobs import discovery_job
 from sales0.llm import LLMClient
@@ -47,11 +48,27 @@ from sales0.worker import protocol as p
 log = get_logger("sales0.worker_service")
 
 LOST_MESSAGE = "The laptop worker stopped responding - the run was ended. The next run continues with the keywords it had not reached."
+SCRAPER0_LOST_MESSAGE = (
+    "Nobody kept the scraper0 run going (the Runs page was closed and no scheduler calls /api/scraper0/tick) - "
+    "the next run continues with the keywords it had not reached."
+)
+SCRAPER0_WORKER_NAME = "scraper0"  # scrape_runs.worker_name of a run driven by services.scraper0_driver
+WORKER_NAME_RESERVED = (
+    "The worker name 'scraper0' is reserved for the hosted scraper0 driver - set another SALES0_WORKER_NAME on the laptop."
+)
 ONLINE_WINDOW_S = 90  # a worker polls every ~15 s; silent for longer than this = offline
 
 
 # ---------------------------------------------------------------------- worker registry / status
+def is_reserved_worker_name(name: str | None) -> bool:
+    """``scraper0`` (any case, surrounding blanks ignored) belongs to the hosted step driver: a laptop worker using it
+    would resume / heartbeat / complete the driver's run."""
+    return (name or "").strip().casefold() == SCRAPER0_WORKER_NAME
+
+
 def upsert_worker(db: Session, info: p.WorkerInfo, linkedin: p.LinkedInReport | None, now: datetime) -> Worker:
+    if is_reserved_worker_name(info.name):
+        raise DomainError("worker_name_reserved", WORKER_NAME_RESERVED, 422)
     row = db.scalar(select(Worker).where(Worker.name == info.name))
     if row is None:
         row = Worker(name=info.name, first_seen_at=now, last_seen_at=now)
@@ -98,35 +115,55 @@ def worker_status(db: Session, now: datetime | None = None) -> WorkerStatusView:
 
 # ---------------------------------------------------------------------- stale runs / cancel
 def reap_stale(db: Session, now: datetime | None = None, *, keep_worker: str | None = None) -> int:
-    """End runs whose worker went silent. ``keep_worker``: that worker's own run is resumed, not reaped."""
+    """End runs whose driver went silent. ``keep_worker``: that worker's own run is resumed, not reaped.
+
+    Two rules (SMA-187 Phase 4): a laptop-worker run is lost after ``SALES0_WORKER_STALE_S`` without a heartbeat; a
+    driver-owned scraper0 run (``worker_name = 'scraper0'``) after ``SALES0_SCRAPER0_STALE_S`` without a step, with
+    ``SCRAPER0_LOST_MESSAGE``. Neither starts a cool-down; the scraper0 job in flight is left to finish (no cancel)."""
     now = now_or(now)
-    cutoff = now - timedelta(seconds=get_settings().worker_stale_s)
-    stale = db.scalars(
+    settings = get_settings()
+    laptop_cutoff = now - timedelta(seconds=settings.worker_stale_s)
+    scraper0_cutoff = now - timedelta(seconds=settings.scraper0_stale_s)
+    laptop = db.scalars(
         select(ScrapeRun).where(
             ScrapeRun.status == "running",
             ScrapeRun.worker_name.is_not(None),
-            ScrapeRun.heartbeat_at < cutoff,
+            ScrapeRun.worker_name != SCRAPER0_WORKER_NAME,
+            ScrapeRun.heartbeat_at < laptop_cutoff,
+        )
+    ).all()
+    driven = db.scalars(
+        select(ScrapeRun).where(
+            ScrapeRun.status == "running",
+            ScrapeRun.worker_name == SCRAPER0_WORKER_NAME,
+            ScrapeRun.heartbeat_at < scraper0_cutoff,
         )
     ).all()
     count = 0
-    for run in stale:
+    for run in laptop:
         if keep_worker is not None and run.worker_name == keep_worker:
             continue
         _end_lost(db, run, now)
         count += 1
+    for run in driven:
+        _end_lost(db, run, now, message=SCRAPER0_LOST_MESSAGE, step="Nobody kept the scraper0 run going - run ended")
+        count += 1
     if count:
         db.commit()
-        log.warning("worker_runs_reaped", count=count)
+        log.warning("worker_runs_reaped", count=count, scraper0=len(driven))
     return count
 
 
-def _end_lost(db: Session, run: ScrapeRun, now: datetime) -> None:
-    record_history(db, "scrape_run", run.id, "status", run.status, "aborted", note=LOST_MESSAGE, now=now)
+def _end_lost(
+    db: Session, run: ScrapeRun, now: datetime, *, message: str = LOST_MESSAGE, step: str = "Worker lost - run ended"
+) -> None:
+    record_history(db, "scrape_run", run.id, "status", run.status, "aborted", note=message[:200], now=now)
     run.status = "aborted"
     run.abort_reason = None  # no cool-down: nothing LinkedIn-side was observed
-    run.error_message = LOST_MESSAGE[:500]
+    run.error_message = message[:500]
     run.finished_at = now
-    run.current_step = "Worker lost - run ended"
+    run.current_step = step
+    run.current_keyword = None
     for row in db.scalars(select(ScrapeRunKeyword).where(ScrapeRunKeyword.run_id == run.id)).all():
         if row.status in ("pending", "running"):
             row.status = "skipped"
@@ -173,6 +210,170 @@ def _planned(db: Session, run_id: int) -> list[p.PlannedKeyword]:
 
 
 # ---------------------------------------------------------------------- claim
+def _next_laptop_run(db: Session) -> ScrapeRun | None:
+    """The oldest queued run the laptop worker may take: a keyword run (never a watch run: the laptop has no watch
+    protocol) whose resolved account reads with the browser. A scraper0 account's runs are the driver's."""
+    scraper0_ids = linkedin_accounts.scraper0_account_ids(db)
+    query = select(ScrapeRun).where(ScrapeRun.status == "queued", ScrapeRun.id.not_in(select(WatchRun.run_id)))
+    if scraper0_ids:
+        default_id = linkedin_accounts.default_account_id(db)
+        if default_id in scraper0_ids:  # an unstamped run resolves to the default account
+            query = query.where(ScrapeRun.linkedin_account_id.is_not(None))
+        query = query.where(
+            (ScrapeRun.linkedin_account_id.is_(None)) | (ScrapeRun.linkedin_account_id.not_in(sorted(scraper0_ids)))
+        )
+    return db.scalar(query.order_by(ScrapeRun.id).limit(1))
+
+
+def _no_other_run_running(run_id: int) -> Any:
+    """SQL: no OTHER run is ``running`` (one run at a time), for the conditional claim UPDATE (SQLite + PostgreSQL)."""
+    other = aliased(ScrapeRun)
+    return ~exists(select(other.id).where(other.status == "running", other.id != run_id))
+
+
+def _scraper0_task_in_flight_clause(account_id: int, now: datetime) -> Any:
+    """SQL: a scraper0 company-page call of ``account_id`` is in flight at ``now``. The ONE clause both sides use
+    (``linkedin_page.in_flight_clause``): a claimed task (its job is being read) or a queued task holding the submit
+    slot (``worker_name = 'scraper0:submitting'``) whose step lease (``scraper0_next_poll_at``) has not run out."""
+    from sales0.services.research import linkedin_page
+
+    return linkedin_page.in_flight_clause(account_id, now)
+
+
+def scraper0_task_in_flight(db: Session, account_id: int, now: datetime | None = None) -> bool:
+    """A scraper0 company-page call of ``account_id`` is in flight (claimed, or its submit holds the account's slot):
+    a run of that account waits (one scraper0 call per LinkedIn account)."""
+    return bool(db.scalar(select(_scraper0_task_in_flight_clause(account_id, now_or(now)))))
+
+
+# Any constant key: every run claim (laptop ``claim``, driver ``claim_run``) and the company-page submit slot take it.
+CLAIM_LOCK_KEY = 0x5A1E5_0C1A
+
+
+def lock_claims(db: Session) -> None:
+    """ONE global claim lock, held to the end of the transaction, taken before every conditional claim UPDATE.
+
+    On PostgreSQL READ COMMITTED two claims that update DIFFERENT rows (the laptop's run and the driver's run) could
+    both pass "no other run is running"; ``pg_advisory_xact_lock`` serialises them (the second sees the first's
+    commit). SQLite serialises writers already: a no-op there. Taken before any account row lock (one lock order)."""
+    bind = db.get_bind()
+    if bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": CLAIM_LOCK_KEY})
+
+
+def _lock_account(db: Session, account_id: int | None) -> None:
+    """Row lock on the account (PostgreSQL ``SELECT … FOR UPDATE``; SQLite serialises writers and ignores it), so a
+    run claim and a company-page task claim of one account are serialised when both take it."""
+    if account_id is not None:
+        db.execute(select(LinkedInAccount.id).where(LinkedInAccount.id == account_id).with_for_update())
+
+
+def _purge_after_claim(db: Session) -> int:
+    """Retention purge of ``seen_posts`` raw text, run once a claim has COMMITTED (its own commit), so the global
+    claim lock (``lock_claims``, a transaction-scoped advisory lock) is never held through the purge UPDATE."""
+    purged = seen_posts.purge_expired(db)
+    db.commit()
+    return purged
+
+
+def claim_run(db: Session, run_id: int, *, worker_name: str, now: datetime | None = None) -> ScrapeRun | None:
+    """Move ONE queued run to ``running`` for ``worker_name`` (the hosted scraper0 driver), race-safe.
+
+    The move is a conditional UPDATE (``WHERE status = 'queued'``): of two instances claiming the same run, the loser
+    gets None. Before it, caps and the cool-down are re-checked exactly as ``claim`` does (the queue may be old); a
+    refusal ends the queued run ``aborted`` with the reason and returns None. After it, the keyword rows are planned
+    (discovery) or ``watch_job.plan_rows`` (watch). Returns the run, which is ``running`` unless planning found nothing
+    to do (discovery without keywords -> ``failed``; watch with no profile due -> ``succeeded``). Commits.
+
+    The UPDATE also requires that no other run is ``running`` and (scraper0, one call per account) that no scraper0
+    company-page call of the run's account is in flight at ``now`` (claimed, or holding the submit slot with a live
+    lease: ``linkedin_page.in_flight_clause``); the global claim lock and then the account row are taken first. A claim
+    held back by either returns None with the run still ``queued``."""
+    from sales0.jobs import watch_job
+
+    now = now_or(now)
+    settings = get_settings()
+    run = db.get(ScrapeRun, run_id)
+    if run is None or run.status != "queued":
+        return None
+    busy = db.scalar(select(ScrapeRun.id).where(ScrapeRun.status == "running", ScrapeRun.id != run.id).limit(1))
+    if busy is not None:
+        return None
+    watch = db.get(WatchRun, run_id) is not None
+    if run.linkedin_account_id is None:
+        run.linkedin_account_id = linkedin_accounts.default_account_id(db)
+        db.flush()
+    error, _, _ = runs_service._check(db, now, run.linkedin_account_id, watch=watch, ignore_run_id=run.id)  # noqa: SLF001
+    # A queued watch run counts itself in today's watch runs: the cap was checked when it was queued.
+    if error is not None and error.code not in ("run_in_progress", "daily_watch_cap"):
+        refused = db.execute(
+            update(ScrapeRun)
+            .where(ScrapeRun.id == run_id, ScrapeRun.status == "queued")
+            .values(
+                status="aborted", finished_at=now, error_message=error.message[:500],
+                current_step=("Not started - " + error.message)[:200],
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if refused.rowcount == 1:
+            record_history(db, "scrape_run", run_id, "status", "queued", "aborted", note=error.code, now=now)
+            log.info("scraper0_claim_refused", run_id=run_id, code=error.code)
+        db.commit()
+        db.expire_all()
+        return None
+    if error is not None and error.code == "run_in_progress":
+        db.rollback()
+        return None
+    account_id = run.linkedin_account_id
+    lock_claims(db)
+    _lock_account(db, account_id)
+    conditions = [ScrapeRun.id == run_id, ScrapeRun.status == "queued", _no_other_run_running(run_id)]
+    if worker_name == SCRAPER0_WORKER_NAME and account_id is not None:
+        conditions.append(~_scraper0_task_in_flight_clause(account_id, now))
+    moved = db.execute(
+        update(ScrapeRun)
+        .where(*conditions)
+        .values(status="running", worker_name=worker_name, claimed_at=now, heartbeat_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if moved.rowcount != 1:  # another instance / the laptop won the claim, or the account's task call is in flight
+        db.rollback()
+        return None
+    record_history(db, "scrape_run", run_id, "status", "queued", "running", now=now)
+    db.flush()
+    db.expire_all()
+    run = db.get(ScrapeRun, run_id)
+    assert run is not None
+    if watch:
+        rows = watch_job.plan_rows(db, run_id)
+        run.keywords_planned = len(rows)
+        if not rows:
+            record_history(db, "scrape_run", run_id, "status", "running", "succeeded", note="nothing_due", now=now)
+            run.status, run.finished_at = "succeeded", now
+            run.current_step = "No tracked profile is due for a check"
+            db.commit()
+            _purge_after_claim(db)
+            return run
+    else:
+        keywords = discovery_job.select_keywords(db, settings.scrape_max_keywords_per_run)
+        if not keywords:
+            record_history(db, "scrape_run", run_id, "status", "running", "failed", note="no_keywords", now=now)
+            run.status, run.finished_at, run.error_message = "failed", now, "Add at least one active keyword in Setup."
+            run.current_step = "Run failed - no active keywords"
+            db.commit()
+            _purge_after_claim(db)
+            return run
+        db.add_all(
+            [ScrapeRunKeyword(run_id=run_id, keyword_id=kid, keyword_text=text, status="pending") for kid, text in keywords]
+        )
+        run.keywords_planned = len(keywords)
+    run.current_step = "Claimed - checking the scraper0 runner"
+    db.commit()
+    purged = _purge_after_claim(db)
+    log.info("scraper0_run_claimed", run_id=run_id, watch=watch, planned=run.keywords_planned, purged=purged)
+    return run
+
+
 def claim(db: Session, req: p.ClaimRequest, *, now: datetime | None = None) -> p.ClaimResponse:
     now = now_or(now)
     settings = get_settings()
@@ -211,7 +412,7 @@ def claim(db: Session, req: p.ClaimRequest, *, now: datetime | None = None) -> p
             db.commit()
             return p.ClaimResponse(task=task, poll_s=poll)
 
-    run = db.scalar(select(ScrapeRun).where(ScrapeRun.status == "queued").order_by(ScrapeRun.id).limit(1))
+    run = _next_laptop_run(db)
     if run is None:
         db.commit()
         return p.ClaimResponse(reason="nothing queued", poll_s=poll)
@@ -221,33 +422,60 @@ def claim(db: Session, req: p.ClaimRequest, *, now: datetime | None = None) -> p
         return p.ClaimResponse(reason="another run is in progress", poll_s=poll)
     if run.linkedin_account_id is None:
         run.linkedin_account_id = linkedin_accounts.default_account_id(db)
+    run_id = run.id
     # The queue may be hours old: caps and the cool-down are checked again NOW, before LinkedIn is touched.
-    error, _, _ = runs_service._check(db, now, run.linkedin_account_id, ignore_run_id=run.id)  # noqa: SLF001
+    error, _, _ = runs_service._check(db, now, run.linkedin_account_id, ignore_run_id=run_id)  # noqa: SLF001
     if error is not None and error.code != "run_in_progress":
-        record_history(db, "scrape_run", run.id, "status", "queued", "aborted", note=error.code, now=now)
-        run.status, run.finished_at, run.error_message = "aborted", now, error.message[:500]
-        run.current_step = "Not started - " + error.message[:150]
+        refused = db.execute(
+            update(ScrapeRun)
+            .where(ScrapeRun.id == run_id, ScrapeRun.status == "queued")
+            .values(status="aborted", finished_at=now, error_message=error.message[:500],
+                    current_step="Not started - " + error.message[:150])
+            .execution_options(synchronize_session=False)
+        )
+        if refused.rowcount == 1:
+            record_history(db, "scrape_run", run_id, "status", "queued", "aborted", note=error.code, now=now)
+            log.info("worker_claim_refused", run_id=run_id, code=error.code)
         db.commit()
-        log.info("worker_claim_refused", run_id=run.id, code=error.code)
+        db.expire_all()
         return p.ClaimResponse(reason=error.message, poll_s=poll)
 
-    purged = seen_posts.purge_expired(db)
+    # Atomic: of the laptop and the hosted scraper0 driver (or two laptops), only one moves the run out of 'queued',
+    # and only while no other run is running. The loser hands out nothing. The global claim lock first: on PostgreSQL
+    # the driver's claim of ANOTHER run would otherwise pass "no other run running" concurrently.
+    lock_claims(db)
+    moved = db.execute(
+        update(ScrapeRun)
+        .where(ScrapeRun.id == run_id, ScrapeRun.status == "queued", _no_other_run_running(run_id))
+        .values(status="running", worker_name=worker.name, claimed_at=now, heartbeat_at=now,
+                current_step="Worker claimed the run - opening LinkedIn and checking the session")
+        .execution_options(synchronize_session=False)
+    )
+    if moved.rowcount != 1:
+        db.commit()
+        db.expire_all()
+        return p.ClaimResponse(reason="another run is in progress", poll_s=poll)
+    record_history(db, "scrape_run", run_id, "status", "queued", "running", now=now)
+    db.flush()
+    db.expire_all()
+    run = db.get(ScrapeRun, run_id)
+    worker = db.get(Worker, worker.id) or worker
+    assert run is not None
     keywords = discovery_job.select_keywords(db, settings.scrape_max_keywords_per_run)
     if not keywords:
-        record_history(db, "scrape_run", run.id, "status", "queued", "failed", note="no_keywords", now=now)
+        record_history(db, "scrape_run", run_id, "status", "running", "failed", note="no_keywords", now=now)
         run.status, run.finished_at, run.error_message = "failed", now, "Add at least one active keyword in Setup."
+        run.current_step = "Run failed - no active keywords"
         db.commit()
+        _purge_after_claim(db)
         return p.ClaimResponse(reason="no active keywords", poll_s=poll)
-    rows = [ScrapeRunKeyword(run_id=run.id, keyword_id=kid, keyword_text=text, status="pending") for kid, text in keywords]
+    rows = [ScrapeRunKeyword(run_id=run_id, keyword_id=kid, keyword_text=text, status="pending") for kid, text in keywords]
     db.add_all(rows)
     run.keywords_planned = len(rows)
-    record_history(db, "scrape_run", run.id, "status", "queued", "running", now=now)
-    run.status = "running"
-    run.worker_name, run.claimed_at, run.heartbeat_at = worker.name, now, now
-    run.current_step = "Worker claimed the run - opening LinkedIn and checking the session"
-    worker.last_run_id = run.id
+    worker.last_run_id = run_id
     db.commit()
-    log.info("worker_run_claimed", run_id=run.id, worker=worker.name, keywords=len(rows), purged=purged)
+    purged = _purge_after_claim(db)
+    log.info("worker_run_claimed", run_id=run_id, worker=worker.name, keywords=len(rows), purged=purged)
     return p.ClaimResponse(
         run=p.ClaimedRun(run_id=run.id, keywords=_planned(db, run.id), caps=caps_for(db, run, settings), page_loads_so_far=run.page_loads),
         poll_s=poll,
@@ -331,8 +559,13 @@ def _result_of(row: ScrapeRunKeyword, meta: p.KeywordResultMeta) -> SimpleNamesp
 
 
 def upload_posts(
-    db: Session, run_id: int, row_id: int, req: p.UploadPostsRequest, *, llm: LLMClient | None = None, now: datetime | None = None
+    db: Session, run_id: int, row_id: int, req: p.UploadPostsRequest, *, llm: LLMClient | None = None,
+    now: datetime | None = None, on_applied: Callable[[p.KeywordAck], None] | None = None,
 ) -> p.KeywordAck:
+    """Apply one batch (see the module doc). ``on_applied(ack)`` (the hosted scraper0 driver) runs right before the
+    batch's final commit, so whatever it changes (e.g. dropping the batch from ``scraper0_run_state.pending``) is
+    committed in the SAME transaction as ``upload_seq``: a crash either loses both or keeps both. A duplicate batch
+    (already applied) calls it too."""
     now = now_or(now)
     settings = get_settings()
     run = _running(db, run_id)
@@ -340,7 +573,11 @@ def upload_posts(
     if row is None or row.run_id != run_id:
         raise not_found()
     if req.seq <= row.upload_seq:  # a retry of a batch that was already applied
-        return p.KeywordAck(duplicate=True, continue_run=run.error_message is None, caps=caps_for(db, run, settings))
+        dup = p.KeywordAck(duplicate=True, continue_run=run.error_message is None, caps=caps_for(db, run, settings))
+        if on_applied is not None:
+            on_applied(dup)
+            db.commit()
+        return dup
     if req.seq != row.upload_seq + 1:
         raise DomainError("out_of_order", f"Send batch {row.upload_seq + 1} of this keyword next (got {req.seq}).", 409)
 
@@ -369,8 +606,7 @@ def upload_posts(
         if stop_kind == "none":
             stop_kind = _stop_after_keyword(db, state, run, row, settings)
     row.upload_seq = req.seq
-    db.commit()
-    return p.KeywordAck(
+    ack = p.KeywordAck(
         accepted=len(req.posts),
         new=row.posts_new - before[0],
         dupes=row.posts_dupe - before[1],
@@ -379,6 +615,10 @@ def upload_posts(
         stop_kind=stop_kind,  # type: ignore[arg-type]
         caps=caps_for(db, run, settings),
     )
+    if on_applied is not None:
+        on_applied(ack)
+    db.commit()
+    return ack
 
 
 def _close_keyword(db: Session, state: Any, run: ScrapeRun, row: ScrapeRunKeyword, meta: p.KeywordResultMeta) -> None:
@@ -418,7 +658,15 @@ def _stop_after_keyword(db: Session, state: Any, run: ScrapeRun, row: ScrapeRunK
     return "none"
 
 
-def upload_links(db: Session, run_id: int, row_id: int, req: p.UploadLinksRequest, *, now: datetime | None = None) -> p.UploadLinksResponse:
+def upload_links(
+    db: Session, run_id: int, row_id: int, req: p.UploadLinksRequest, *, now: datetime | None = None,
+    on_applied: Callable[[p.UploadLinksResponse], None] | None = None, count: bool = True,
+) -> p.UploadLinksResponse:
+    """Attach captured permalinks. ``on_applied`` runs before the commit (same transaction), as in ``upload_posts``.
+
+    ``count=False`` attaches without adding to ``permalinks_found``: the hosted scraper0 driver uses it for a
+    permalink a later pass gave an already-uploaded post, which the local path stores with the post itself and never
+    counts (only resolved short links count, ``discovery_job._Run.capture_links``)."""
     run = _running(db, run_id)
     row = db.get(ScrapeRunKeyword, row_id)
     if row is None or row.run_id != run_id:
@@ -438,10 +686,14 @@ def upload_links(db: Session, run_id: int, row_id: int, req: p.UploadLinksReques
                     found += 1
         except Exception:  # noqa: BLE001 - one bad link must not lose the others
             log.exception("attach_permalink_failed", seen_post_id=sid)
-    row.permalinks_found += found
-    run.permalinks_found += found
+    if count:
+        row.permalinks_found += found
+        run.permalinks_found += found
+    answer = p.UploadLinksResponse(attached=found)
+    if on_applied is not None:
+        on_applied(answer)
     db.commit()
-    return p.UploadLinksResponse(attached=found)
+    return answer
 
 
 # ---------------------------------------------------------------------- complete
@@ -475,6 +727,8 @@ def complete(db: Session, run_id: int, req: p.CompleteRequest, *, llm: LLMClient
         kwargs.update(session_missing=True)
     elif req.outcome == "open_failed":
         kwargs.update(open_error=clip(req.error or "Could not open LinkedIn", 500))
+        if run.worker_name == SCRAPER0_WORKER_NAME and req.error:  # scraper0 named the fix: keywords say it too
+            kwargs.update(open_skip=clip(req.error, 500))
     elif req.outcome == "cap_hit":
         kwargs.update(cap_hit=True, cap_kind=req.cap_kind or "post")
     elif req.outcome in ("crashed", "cancelled"):
@@ -482,7 +736,7 @@ def complete(db: Session, run_id: int, req: p.CompleteRequest, *, llm: LLMClient
             "Stopped by an admin." if req.outcome == "cancelled" else clip(req.error or "The laptop worker failed unexpectedly", 500)
         )
         status = "aborted" if req.outcome == "cancelled" else "failed"
-        _end_plain(db, run, rows, status, message)
+        end_run_plain(db, run, rows, status, message)
         return p.CompleteResponse(status=run.status, summary=run.current_step)
     state.fatal_llm = fatal
     discovery_job.finalise_run(db, state, rows, account_id, settings, **kwargs)
@@ -493,7 +747,8 @@ def complete(db: Session, run_id: int, req: p.CompleteRequest, *, llm: LLMClient
     return p.CompleteResponse(status=run.status, summary=run.current_step)
 
 
-def _end_plain(db: Session, run: ScrapeRun, rows: list[ScrapeRunKeyword], status: str, message: str) -> None:
+def end_run_plain(db: Session, run: ScrapeRun, rows: list[ScrapeRunKeyword], status: str, message: str) -> None:
+    """End a run with ``status`` and ``message`` and no cool-down (Stop, crash); unfinished rows are skipped. Commits."""
     now = utcnow()
     record_history(db, "scrape_run", run.id, "status", run.status, status, note=message[:200], now=now)
     run.status, run.error_message, run.finished_at, run.current_keyword = status, message[:500], now, None
@@ -506,7 +761,11 @@ def _end_plain(db: Session, run: ScrapeRun, rows: list[ScrapeRunKeyword], status
     db.commit()
 
 
+_end_plain = end_run_plain  # the name callers used before SMA-187 Phase 4
+
+
 __all__ = [
-    "OFFLINE_HINT", "WorkerStatusView", "cancel_run", "claim", "complete", "heartbeat", "reap_stale",
-    "upload_links", "upload_posts", "worker_status",
+    "OFFLINE_HINT", "SCRAPER0_LOST_MESSAGE", "SCRAPER0_WORKER_NAME", "WorkerStatusView", "cancel_run", "claim",
+    "CLAIM_LOCK_KEY", "claim_run", "complete", "end_run_plain", "heartbeat", "is_reserved_worker_name", "lock_claims", "reap_stale",
+    "scraper0_task_in_flight", "upload_links", "upload_posts", "worker_status",
 ]

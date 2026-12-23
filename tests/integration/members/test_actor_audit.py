@@ -40,6 +40,8 @@ EXEMPT_PREFIX = {
     "/logout": "authentication itself",
     "/api/worker/": "bearer-token API of the laptop worker (SALES0_WORKER_TOKEN); not a member action",
     "/mcp": "bearer-token read-only MCP endpoint for Zer0 (SALES0_MCP_TOKEN); no writes",
+    "/api/scraper0/": "SMA-187: bearer-token tick of an external scheduler (SALES0_SCRAPER0_TICK_TOKEN); not a member action",
+    "/scraper0/advance": "SMA-187: the Runs page step poller; advances scraper0 runs a member already started (no decision)",
     "/inbox/{enquiry_id}/retry": "re-runs AI triage on an enquiry; no decision",
     "/inbox/retry-failed": "re-runs AI triage on every failed enquiry; no decision",
     "/inbox/skipped/retry-failed": "re-runs AI triage on every failed skipped post; no decision",
