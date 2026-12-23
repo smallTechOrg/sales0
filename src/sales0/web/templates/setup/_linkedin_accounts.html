@@ -2,7 +2,10 @@
    accounts_error (str|None), fixture_mode (bool), scraper0_configured (bool; SMA-187 P4: offer "Reads through" scraper0). The DEFAULT account is managed by the LinkedIn connection card above
    (same buttons, same ids), so its row here has no Connect / Re-check buttons. A scraper0 row (read_backend
    "scraper0") has no browser actions at all: it shows "Check scraper0" instead. With scraper0 unconfigured a scraper0 row
-   still gets "Switch back to this app's browser" (never stuck); switching TO scraper0 is then unavailable. The scraper0 API key is never rendered. #}
+   still gets "Switch back to this app's browser" (never stuck); switching TO scraper0 is then unavailable. The scraper0 API key is never rendered.
+   hosted (bool): shown beside the laptop worker card; "this app's browser" is the laptop worker there, and the
+   in-process browser actions (Connect, Re-check, Add account, paste cookie) are not rendered. #}
+{% set browser_label = "laptop worker" if hosted else "this app's browser" %}
 {% set busy = account_busy is not none %}
 {% set modifiers = {"connected": "connected", "not_connected": "not-connected", "needs_attention": "needs-attention", "disabled": "not-connected"} %}
 {% set labels = {"connected": "Connected", "not_connected": "Not connected", "needs_attention": "Needs attention", "disabled": "Disabled"} %}
@@ -20,7 +23,7 @@
         <span class="status-light status-light--{{ modifiers[a.status] }}"><span class="status-light__dot" aria-hidden="true"></span><span>{{ labels[a.status] }}</span></span>
         <strong>{{ a.label }}</strong>
         {% set via_scraper0 = a.read_backend == "scraper0" %}
-        <span class="muted">{% if via_scraper0 %}scraper0 runner{% if a.scraper0_email %} of {{ a.scraper0_email }}{% endif %}{% else %}{{ "pasted cookie" if a.backend == "db" else "Chrome window" }}{% endif %}{% if a.is_default %} · default{% endif %}</span>
+        <span class="muted">{% if via_scraper0 %}scraper0 runner{% if a.scraper0_email %} of {{ a.scraper0_email }}{% endif %}{% elif hosted %}laptop worker{% else %}{{ "pasted cookie" if a.backend == "db" else "Chrome window" }}{% endif %}{% if a.is_default %} · default{% endif %}</span>
         {% if a.status == "needs_attention" and a.last_error %}<span class="muted">{{ a.last_error }}</span>{% endif %}
         {% if a.cooldown_until %}<span class="muted">cool-down until {{ cooldown_clock(a.cooldown_until) }}</span>{% endif %}
         {% if a.scraper0_cooldown_until %}<span class="muted" id="scraper0-pause-{{ a.id }}">scraper0 paused until {{ cooldown_clock(a.scraper0_cooldown_until) }}</span>{% endif %}
@@ -33,7 +36,7 @@
         <form class="inline-form li-reads" method="post" action="/setup/linkedin/accounts/{{ a.id }}/reads" hx-post="/setup/linkedin/accounts/{{ a.id }}/reads" hx-target="#linkedin-accounts" hx-swap="outerHTML">
           <label class="field__label" for="reads-{{ a.id }}">Reads through</label>
           <select class="select" id="reads-{{ a.id }}" name="read_backend">
-            <option value="browser"{% if not via_scraper0 %} selected{% endif %}>This app's browser</option>
+            <option value="browser"{% if not via_scraper0 %} selected{% endif %}>{{ browser_label | capitalize }}</option>
             <option value="scraper0"{% if via_scraper0 %} selected{% endif %}>scraper0 runner</option>
           </select>
           <label class="field__label" for="reads-email-{{ a.id }}">scraper0 email</label>
@@ -46,7 +49,7 @@
         {% if via_scraper0 %}{# never stuck on scraper0: switching back to the browser needs no scraper0 config #}
         <form class="inline-form li-reads" method="post" action="/setup/linkedin/accounts/{{ a.id }}/reads" hx-post="/setup/linkedin/accounts/{{ a.id }}/reads" hx-target="#linkedin-accounts" hx-swap="outerHTML">
           <input type="hidden" name="read_backend" value="browser">
-          <button id="reads-browser-{{ a.id }}" class="btn btn--ghost" type="submit">Switch back to this app's browser</button>
+          <button id="reads-browser-{{ a.id }}" class="btn btn--ghost" type="submit">Switch back to {{ browser_label }}</button>
         </form>
         {% endif %}
         {% endif %}
@@ -55,7 +58,7 @@
             <button id="scraper0-check-{{ a.id }}" class="btn" type="submit" hx-disabled-elt="this">Check scraper0</button>
           </form>
           <span id="scraper0-status-{{ a.id }}" class="muted" aria-live="polite"></span>
-        {% elif not a.is_default and not a.disabled %}
+        {% elif not a.is_default and not a.disabled and not hosted %}
           {% if a.backend == "folder" %}
           <form method="post" action="/setup/linkedin/accounts/{{ a.id }}/connect" hx-post="/setup/linkedin/accounts/{{ a.id }}/connect" hx-target="#linkedin-accounts" hx-swap="outerHTML">
             <button class="btn" type="submit" {% if busy %}disabled{% endif %}>Connect {{ a.label }}</button>
@@ -78,6 +81,7 @@
       {% endfor %}
     </ul>
 
+    {% if not hosted %}
     <form class="inline-form" method="post" action="/setup/linkedin/accounts" hx-post="/setup/linkedin/accounts" hx-target="#linkedin-accounts" hx-swap="outerHTML">
       <div class="field">
         <label class="field__label" for="new-account-label">Add a LinkedIn account</label>
@@ -117,5 +121,6 @@
         </form>
       </div>
     </details>
+    {% endif %}
   </div>
 </section>

@@ -13,6 +13,10 @@
     {% include "setup/_tabs.html" %}
     {% if worker %}
       {% include "setup/_worker_card.html" %}
+      {# SMA-187: hosted accounts can read through a scraper0 runner instead of the laptop worker #}
+      {% if scraper0_configured or accounts | selectattr("read_backend", "equalto", "scraper0") | list %}
+      {% include "setup/_linkedin_accounts.html" %}
+      {% endif %}
     {% else %}
     {% include "setup/_linkedin_card.html" %}
     {% include "setup/_linkedin_accounts.html" %}
