@@ -219,7 +219,7 @@ def outcomes_page(request: Request, db: Session = Depends(get_db), period: str =
                   sw: str = "4") -> HTMLResponse:
     from sales0.clock import local_today
     from sales0.config import get_settings
-    from sales0.services.activity import outcomes
+    from sales0.services.activity import member_log, outcomes
 
     o, q, offering_name, range_error = _outcomes_ctx(request, db, period, start, end)
     flash = pop_flash(request)
@@ -230,6 +230,7 @@ def outcomes_page(request: Request, db: Session = Depends(get_db), period: str =
         "today": local_today(get_settings().tz),
         "sec": _secondary(db, sw), "sec_groups": _secondary_groups(), "sec_week_choices": _secondary_choices(),
         "mail_pending": _mail_pending(db), "reply_pending": _reply_pending(db),
+        "people": member_log.person_activity(db, o.start, o.end),  # type: ignore[attr-defined]
     })
     if flash:
         clear_flash(response)

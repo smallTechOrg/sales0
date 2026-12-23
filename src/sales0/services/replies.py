@@ -382,8 +382,15 @@ def list_replies(
 
 
 def unhandled_human_count(db: Session, member: TeamMember | None = None) -> int:
-    stmt = select(func.count()).select_from(OutreachReply).where(OutreachReply.kind == "human", OutreachReply.handled.is_(False))
-    if member is not None and member.role != "admin":
+    """SMA-257: the nav badge counts exactly what the Replies page shows by default (your own open
+    human replies, the same joins), so every reply counted can be found and cleared."""
+    stmt = (
+        select(func.count()).select_from(OutreachReply)
+        .join(OutreachMessage, OutreachMessage.id == OutreachReply.message_id)
+        .join(TeamMember, TeamMember.id == OutreachReply.member_id)
+        .where(OutreachReply.kind == "human", OutreachReply.handled.is_(False))
+    )  # fmt: skip
+    if member is not None:
         stmt = stmt.where(OutreachReply.member_id == member.id)
     return int(db.execute(stmt).scalar_one())
 

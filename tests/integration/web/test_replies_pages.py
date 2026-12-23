@@ -63,7 +63,7 @@ def test_empty_page_renders(web: TestClient, team: Team) -> None:
     act_as(web, team.ann)
     html = web.get("/replies").text
     assert "No open replies" in html and 'id="check-now"' in html
-    assert 'id="replies-unread"' not in html
+    assert 'id="replies-unread" title="Replies waiting for you" hidden' in html
     assert web.get("/replies/suppressions").status_code == 200
 
 
@@ -77,7 +77,7 @@ def test_populated_page_and_filters(web: TestClient, team: Team, db) -> None:  #
     html = web.get("/replies").text
     assert "human-one" in html and "ooo-one" in html and "bounce-one" in html and "done-one" not in html
     assert f"/outreach/messages/{m.id}" in html and "why: test reason" in html and "Mark handled" in html
-    assert 'id="replies-unread"' in html  # 1 unhandled human reply
+    assert 'id="replies-unread" title="Replies waiting for you">1<' in html  # 1 unhandled human reply
     only = web.get("/replies?kind=auto_reply").text
     assert "ooo-one" in only and "human-one" not in only
     assert "done-one" in web.get("/replies?handled=handled").text
@@ -263,3 +263,19 @@ def test_recipient_suppressed_surfaces_as_error_flash(web: TestClient, team: Tea
     resp = web.post(f"/outreach/messages/{msg.id}/edit", data={"to": "p@acme.example", "subject": "s", "body": "b"}, follow_redirects=True)
     assert resp.status_code == 200 and 'class="flash flash--error"' in resp.text and "p@acme.example" in resp.text
     assert "suppress" in resp.text.lower()
+
+
+def test_badge_counts_only_what_the_page_shows_sma257(web: TestClient, team: Team, db) -> None:  # noqa: ANN001
+    # Ann's open reply must not show on the admin's badge: the admin's default Replies page hides it,
+    # so the badge would sit at 1 with nothing to clear.
+    m = sent_message(db, team.ann)
+    rid = add_reply(team.ann.id, m.id)
+    act_as(web, team.admin)
+    assert 'id="replies-unread" title="Replies waiting for you" hidden' in web.get("/replies").text
+    act_as(web, team.ann)
+    assert 'id="replies-unread" title="Replies waiting for you">1<' in web.get("/replies").text
+    # marking it handled from the list updates the badge in the same response
+    resp = web.post(f"/replies/{rid}/handled", data={"handled": "1"}, headers=HX)
+    assert 'id="replies-unread" title="Replies waiting for you" hidden hx-swap-oob="true"' in resp.text
+    resp = web.post(f"/replies/{rid}/handled", data={"handled": "0"}, headers=HX)
+    assert 'hx-swap-oob="true">1<' in resp.text

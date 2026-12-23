@@ -172,6 +172,28 @@
     </div>
   </section>
 
+  <section class="card" id="oc-people" aria-labelledby="oc-people-title">
+    <div class="card__header"><h2 id="oc-people-title">Per person</h2></div>
+    <div class="card__body stack">
+      <p class="hint">Follow-ups each person marked done, and companies or follow-ups assigned to them (by whom) and by them to others, in {{ o.period_label }}. Each assignment counts once; giving it to the person who already has it does not count.</p>
+      {% if people.partial %}<p class="hint" id="oc-people-partial">Older periods are partial: assignments are recorded from {{ people.since.strftime("%-d %b %Y") if people.since else "now" }}. Earlier follow-up assignments and follow-ups done were filled in from the timeline; earlier company owner changes were not kept.</p>{% endif %}
+      <div class="table-wrap">
+      <table class="table"><thead><tr><th scope="col">Person</th><th scope="col" class="num">Follow-ups done</th>
+        <th scope="col" class="num">Assigned to them</th><th scope="col">By whom</th>
+        <th scope="col" class="num">Assigned by them</th><th scope="col">To whom</th></tr></thead>
+      <tbody>
+      {% for r in people.rows %}
+        <tr id="oc-person-{{ r.member_id }}"><td>{{ r.name }}</td><td class="num">{{ r.follow_ups_done }}</td>
+          <td class="num">{{ r.assigned_to }}</td><td>{{ r.names(r.to_from) or "–" }}</td>
+          <td class="num">{{ r.assigned_by }}</td><td>{{ r.names(r.by_to) or "–" }}</td></tr>
+      {% else %}
+        <tr><td colspan="6" class="muted">No team members.</td></tr>
+      {% endfor %}
+      </tbody></table>
+      </div>
+    </div>
+  </section>
+
   <div class="grid-2">
     <section class="card" id="oc-reasons" aria-labelledby="oc-reasons-title">
       <div class="card__header"><h2 id="oc-reasons-title">Closed reasons</h2></div>

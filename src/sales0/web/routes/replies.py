@@ -23,7 +23,7 @@ from sales0.services import replies as replies_service
 from sales0.services import suppressions as suppressions_service
 from sales0.web.acting import clear_flash, get_acting_member, pop_flash, set_flash
 from sales0.web.context import PathId
-from sales0.web.context import is_htmx, render_fragment, render_page
+from sales0.web.context import is_htmx, render_html, render_page
 from sales0.web.envelope import wants_json
 
 router = APIRouter()
@@ -119,7 +119,10 @@ def set_reply_handled(
 
         msg = db.get(OutreachMessage, row.message_id)
         item = {"r": row, "msg": msg, "owner": owner, "show_owner": member.role == "admin" and row.member_id != member.id}
-        return render_fragment(request, "replies/_row.html", {"it": item, "kind_labels": KIND_LABELS, "intent_labels": INTENT_LABELS})
+        html = render_html(request, "replies/_row.html", {"it": item, "kind_labels": KIND_LABELS, "intent_labels": INTENT_LABELS})
+        # SMA-257: refresh the nav badge in the same response so it never lags behind
+        html += render_html(request, "_shell/replies_unread.html", {"n": replies_service.unhandled_human_count(db, member), "oob": True})
+        return HTMLResponse(html)
 
     def act() -> str:
         replies_service.set_handled(db, reply_id, member, flag)
