@@ -26,7 +26,7 @@ and scraping happens on a laptop running `sales0 worker`.
   sheet sync (`/sync`), reply check (`/replies`), digest build (`/digest`), suggestions (`/suggestions`), purge and
   the others on `/schedule` ("Run now").
 * **Replies are the one exception (q24):** the laptop worker (`sales0 worker`) asks the hosted app to check every
-  member's Gmail every `SALES0_WORKER_REPLY_CHECK_MINUTES` (default 10) via `POST /api/worker/replies/check` (worker
+  member's Gmail every `SALES0_WORKER_REPLY_CHECK_MINUTES` (default 60) via `POST /api/worker/replies/check` (worker
   token; throttled server-side; bounded to 90 s). No new credentials: it uses the existing worker token and each
   member's Gmail connection. While the worker is off, the header says "Replies: waiting for the worker" and
   the Health page (`/status`) says what to do; "Check now" on `/replies` still works.

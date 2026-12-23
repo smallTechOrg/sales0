@@ -43,7 +43,7 @@ def _replies(db: Session) -> Check:
     fix = ""
     if h.level == "off" and s.is_hosted:
         fix = ("Cloud Run has no background timer, so replies are checked by the laptop worker. Set SALES0_WORKER_TOKEN on "
-               "the hosted app and run `sales0 worker` on the laptop (SALES0_WORKER_REPLY_CHECK_MINUTES, default 10).")
+               "the hosted app and run `sales0 worker` on the laptop (SALES0_WORKER_REPLY_CHECK_MINUTES, default 60).")
     elif h.level == "off":
         fix = "Set SALES0_REPLY_POLL_MINUTES (e.g. 10) and restart, or press Check now on the Replies page."
     elif "worker" in h.label:

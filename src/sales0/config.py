@@ -90,7 +90,7 @@ class Settings(BaseSettings):
     # q24: hosted replies. Cloud Run has no background timer (reply_poll_minutes is forced to 0), so the laptop worker
     # asks the hosted app to check every member's Gmail for replies every this many minutes (0 = off). Same value on
     # both sides: the worker's cadence and the hosted app's throttle.
-    worker_reply_check_minutes: int = Field(10, ge=0, le=1440)
+    worker_reply_check_minutes: int = Field(60, ge=0, le=1440)
     worker_heartbeat_s: float = Field(30.0, gt=0)
     worker_upload_batch: int = Field(25, ge=1, le=200)  # raw posts per upload request
     worker_name: str | None = None  # label shown in the hosted UI (default: this machine's host name)

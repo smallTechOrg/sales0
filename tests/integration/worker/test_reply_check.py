@@ -29,3 +29,19 @@ def test_the_worker_loop_asks_on_its_own_interval(worker_client: WorkerClient, h
 
 def test_the_check_needs_the_token(hosted: TestClient) -> None:
     assert hosted.post("/api/worker/replies/check").status_code == 401
+
+
+def test_the_every_minute_timer_checks_once_an_hour(hosted: TestClient, worker_client: WorkerClient) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from sales0.db.models import ReplyPollState, TeamMember
+
+    assert get_settings().worker_reply_check_minutes == 60
+    at = datetime(2026, 12, 24, 9, 0, tzinfo=UTC)
+    with session_scope() as db:
+        member = TeamMember(name="Asha Rao", email="asha.timer@acme.example")
+        db.add(member)
+        db.flush()
+        db.add(ReplyPollState(member_id=member.id, last_polled_at=at))
+    assert replies.check_from_worker(now=at + timedelta(minutes=59), budget_s=15)["ran"] is False
+    assert replies.check_from_worker(now=at + timedelta(minutes=60), budget_s=15)["ran"] is True

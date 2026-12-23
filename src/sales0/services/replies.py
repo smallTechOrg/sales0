@@ -469,7 +469,9 @@ def check_from_worker(*, settings: Settings | None = None, now: datetime | None 
     stamp = now or datetime.now(UTC)
     with session_scope() as db:
         last = db.scalar(select(func.max(ReplyPollState.last_polled_at)))
-    if last is not None and stamp - ensure_utc(last) < timedelta(seconds=minutes * 60 * 0.8):
+    # the worker asks at about this interval, so a little early still counts; the timer asks every minute
+    wait_s = minutes * 60 * (1 if budget_s else 0.8)
+    if last is not None and stamp - ensure_utc(last) < timedelta(seconds=wait_s):
         return {"ran": False, "message": "Checked recently."}
     budget = min(float(settings.hosted_action_budget_s), WORKER_CHECK_BUDGET_S) if settings.is_hosted else WORKER_CHECK_BUDGET_S
     results = poll_all(llm=llm, settings=settings, now=now, budget_s=min(budget, budget_s) if budget_s else budget)
