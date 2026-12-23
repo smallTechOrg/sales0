@@ -297,14 +297,14 @@ def test_runner_session_missing_mid_run_is_not_logged_in_with_the_login_instruct
     searcher, _ = make(fake)
     with searcher as s, pytest.raises(SessionMissing) as exc:
         s.scan("hiring ai trainer", 5)
-    assert "uv run scraper0 agent login linkedin-com" in exc.value.message and EMAIL in exc.value.message
+    assert "press Sign in in the scraper0 runner app" in exc.value.message and EMAIL in exc.value.message
 
 
 @pytest.mark.parametrize(
     ("code", "status", "needle"),
     [
         ("runner_offline", 503, "runner is offline"),
-        ("runner_outdated", 503, "update the scraper0 checkout"),
+        ("runner_outdated", 503, "keep it open so it updates itself"),
         ("runner_not_found", 404, "no scraper0 runner is paired"),
         ("action_not_available", 404, "no locked version of search_posts"),
     ],
@@ -501,7 +501,7 @@ def test_preflight_without_an_email_closes_the_http_client(target: Scraper0Targe
     [
         ({"email": "someone@else.example"}, BackendUnavailable, "no scraper0 runner is paired for asha@acme.example"),
         ({"status": "offline"}, BackendUnavailable, "asha@acme.example's scraper0 runner is offline"),
-        ({"session": "expired"}, SessionMissing, "uv run scraper0 agent login linkedin-com"),
+        ({"session": "expired"}, SessionMissing, "press Sign in in the scraper0 runner app"),
         ({"session": None}, SessionMissing, "asha@acme.example's machine"),
     ],
 )

@@ -16,6 +16,7 @@ Text typed or pasted into a free-form field keeps its line and paragraph breaks,
 
 - **Header**: the "sales0" wordmark, then the primary nav, then on the right the **status light** and the **cost badge**.
   - Status light (`#status-light`):
+    - Hosted, default account on scraper0: that person's runner (`LinkedIn runner online | offline | signed out | paused`, `No LinkedIn runner paired`). A page never calls scraper0: it shows an answer younger than 45 s, else "checking", and the light's own request (`/_shell/status-light`, on load and every 60 s) asks.
     - green "LinkedIn connected · last run 2h ago"
     - grey "LinkedIn not connected"
     - red "LinkedIn needs attention"

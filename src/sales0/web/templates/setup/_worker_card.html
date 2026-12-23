@@ -2,9 +2,10 @@
 <section id="worker-card" class="card" aria-labelledby="worker-title" hx-get="/setup/worker" hx-trigger="every 15s" hx-swap="outerHTML">
   <div class="card__header">
     <h2 id="worker-title">Laptop worker</h2>
-    {% if worker.online %}<span class="badge badge--genuine">Online</span>{% else %}<span class="badge badge--discard">Offline</span>{% endif %}
+    {% if worker.online %}<span class="badge badge--genuine">Online</span>{% elif not worker.needed %}<span class="badge">Not used</span>{% else %}<span class="badge badge--discard">Offline</span>{% endif %}
   </div>
   <div class="card__body" aria-live="polite">
+    {% if not worker.needed %}<p id="worker-not-needed">You don't need this: LinkedIn is read through the scraper0 runner app (see LinkedIn accounts below). It is only for accounts that read with this app's browser.</p>{% endif %}
     <p>LinkedIn is searched from a laptop, with its own logged-in Chrome. Cookies and the Chrome profile never leave that machine; the worker only uploads the posts it reads, and this app does the de-duplication and AI triage.</p>
     <dl class="kv">
       <dt>Worker</dt><dd>{% if worker.name %}{{ worker.name }}{% if worker.host and worker.host != worker.name %} ({{ worker.host }}){% endif %}{% else %}never seen{% endif %}</dd>
@@ -20,10 +21,10 @@
     {% elif session.last_error %}
       <p class="outcome outcome--warn">{{ session.last_error }}</p>
     {% endif %}
-    {% if not worker.online %}
+    {% if worker.offline_hint %}
       <p class="outcome outcome--warn" id="worker-offline-hint">{{ worker.offline_hint }}</p>
     {% endif %}
-    <details {% if not worker.online %}open{% endif %}>
+    <details {% if worker.needed and not worker.online %}open{% endif %}>
       <summary>How to start the worker</summary>
       <ol>
         <li>On the laptop, in the sales0 checkout: <code>SALES0_WORKER_SERVER_URL={{ public_url or "https://&lt;this app's URL&gt;" }}</code> and <code>SALES0_WORKER_TOKEN=&lt;the sales0-worker-token secret&gt;</code> in <code>.env</code>.</li>

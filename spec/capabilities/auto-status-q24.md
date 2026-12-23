@@ -33,7 +33,9 @@ meeting time for Meeting scheduled. Each card also has a Move... button (same po
 
 ## Replies on Cloud Run
 Hosted mode has no timer, so the laptop worker asks `POST /api/worker/replies/check` every
-`SALES0_WORKER_REPLY_CHECK_MINUTES` (default 10); the hosted app throttles to the same interval.
+`SALES0_WORKER_REPLY_CHECK_MINUTES` (default 60); the hosted app throttles to the same interval.
+With `SALES0_SCRAPER0_TICK_TOKEN` set, the every-minute scheduler call `POST /api/scraper0/tick` asks for the same check
+(15 s budget, skipped in a minute LinkedIn used, longest-unchecked member first), so no laptop has to be on.
 
 ## Health (`/status`, was `/health`) and Analytics (`/metrics/analytics`)
 * Health: replies (per member Gmail state), laptop worker, LinkedIn session, AI key and spend, runs, sheet sync,

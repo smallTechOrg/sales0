@@ -73,8 +73,8 @@ def test_keyword_sends_exactly_one_search_posts_pass_and_prints_counts_only(caps
 @pytest.mark.parametrize(
     ("runner", "expected"),
     [
-        (FakeScraper0.runner(email=EMAIL, status="offline"), "offline - start `scraper0 agent run` on that machine"),
-        (FakeScraper0.runner(email=EMAIL, session="logged_out"), "LinkedIn signed out - run `uv run scraper0 agent login linkedin-com`"),
+        (FakeScraper0.runner(email=EMAIL, status="offline"), "offline - open the scraper0 runner app on that machine"),
+        (FakeScraper0.runner(email=EMAIL, session="logged_out"), "LinkedIn signed out - press Sign in in the scraper0 runner app"),
         (FakeScraper0.runner(email=EMAIL, cooldown={"kind": "captcha", "until": (NOW + timedelta(minutes=5)).isoformat()}),
          "paused until 13:35 (captcha)"),
         (FakeScraper0.runner(email=EMAIL, page_loads_today=2000), "daily page-load budget used up"),

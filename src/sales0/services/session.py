@@ -60,11 +60,11 @@ def hosted_wording(message: str) -> str:
 
 # SMA-187 Phase 4: an account that reads through scraper0 is fixed on the person's own machine (their runner), never
 # from Setup's Connect LinkedIn; the same wording locally and hosted.
-SCRAPER0_LOGIN_COMMAND = "uv run scraper0 agent login linkedin-com"
+SCRAPER0_LOGIN_FIX = "press Sign in in the scraper0 runner app"
 _SCRAPER0_SAFETY_TEMPLATES: dict[str, str] = {
-    "logout": "Logged out of LinkedIn (login page at {path}) — run `{login}` on {who} machine to log in again",
-    "checkpoint": "Checkpoint page at {path} — run `{login}` on {who} machine and resolve it in its Chrome window",
-    "captcha": "Captcha shown at {path} — run `{login}` on {who} machine and solve it in its Chrome window",
+    "logout": "Logged out of LinkedIn (login page at {path}) — {login} on {who} machine to log in again",
+    "checkpoint": "Checkpoint page at {path} — {login} on {who} machine and resolve it in its Chrome window",
+    "captcha": "Captcha shown at {path} — {login} on {who} machine and solve it in its Chrome window",
     "rate_limited": "LinkedIn rate-limited the session at {path} — wait a few hours, then press Check scraper0 in Setup",
 }
 
@@ -75,7 +75,7 @@ def _whose(email: str | None) -> str:
 
 def scraper0_login_fix(email: str | None) -> str:
     """The fix for a scraper0 account that is not signed in to LinkedIn on its runner."""
-    return f"run `{SCRAPER0_LOGIN_COMMAND}` on {_whose(email)} machine"
+    return f"{SCRAPER0_LOGIN_FIX} on {_whose(email)} machine"
 
 
 def scraper0_not_logged_in_message(email: str | None) -> str:
@@ -103,7 +103,7 @@ def safety_message(kind: str, url: str | None, *, read_backend: str = "browser",
     machine (``email`` = their scraper0 email) instead of Setup's Connect LinkedIn."""
     if read_backend == "scraper0":
         template = _SCRAPER0_SAFETY_TEMPLATES.get(kind, "LinkedIn stopped the session ({kind}) at {path}")
-        message = template.format(path=_path(url), kind=kind, login=SCRAPER0_LOGIN_COMMAND, who=_whose(email))
+        message = template.format(path=_path(url), kind=kind, login=SCRAPER0_LOGIN_FIX, who=_whose(email))
         return clip(message, 300) or ""
     template = _SAFETY_TEMPLATES.get(kind, "LinkedIn stopped the session ({kind}) at {path}")
     message = template.format(path=_path(url), kind=kind)
@@ -277,7 +277,7 @@ __all__ = [
     "not_logged_in_message",
     "SCRAPER0_BROWSER_ACTION",
     "refuse_scraper0_account",
-    "SCRAPER0_LOGIN_COMMAND",
+    "SCRAPER0_LOGIN_FIX",
     "scraper0_login_fix",
     "scraper0_not_logged_in_message",
     "browser_channel",

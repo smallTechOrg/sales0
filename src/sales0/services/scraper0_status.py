@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy.orm import Session
 
@@ -30,7 +30,7 @@ StatusState = Literal["ok", "offline", "signed_out", "not_paired", "paused", "un
 
 NOT_CONFIGURED_LINE = "scraper0 not configured (SALES0_SCRAPER0_BASE_URL, SALES0_SCRAPER0_API_KEY)"
 NO_EMAIL_LINE = "Set the scraper0 email for this account in Setup first (its owner has no email)."
-LOGIN_COMMAND = "uv run scraper0 agent login linkedin-com"
+LOGIN_FIX = "press Sign in in the scraper0 runner app"
 NOT_SCRAPER0_MESSAGE = (
     "That account reads LinkedIn with this app's browser - switch Reads through to scraper0 first."
 )
@@ -78,7 +78,7 @@ def _status(state: StatusState, line: str, runner: RunnerInfo | None = None, pau
 def not_paired_line(who: str) -> str:
     """The line of an email with no paired runner. ``who`` = the email, or "this account's email" (CLI: no email)."""
     return (
-        f"No scraper0 runner is paired for {who} in this workspace - run `scraper0 agent pair`, "
+        f"No scraper0 runner is paired for {who} in this workspace - pair the scraper0 runner app, "
         "or fix the scraper0 email in Setup"
     )
 
@@ -89,10 +89,10 @@ def word_runner(runner: RunnerInfo, machine: str, now: datetime, *, tz: tzinfo |
     (the CLI, which never prints the email)."""
     label = _runner_label(runner)
     if runner.status != "online":
-        return _status("offline", f"{label} offline - start `scraper0 agent run` on {machine}", runner)
+        return _status("offline", f"{label} offline - open the scraper0 runner app on {machine}", runner)
     if runner.session_state != "ok":
         return _status(
-            "signed_out", f"{label} online · LinkedIn signed out - run `{LOGIN_COMMAND}` on {machine}", runner
+            "signed_out", f"{label} online · LinkedIn signed out - {LOGIN_FIX} on {machine}", runner
         )
     parts = [f"{label} online", "LinkedIn signed in"]
     loads = _loads(runner)
@@ -104,6 +104,70 @@ def word_runner(runner: RunnerInfo, machine: str, now: datetime, *, tz: tzinfo |
         parts.append(f"paused until {_clock(until, now, tz)}{kind}")
         return _status("paused", " · ".join(parts), runner, paused_until=until)
     return _status("ok", " · ".join(parts), runner)
+
+
+# ---------------------------------------------------------------------- the header light (hosted)
+LIGHT_TTL_S = 45.0  # a page never waits for scraper0: it shows what the light's own request learned this recently
+LIGHT_BUDGET_S = 5.0
+_LIGHT_LABELS: dict[str, tuple[str, str]] = {  # state -> (css modifier, label)
+    "ok": ("connected", "LinkedIn runner online"),
+    "paused": ("busy", "LinkedIn runner paused"),
+    "signed_out": ("needs-attention", "LinkedIn runner signed out"),
+    "offline": ("not-connected", "LinkedIn runner offline"),
+    "not_paired": ("not-connected", "No LinkedIn runner paired"),
+    "unreachable": ("not-connected", "LinkedIn runner: no answer from scraper0"),
+    "not_configured": ("not-connected", "scraper0 not configured"),
+    "no_email": ("not-connected", "LinkedIn runner: email missing"),
+}
+_light_cache: dict[str, tuple[float, Scraper0Status]] = {}
+
+
+def runner_light(db: Session, *, fetch: bool) -> dict[str, Any] | None:
+    """The header light when the default account reads through scraper0: its person's runner, not the laptop worker.
+    None when the default account does not. ``fetch=False`` (every page): never calls scraper0; without a recent
+    answer it says "checking" and the light asks for itself (``load``). ``fetch=True`` (the light's own request): at
+    most one ``GET /v1/runners`` per ``LIGHT_TTL_S``. Stores nothing (Check scraper0 does)."""
+    try:
+        if linkedin_accounts.read_backend_of(db, None) != "scraper0":
+            return None
+        email = linkedin_accounts.scraper0_run_as(db, None)
+    except DomainError:
+        return None
+    key = (email or "").casefold()
+    held = _light_cache.get(key)
+    if held is not None and time.monotonic() - held[0] < LIGHT_TTL_S:
+        status = held[1]
+    elif fetch:
+        status = _look(email)
+        _light_cache[key] = (time.monotonic(), status)
+    else:
+        return {"modifier": "not-connected", "label": "LinkedIn runner: checking…", "busy": False, "trigger": "load",
+                "title": "Asking scraper0 whether the LinkedIn runner is online"}
+    modifier, label = _LIGHT_LABELS[status.state]
+    return {"modifier": modifier, "label": label, "busy": False, "trigger": "every 60s", "title": status.line}
+
+
+def _look(email: str | None) -> Scraper0Status:
+    from sales0.scraper.scraper0_client import Scraper0Error
+    from sales0.services import read_backend
+
+    settings = get_settings()
+    if not settings.scraper0_configured:
+        return _status("not_configured", NOT_CONFIGURED_LINE)
+    if not email:
+        return _status("no_email", NO_EMAIL_LINE)
+    try:
+        client = read_backend.scraper0_client(settings)
+        try:
+            runner = client.find_runner(email, deadline=time.monotonic() + LIGHT_BUDGET_S)
+        finally:
+            client.close()
+    except Scraper0Error as exc:
+        return _status("unreachable", exc.message)
+    except Exception as exc:  # noqa: BLE001 - the header is decoration: it never breaks a page
+        log.warning("scraper0_light_failed", error_type=type(exc).__name__)
+        return _status("unreachable", "scraper0 did not answer")
+    return _status("not_paired", not_paired_line(email)) if runner is None else _word(runner, email, utcnow())
 
 
 def _word(runner: RunnerInfo, email: str, now: datetime) -> Scraper0Status:
@@ -158,7 +222,7 @@ def check(db: Session, account_id: int, *, client: Scraper0Client | None = None,
         linkedin_accounts.mark_connected(db, account_id, now=now)
     elif status.state == "signed_out":
         linkedin_accounts.mark_not_connected(
-            db, f"scraper0 runner is signed out of LinkedIn - run `{LOGIN_COMMAND}` on that machine", account_id, now=now
+            db, f"scraper0 runner is signed out of LinkedIn - {LOGIN_FIX} on that machine", account_id, now=now
         )
     if runner.cooldown_until is not None and runner.cooldown_until > now:  # stored whatever else the runner shows
         linkedin_accounts.note_scraper0_cooldown(db, account_id, runner.cooldown_until, runner.cooldown_kind)
@@ -170,6 +234,6 @@ def check(db: Session, account_id: int, *, client: Scraper0Client | None = None,
 
 
 __all__ = [
-    "DISABLED_MESSAGE", "NOT_CONFIGURED_LINE", "NOT_SCRAPER0_MESSAGE", "Scraper0Status", "check", "not_paired_line",
+    "DISABLED_MESSAGE", "NOT_CONFIGURED_LINE", "NOT_SCRAPER0_MESSAGE", "Scraper0Status", "check", "not_paired_line", "runner_light",
     "word_runner",
 ]

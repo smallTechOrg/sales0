@@ -90,6 +90,7 @@ class WorkerStatusView:
     queued_runs: int
     waiting_since: datetime | None  # the oldest queued run, when no worker is online
     offline_hint: str | None
+    needed: bool = True  # False: every enabled LinkedIn account reads through scraper0, so no laptop worker is
 
 
 OFFLINE_HINT = "Worker offline: start `sales0 worker` on the laptop (it needs SALES0_WORKER_SERVER_URL and SALES0_WORKER_TOKEN)."
@@ -101,6 +102,7 @@ def worker_status(db: Session, now: datetime | None = None) -> WorkerStatusView:
     online = row is not None and (now - ensure_utc(row.last_seen_at)).total_seconds() <= ONLINE_WINDOW_S
     oldest = db.scalar(select(func.min(ScrapeRun.started_at)).where(ScrapeRun.status == "queued"))
     queued = int(db.scalar(select(func.count(ScrapeRun.id)).where(ScrapeRun.status == "queued")) or 0)
+    needed = linkedin_accounts.any_reads_with_browser(db)
     return WorkerStatusView(
         name=row.name if row else None,
         version=row.version if row else None,
@@ -109,7 +111,8 @@ def worker_status(db: Session, now: datetime | None = None) -> WorkerStatusView:
         online=online,
         queued_runs=queued,
         waiting_since=oldest if queued and not online else None,
-        offline_hint=OFFLINE_HINT if not online else None,
+        offline_hint=OFFLINE_HINT if needed and not online else None,
+        needed=needed,
     )
 
 

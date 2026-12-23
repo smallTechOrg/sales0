@@ -182,7 +182,7 @@ def test_runner_offline_fails_the_watch_run_with_the_fix(fake_scraper0: FakeScra
     to_scraper0()
     fake.runners(fake.runner(email=EMAIL, status="offline"))
     rid = run_watch()
-    message = f"{EMAIL}'s scraper0 runner is offline — start `scraper0 agent run` on that machine"
+    message = f"{EMAIL}'s scraper0 runner is offline — open the scraper0 runner app on that machine"
     status, *_, error = run_of(rid)
     assert status == "failed" and error == message
     assert rows(rid)[0][1] == "skipped" and rows(rid)[0][5] == f"Not checked - {message}"
@@ -196,7 +196,7 @@ def test_signed_out_runner_fails_the_watch_run_not_logged_in(fake_scraper0: Fake
     fake.runners(fake.runner(email=EMAIL, session="expired"))
     rid = run_watch()
     status, *_, error = run_of(rid)
-    assert status == "failed" and "uv run scraper0 agent login linkedin-com" in error
+    assert status == "failed" and "press Sign in in the scraper0 runner app" in error
     with session_scope() as db:
         assert db.get(ScrapeRun, rid).current_step == "Run failed - LinkedIn is not signed in on the scraper0 runner"
 

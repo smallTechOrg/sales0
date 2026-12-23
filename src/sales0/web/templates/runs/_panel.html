@@ -32,7 +32,7 @@
         <p class="muted" id="scraper0-run-note">Reading through scraper0 for {{ scraper0_run.email or "this account" }}. This page keeps the run going while it is open.</p>
         <div id="scraper0-advance" hidden hx-preserve="true" hx-post="/scraper0/advance" hx-trigger="every {{ scraper0_run.poll_s }}s" hx-swap="none"></div>
         {% endif %}
-        {% elif worker and not worker.online %}<p class="outcome outcome--warn" id="worker-offline-hint">{{ worker.offline_hint }}</p>{% endif %}
+        {% elif worker and worker.offline_hint %}<p class="outcome outcome--warn" id="worker-offline-hint">{{ worker.offline_hint }}</p>{% endif %}
         <form method="post" action="/runs/{{ run.id }}/cancel" hx-post="/runs/{{ run.id }}/cancel" hx-target="#run-panel">
           <button id="stop-run" class="btn btn--sm" type="submit" hx-disabled-elt="this">{{ "Cancel queued run" if run.status == "queued" else "Stop run" }}</button>
         </form>
@@ -65,7 +65,7 @@
         <p class="muted" id="scraper0-idle-note">Queue a run and your scraper0 runner{% if idle_scraper0.email %} (for {{ idle_scraper0.email }}){% endif %} searches LinkedIn in its own Chrome and sends the posts here for AI triage. You can close this tab; progress is kept.</p>
       {% elif hosted %}
         <p class="muted">Queue a run and the laptop worker (<code>sales0 worker</code>) picks it up, searches LinkedIn with its own Chrome and uploads the posts here for AI triage. You can close this tab; progress is kept.</p>
-        {% if worker and not worker.online %}<p class="outcome outcome--warn" id="worker-offline-hint">{{ worker.offline_hint }}</p>{% endif %}
+        {% if worker and worker.offline_hint %}<p class="outcome outcome--warn" id="worker-offline-hint">{{ worker.offline_hint }}</p>{% endif %}
       {% else %}
       <p class="muted">Run now starts a long background run — you can close this tab; progress is kept.</p>
       {% endif %}

@@ -420,7 +420,7 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_WORKER_STALE_S` | int | `180` | A run claimed by a worker that has sent no heartbeat for this many seconds is marked lost and can be re-queued. |
 | `SALES0_WORKER_SERVER_URL` | str | unset | `sales0 worker` only: the hosted app's base URL (e.g. `https://sales0.smalltech.in`). |
 | `SALES0_WORKER_POLL_S` | float | `15.0` | `sales0 worker` only: seconds between polls while idle. |
-| `SALES0_WORKER_REPLY_CHECK_MINUTES` | int | `10` | Hosted replies: Cloud Run has no background timer, so the laptop worker asks the hosted app to check every member's Gmail for replies this often (minutes; the hosted app throttles to the same interval). `0` = off (use Replies -> Check now). |
+| `SALES0_WORKER_REPLY_CHECK_MINUTES` | int | `60` | Hosted replies: Cloud Run has no background timer, so the laptop worker asks the hosted app to check every member's Gmail for replies this often (minutes; the hosted app throttles to the same interval). `0` = off (use Replies -> Check now). |
 | `SALES0_WORKER_HEARTBEAT_S` | float | `30.0` | `sales0 worker` only: seconds between heartbeats while a run is in progress. |
 | `SALES0_WORKER_UPLOAD_BATCH` | int | `25` | `sales0 worker` only: raw posts per upload request. |
 | `SALES0_WORKER_NAME` | str | unset | `sales0 worker` only: label shown on the hosted Setup page (default: this machine's host name). |

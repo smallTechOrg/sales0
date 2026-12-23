@@ -118,7 +118,7 @@ may add a write action, a post, a connect or a message.
   refused by the cool-down gate before any request.
 - **Logged out.** `runner_session_missing` (pre-flight session not `ok`, a 503 at submit, or a polled job) marks the
   account `not_connected` and `runner_needs_login` is a `logout` safety stop; both messages name the scraper0 fix
-  ("run `uv run scraper0 agent login linkedin-com` on <email>'s machine"), never the laptop's Connect LinkedIn.
+  ("press Sign in in the scraper0 runner app on <email>'s machine"), never the laptop's Connect LinkedIn.
 
 > **Assumed:** the 2 s minimum left before a request and the lease formula above (the spec names only the 20 s step
 > budget); the run driver's lease uses the same 10 s slack.
@@ -148,13 +148,13 @@ The meaning of every code is the contract's; this table only names the sales0 ou
 | 429 `limit: "page_loads"` / `"daily"`; polled `failed`/`page_budget` | the keyword ends with stop reason `page_budget` (partial posts kept), then the run ends like sales0's own daily page-load cap ("Daily page-load limit reached", run `succeeded`, remaining keywords skipped) |
 | 429 `limit: "cooldown"` (`cooldown_kind`) | the pause is stored on the account (`now + retry_after_s`; without `retry_after_s`: `now + safety.retry_after_s`, else `safety.cooldown_until`, else `now +` the `Retry-After` header; with none of them no end is stored and the message says "until later"); run fails "scraper0 is pausing <email>'s LinkedIn reads until HH:MM (<kind>)"; Run now, the scheduler and company-page tasks are refused with `safety_cooldown` until then |
 | 503 / polled `site_rate_limited`, `site_captcha`, `site_checkpoint` | **safety stop** (`rate_limited` / `captcha` / `checkpoint`): partial posts saved and triaged first, the run ends `aborted` with that `abort_reason`, account `needs_attention`, sales0's own cool-down (60 / 15 min) starts; scraper0's `cooldown_until` is stored too (the later of the two applies) |
-| 503 / polled `runner_needs_login` | safety stop `logout` (as above); the message says "run `uv run scraper0 agent login linkedin-com` on <email>'s machine" |
+| 503 / polled `runner_needs_login` | safety stop `logout` (as above); the message says "press Sign in in the scraper0 runner app on <email>'s machine" |
 | 503 / polled `runner_session_missing` | **not logged in**: run fails, account `not_connected`, no cool-down; same login instruction |
-| 503 / polled `runner_offline` | run fails "<email>'s scraper0 runner is offline — start `scraper0 agent run` on that machine" |
+| 503 / polled `runner_offline` | run fails "<email>'s scraper0 runner is offline — open the scraper0 runner app on that machine" |
 | 503 / polled `runner_busy` | wait 30 s and send the same call once more; a second `runner_busy` fails the run "another scraper0 call for <email> is still running" |
 | 503 / polled `runner_lost` | the keyword (or profile) ends `error` "scraper0 runner stopped answering mid-call — retry later"; NOT counted by the consecutive-error breaker; the run goes on |
-| 503 / polled `runner_outdated` | run fails "update the scraper0 checkout on <email>'s machine and restart `scraper0 agent run`" |
-| 404 `runner_not_found` | run fails "no scraper0 runner is paired for <email> in this workspace — run `scraper0 agent pair`, or fix the scraper0 email in Setup" |
+| 503 / polled `runner_outdated` | run fails "the scraper0 runner app on <email>'s machine is too old for this: keep it open so it updates itself" |
+| 404 `runner_not_found` | run fails "no scraper0 runner is paired for <email> in this workspace — pair the scraper0 runner app, or fix the scraper0 email in Setup" |
 | 404 `action_not_available` | run fails "scraper0 has no locked version of <action> — ask a scraper0 admin to lock it" |
 | 422 `action_failed` (any `reason` other than `cancelled`); polled `failed` with any other code (`site_http_error`, `job_timeout`, `plan_failed`, `off_site_redirect`, `url_blocked`, `result_too_large`, `invalid_result`, unknown) | **page error**: the keyword / profile ends `error` "Page error: <message>" (partial posts kept; a "Page error:" already at the start of scraper0's message is dropped, so the prefix is never doubled); counted by the consecutive-error breaker (`SALES0_SCRAPE_MAX_CONSECUTIVE_ERRORS` in a row → safety stop `rate_limited`, as the browser does) |
 | 422 `action_failed` `reason: "cancelled"`; polled `cancelled`, or `error_code` `cancelled` whatever the status | **cancelled**: partial posts kept, no error counted; the run ends as an admin Stop ("Stopped by an admin.", `aborted`, no cool-down) |

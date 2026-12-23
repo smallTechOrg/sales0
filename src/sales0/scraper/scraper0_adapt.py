@@ -729,7 +729,7 @@ RUN_AS_MISSING_MESSAGE = "set the scraper0 email for this LinkedIn account in Se
 
 
 def login_instruction(run_as: str) -> str:
-    return f"run `uv run scraper0 agent login linkedin-com` on {run_as}'s machine"
+    return f"press Sign in in the scraper0 runner app on {run_as}'s machine"
 
 
 def _hhmm(when: datetime | None, tz: tzinfo | None) -> str:
@@ -763,11 +763,11 @@ def unavailable_message(reaction: Reaction, *, run_as: str, action: str, tz: tzi
     if kind == "cancelled":
         return "Stopped by an admin."
     if code == "runner_offline":
-        return f"{run_as}'s scraper0 runner is offline — start `scraper0 agent run` on that machine"
+        return f"{run_as}'s scraper0 runner is offline — open the scraper0 runner app on that machine"
     if code == "runner_outdated":
-        return f"update the scraper0 checkout on {run_as}'s machine and restart `scraper0 agent run`"
+        return f"the scraper0 runner app on {run_as}'s machine is too old for this: keep it open so it updates itself"
     if code == "runner_not_found":
-        return (f"no scraper0 runner is paired for {run_as} in this workspace — run `scraper0 agent pair`, "
+        return (f"no scraper0 runner is paired for {run_as} in this workspace — pair the scraper0 runner app, "
                 f"or fix the scraper0 email in Setup")
     if code == "action_not_available":
         return f"scraper0 has no locked version of {action} — ask a scraper0 admin to lock it"
