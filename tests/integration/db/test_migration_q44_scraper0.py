@@ -124,6 +124,7 @@ def test_upgrade_keeps_every_row_and_every_account_reads_with_the_browser(db_url
             c.execute(text("INSERT INTO linkedin_accounts (id, label, status, disabled, backend, created_at, updated_at) "
                            "VALUES (4, 'New', 'not_connected', FALSE, 'folder', :d, :d)"), {"d": NOW})
             assert c.execute(text("SELECT read_backend FROM linkedin_accounts WHERE id = 4")).scalar() == "browser"
+        command.upgrade(cfg, "head")  # later revisions (q45) complete the models' schema
         assert drift(engine) == []
         assert_inline_fks_cascade(engine)
     finally:
@@ -196,7 +197,8 @@ def test_downgrade_drops_only_what_q44_added_and_upgrades_again(db_url: str, tmp
         engine.dispose()
 
 
-def test_q44_is_the_single_head_after_q43() -> None:
+def test_q44_follows_q43_on_a_single_line_of_revisions() -> None:
     script = ScriptDirectory.from_config(alembic_config("sqlite://"))
-    assert script.get_heads() == [REV]
+    assert len(script.get_heads()) == 1
     assert script.get_revision(REV).down_revision == PARENT
+    assert REV in {rev.revision for rev in script.iterate_revisions(script.get_heads()[0], PARENT)}

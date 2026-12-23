@@ -1,8 +1,10 @@
 """scraper0 backend (SMA-187 Phase 4): the Setup row's two admin actions, the Runs page step poller and the bearer tick.
 
 - ``POST /setup/linkedin/accounts/{id}/reads`` (admin): read backend browser | scraper0 + the scraper0 email.
-- ``POST /setup/linkedin/accounts/{id}/scraper0-check`` (admin): one ``GET /v1/runners`` -> one status line.
-- ``POST /scraper0/advance`` (any signed-in member; hosted only): one bounded batch of driver steps, 204.
+- ``POST /setup/linkedin/accounts/{id}/scraper0-check`` (admin): one ``GET /v1/runners`` -> one status line; 409 for a
+  disabled account or one that does not read through scraper0 (``scraper0_status.check``).
+- ``POST /scraper0/advance`` (editors and admins; a viewer session is refused read-only by ``web/auth.py`` and the Runs
+  panel omits the poller for it; hosted only): one bounded batch of driver steps, 204.
 - ``POST /api/scraper0/tick`` (``Authorization: Bearer $SALES0_SCRAPER0_TICK_TOKEN``; hosted only): the same, JSON,
   for an external scheduler. 404 when the token is unset or in local mode.
 

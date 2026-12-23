@@ -63,8 +63,10 @@ uv run python -m sales0.cli scraper0-check --account 1
 # Runner 'asha-mbp' online · LinkedIn signed in · 123 / 2000 page loads today
 ```
 
-One `GET /v1/runners`; nothing is read from LinkedIn and nothing is written to the database. Add exactly one of the
-following for a single small live read (one LinkedIn page load), printed as counts only (never post text or the key):
+Without a read flag: one `GET /v1/runners` and nothing else; nothing is read from LinkedIn and nothing is written to
+the database. The line is Setup's **Check scraper0** wording, with "that machine" in place of the email. Add exactly
+one of the following for a single small live read (one LinkedIn page load), printed as counts only (never post text,
+the email or the key): the read sends a second `GET /v1/runners` (the read's own pre-flight) and then the one call.
 
 ```bash
 uv run python -m sales0.cli scraper0-check --account 1 --keyword "hiring ai trainer"
@@ -82,8 +84,9 @@ uv run python -m sales0.cli scraper0-check --account 1 --company company/some-co
 - The check opens no database transaction that writes: a pause the runner reports is shown, not stored (press
   **Check scraper0** in Setup to store it).
 - Exit codes: `0` ready (and the read succeeded), `1` the runner is not ready or the read stopped (the line names the
-  fix), `2` configuration (scraper0 not configured, unknown account, no email resolves, a malformed slug), `3`
-  the database is not migrated.
+  fix; where scraper0's wording names the email, the line says "LinkedIn account <id>" instead), `2` configuration
+  (scraper0 not configured, "no LinkedIn account <id>" for an unknown `--account`, "has no scraper0 email" when no
+  email resolves, a malformed slug), `3` the database is not migrated.
 
 ## 4. Switch an account to scraper0
 

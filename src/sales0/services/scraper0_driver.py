@@ -56,9 +56,24 @@ from sales0.worker import protocol as p
 log = get_logger("sales0.scraper0_driver")
 
 WORKER_NAME = worker_service.SCRAPER0_WORKER_NAME  # scrape_runs.worker_name of a driver-owned run
-LEASE_SLACK_S = 10.0  # a step's lease = its budget + this
+LEASE_SLACK_S = 10.0  # a step's lease = its budget + this (so the lease always outlives the step budget)
+MIN_CALL_S = 3.0  # a unit that needs a scraper0 request starts it only with at least this much of the step left
 LOST_TEXT = "scraper0 runner stopped answering mid-call — retry later"
+SUBMIT_UNCONFIRMED = "submit_unconfirmed"  # Reaction.code: a step died after marking a submit, before its answer was kept
+SUBMIT_UNCONFIRMED_TEXT = (
+    "The step that sent this read to scraper0 ended before its answer was saved - not sent again (scraper0 may have "
+    "read it; no idempotency key)"
+)
 _TERMINAL_SKIP = ("pending", "wait", "busy")
+# A poll scraper0 does not answer (network / timeout / an HTTP answer without a scraper0 error code, after the client's
+# own retries) keeps the job; this many in a row end the run "scraper0 at <host> did not answer" (scraper0-backend.md).
+UNREACHABLE_POLL_LIMIT = 3
+
+
+def _page_error(message: str | None) -> str:
+    """"Page error: <detail>" with any "Page error:" the message already carries stripped (never doubled)."""
+    detail = adapt.page_error_detail(message)
+    return f"Page error: {detail}" if detail else "Page error"
 
 
 @dataclass(frozen=True)
@@ -94,7 +109,7 @@ def advance_due(
     budget_s: float | None = None,
     llm: LLMClient | None = None,
     client: Scraper0Client | None = None,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] | None = None,
     resolver: Callable[[str], str] | None = None,
     rng: random.Random | None = None,
 ) -> AdvanceReport:
@@ -103,15 +118,20 @@ def advance_due(
     1. ``worker_service.reap_stale``; 2. claim the oldest queued run of a scraper0 account when no run is running;
     3. advance the active driver-owned run, one unit per step, while a unit is due now and less than half the budget
     is used; 4. advance every pending scraper0 company-page task. Hosted only (local mode: an empty report). Never
-    raises: an exception ends that step, is logged, and the lease is released."""
+    raises: an exception ends that step, is logged, and the lease is released.
+
+    Time limit: ONE clock (``clock``; default the passed client's clock, else ``time.monotonic``) gives the deadline
+    ``start + budget``; every scraper0 request of every step and task (retries and the Stop's cancel included) carries
+    it as ``deadline=``, translated onto the client's own clock, and a client built here is built on ``clock``."""
     settings = get_settings()
+    clock = _clock_of(clock, client)
     start = clock()
     if not settings.is_hosted:
         return AdvanceReport(steps=[], elapsed_ms=0)
     budget = float(budget_s if budget_s is not None else settings.scraper0_step_budget_s)
     deadline = start + budget
     steps: list[StepResult] = []
-    shared = _ClientHolder(settings, client)
+    shared = _ClientHolder(settings, client, clock)
     try:
         try:
             worker_service.reap_stale(db, now)
@@ -128,8 +148,8 @@ def advance_due(
 
         if run_id is not None:
             while True:
-                result = _advance(db, run_id, deadline=deadline, now=now, llm=llm, holder=shared, clock=clock,
-                                  resolver=resolver, rng=rng)
+                result = _advance(db, run_id, deadline=deadline, budget=budget, now=now, llm=llm, holder=shared,
+                                  clock=clock, resolver=resolver, rng=rng)
                 steps.append(result)
                 if result.did in ("busy", "waiting", "nothing", "completed", "error"):
                     break
@@ -140,10 +160,13 @@ def advance_due(
             from sales0.services.research import linkedin_page
 
             for task_id in linkedin_page.pending_scraper0_tasks(db):
-                if clock() >= deadline:
+                if deadline - clock() < MIN_CALL_S:
                     break
+                task_client = shared.try_get()  # None (not configured): the task fails itself with the reason
                 try:
-                    did = linkedin_page.advance_scraper0_task(db, task_id, now=now, client=shared.peek())
+                    did = linkedin_page.advance_scraper0_task(
+                        db, task_id, now=now, client=task_client, deadline=_deadline_on(task_client, deadline, clock)
+                    )
                 except Exception as exc:  # noqa: BLE001
                     db.rollback()
                     log.exception("scraper0_task_step_failed", task_id=task_id, error_type=type(exc).__name__)
@@ -168,36 +191,59 @@ def advance_run(
     now: datetime | None = None,
     llm: LLMClient | None = None,
     client: Scraper0Client | None = None,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] | None = None,
     resolver: Callable[[str], str] | None = None,
     rng: random.Random | None = None,
 ) -> StepResult:
-    """ONE step of a driver-owned run (leased; ``busy`` when another step holds the lease). Never raises."""
-    holder = _ClientHolder(get_settings(), client)
+    """ONE step of a driver-owned run (leased; ``busy`` when another step holds the lease). Never raises.
+    ``deadline`` is an instant on ``clock`` (default: the client's clock, else ``time.monotonic``)."""
+    settings = get_settings()
+    clock = _clock_of(clock, client)
+    holder = _ClientHolder(settings, client, clock)
     try:
-        return _advance(db, run_id, deadline=deadline, now=now, llm=llm, holder=holder, clock=clock,
-                        resolver=resolver, rng=rng)
+        return _advance(db, run_id, deadline=deadline, budget=float(settings.scraper0_step_budget_s), now=now, llm=llm,
+                        holder=holder, clock=clock, resolver=resolver, rng=rng)
     finally:
         holder.close()
 
 
 # ---------------------------------------------------------------------- helpers: client, selection, lease
-class _ClientHolder:
-    """The scraper0 client of one advance call: the caller's, or one built lazily (and closed) here."""
+def _clock_of(clock: Callable[[], float] | None, client: Scraper0Client | None) -> Callable[[], float]:
+    if clock is not None:
+        return clock
+    return client.clock if client is not None else time.monotonic
 
-    def __init__(self, settings: Settings, client: Scraper0Client | None) -> None:
+
+def _deadline_on(client: Scraper0Client | None, deadline: float, clock: Callable[[], float]) -> float:
+    """``deadline`` (an instant on ``clock``) as an instant on ``client``'s clock (``time.monotonic`` when None: the
+    callee builds its own client on it). Identity when both are one clock."""
+    target = client.clock if client is not None else time.monotonic
+    if target is clock:
+        return deadline
+    return target() + max(0.0, deadline - clock())
+
+
+class _ClientHolder:
+    """The scraper0 client of one advance call: the caller's, or one built lazily (and closed) here, on ``clock``."""
+
+    def __init__(self, settings: Settings, client: Scraper0Client | None, clock: Callable[[], float]) -> None:
         self.settings = settings
         self.client = client
+        self.clock = clock
         self.own = False
 
     def get(self) -> Scraper0Client:
         if self.client is None:
-            self.client = read_backend.scraper0_client(self.settings)  # BackendUnavailable when not configured
+            # on the driver's clock (one clock for every time limit); BackendUnavailable when not configured
+            self.client = read_backend.scraper0_client(self.settings, clock=self.clock)
             self.own = True
         return self.client
 
-    def peek(self) -> Scraper0Client | None:
-        return self.client
+    def try_get(self) -> Scraper0Client | None:
+        try:
+            return self.get()
+        except BackendUnavailable:
+            return None
 
     def close(self) -> None:
         if self.own and self.client is not None:
@@ -231,6 +277,11 @@ def _claim_next(db: Session, now: datetime | None) -> StepResult | None:
         if queued is None:
             return None
         run_id = queued.id
+        account_id = queued.linkedin_account_id or linkedin_accounts.default_account_id(db)
+        if account_id is not None and worker_service.scraper0_task_in_flight(db, int(account_id), now or utcnow()):
+            # one scraper0 call per LinkedIn account: the company-page job in flight ends first
+            log.info("scraper0_claim_waits_for_task", run_id=run_id, linkedin_account_id=account_id)
+            return StepResult(run_id=run_id, task_id=None, did="waiting")
         run = worker_service.claim_run(db, run_id, worker_name=WORKER_NAME, now=now)
         if run is None:
             db.expire_all()
@@ -306,8 +357,8 @@ def _due(db: Session, run_id: int, now: datetime | None) -> bool:
 
 
 def _advance(
-    db: Session, run_id: int, *, deadline: float, now: datetime | None, llm: LLMClient | None, holder: _ClientHolder,
-    clock: Callable[[], float], resolver: Callable[[str], str] | None, rng: random.Random | None,
+    db: Session, run_id: int, *, deadline: float, budget: float, now: datetime | None, llm: LLMClient | None,
+    holder: _ClientHolder, clock: Callable[[], float], resolver: Callable[[str], str] | None, rng: random.Random | None,
 ) -> StepResult:
     settings = get_settings()
     stamp = now or utcnow()
@@ -325,11 +376,13 @@ def _advance(
         db.rollback()
         log.exception("scraper0_step_load_failed", run_id=run_id, error_type=type(exc).__name__)
         return StepResult(run_id=run_id, task_id=None, did="error")
-    if not _take_lease(db, run_id, stamp, float(settings.scraper0_step_budget_s) + LEASE_SLACK_S):
+    # the lease outlives the longest step: max(this advance's budget, the configured step budget) + LEASE_SLACK_S
+    lease_s = max(budget, float(settings.scraper0_step_budget_s)) + LEASE_SLACK_S
+    if not _take_lease(db, run_id, stamp, lease_s):
         return StepResult(run_id=run_id, task_id=None, did="busy")
     try:
         unit = _Unit(db, run_id, settings=settings, now=stamp, llm=llm, holder=holder, clock=clock, deadline=deadline,
-                     resolver=resolver or permalink.resolve_short_link, rng=rng or random.Random())
+                     budget=budget, resolver=resolver or permalink.resolve_short_link, rng=rng or random.Random())
         did = unit.execute()
     except Exception as exc:  # noqa: BLE001 - a step must never raise into the route
         db.rollback()
@@ -347,12 +400,25 @@ class _Unit:
 
     def __init__(
         self, db: Session, run_id: int, *, settings: Settings, now: datetime, llm: LLMClient | None,
-        holder: _ClientHolder, clock: Callable[[], float], deadline: float, resolver: Callable[[str], str],
-        rng: random.Random,
+        holder: _ClientHolder, clock: Callable[[], float], deadline: float, budget: float,
+        resolver: Callable[[str], str], rng: random.Random,
     ) -> None:
         self.db, self.run_id, self.settings, self.now, self.llm = db, run_id, settings, now, llm
         self.holder, self.clock, self.deadline, self.resolver, self.rng = holder, clock, deadline, resolver, rng
+        self.budget = budget
         self.step_text: str | None = None
+
+    # -------------------------------------------------------------- time limit (one clock: architecture.md)
+    def _left(self) -> float:
+        return self.deadline - self.clock()
+
+    def _can_call(self) -> bool:
+        """Enough of the step is left to start a scraper0 request (else the next step makes it)."""
+        return self._left() >= MIN_CALL_S
+
+    def _call_deadline(self, client: Scraper0Client) -> float:
+        """The step deadline as an instant on ``client``'s clock: passed to EVERY client call."""
+        return _deadline_on(client, self.deadline, self.clock)
 
     # -------------------------------------------------------------- shortcuts
     @property
@@ -380,7 +446,9 @@ class _Unit:
         return linkedin_accounts.scraper0_run_as(self.db, self.account_id) or ""
 
     def _message(self, reaction: Reaction, action: str) -> str:
-        return adapt.unavailable_message(reaction, run_as=self._run_as(), action=action, tz=self.settings.tz)
+        client = self.holder.try_get()
+        host = client.host if client is not None else None
+        return adapt.unavailable_message(reaction, run_as=self._run_as(), action=action, tz=self.settings.tz, host=host)
 
     def _row(self) -> ScrapeRunKeyword | None:
         st = self.st
@@ -466,8 +534,11 @@ class _Unit:
             self._set_outcome("open_failed", error=adapt.RUN_AS_MISSING_MESSAGE)
             st.phase = "complete"
             return "preflight"
+        if not self._can_call():
+            return "waiting"
         try:
-            runner = self.holder.get().find_runner(target.run_as)
+            client = self.holder.get()
+            runner = client.find_runner(target.run_as, deadline=self._call_deadline(client))
         except (BackendUnavailable, Scraper0Error) as exc:
             self._set_outcome("open_failed", error=clip(exc.message, 500))
             st.phase = "complete"
@@ -506,9 +577,12 @@ class _Unit:
         st = self.st
         run = self.run
         if run.cancel_requested:
+            st.job_action, st.job_submitted_at = None, None
             self._set_outcome("cancelled")
             st.phase = "complete"
             return "finished"
+        if st.job_submitted_at is not None and not st.job_id:
+            return self._unconfirmed_submit()
         if st.row_id is None:
             started = self._start_watch_profile() if self.watch else self._start_keyword()
             if started is not None:
@@ -517,6 +591,19 @@ class _Unit:
         if self.watch:
             return self._submit_activity()
         return self._submit_pass()
+
+    def _unconfirmed_submit(self) -> str:
+        """A submit was marked (``job_submitted_at`` set, no ``job_id``) but its answer never got saved: the step
+        that sent it died. scraper0 has no idempotency key (contract gap 1), so sending it again could read the same
+        page twice: this pass ends like a ``lost`` call (keyword / profile error, breaker untouched), never resent."""
+        st = self.st
+        action = st.job_action or ("recent_activity" if self.watch else "search_posts")
+        log.warning("scraper0_submit_unconfirmed", run_id=self.run_id, action=action, row_id=st.row_id)
+        st.job_action, st.job_submitted_at = None, None
+        if st.row_id is None:  # no keyword / profile was current: nothing to end
+            return "nothing"
+        self._terminal(Reaction(kind="lost", code=SUBMIT_UNCONFIRMED, message=SUBMIT_UNCONFIRMED_TEXT), action)
+        return "submitted"
 
     def _waiting_for_pause(self) -> bool:
         return _after(self.st.not_before, self.now)
@@ -596,12 +683,28 @@ class _Unit:
     def _send(self, action: str, inp: dict) -> str:
         """Submit one read (the unit's one request) and act on the answer."""
         st = self.st
+        if not self._can_call():
+            return "waiting"
         try:
-            answer = self.holder.get().submit(action, inp, self._run_as())
-        except (BackendUnavailable, Scraper0Error) as exc:
+            client = self.holder.get()
+        except BackendUnavailable as exc:
             self._set_outcome("open_failed", error=clip(exc.message, 500))
             st.phase = "upload" if st.pending and not self.watch else "complete"
             return "submitted"
+        # Mark the submit BEFORE it leaves, committed: a crash after the send is then seen by the next step
+        # (``_unconfirmed_submit``) instead of a blind second submit.
+        st.job_id, st.job_action, st.job_submitted_at = None, action, self.now
+        self.db.commit()
+        try:
+            answer = client.submit(action, inp, self._run_as(), deadline=self._call_deadline(client))
+        except Scraper0Error as exc:
+            st = self.st
+            st.job_action, st.job_submitted_at = None, None
+            self._set_outcome("open_failed", error=clip(exc.message, 500))
+            st.phase = "upload" if st.pending and not self.watch else "complete"
+            return "submitted"
+        st = self.st
+        st.job_submitted_at = None  # the answer is in hand: _react records the job (pending) or ends the call
         reaction = adapt.react_v2(answer, now=self.now)
         st.job_action = action
         self._react(reaction, action)
@@ -613,11 +716,16 @@ class _Unit:
         run = self.run
         action = st.job_action or ("recent_activity" if self.watch else "search_posts")
         if not st.job_id:
+            st.job_submitted_at = None
             st.phase = "submit"
             return "nothing"
         if run.cancel_requested and not st.cancel_sent:
+            if not self._can_call():
+                return "waiting"
             try:
-                self.holder.get().cancel(st.job_id)  # the ONLY cancel sales0 sends: an admin Stop, this run's own job
+                client = self.holder.get()
+                # the ONLY cancel sales0 sends: an admin Stop, this run's own job; time-limited like every call
+                client.cancel(st.job_id, deadline=self._call_deadline(client))
             except (BackendUnavailable, Scraper0Error) as exc:
                 log.warning("scraper0_cancel_failed", run_id=self.run_id, error=getattr(exc, "kind", None))
             st.cancel_sent = True
@@ -634,13 +742,35 @@ class _Unit:
             self._clear_job()
             self._react(Reaction(kind="page_error", code="job_unfinished", message=JOB_UNFINISHED), action)
             return "polled"
+        if not self._can_call():
+            return "waiting"
         try:
-            answer = self.holder.get().job(st.job_id)
-        except (BackendUnavailable, Scraper0Error) as exc:
+            client = self.holder.get()
+            answer = client.job(st.job_id, deadline=self._call_deadline(client))
+        except Scraper0Error as exc:
+            if exc.kind == "unreachable":
+                st.unreachable_polls = int(st.unreachable_polls or 0) + 1
+                log.warning("scraper0_poll_unreachable", run_id=self.run_id, job_id=st.job_id, count=st.unreachable_polls)
+                if st.unreachable_polls >= UNREACHABLE_POLL_LIMIT:
+                    # scraper0 itself is not answering: the run ends "scraper0 at <host> did not answer" (run-level)
+                    self._clear_job()
+                    self._terminal(Reaction(kind="unavailable", code=adapt.UNREACHABLE_CODE, message=exc.message),
+                                   action, unavailable=True)
+                    return "polled"
+                # the job may still finish on the runner: keep it and poll again (up to UNREACHABLE_POLL_LIMIT polls)
+                st.next_poll_at = self.now + timedelta(seconds=float(self.settings.scraper0_poll_s))
+                self.step_text = "scraper0 did not answer - asking again shortly"
+                return "waiting"
             self._clear_job()
             self._set_outcome("open_failed", error=clip(exc.message, 500))
             st.phase = "upload" if st.pending and not self.watch else "complete"
             return "polled"
+        except BackendUnavailable as exc:
+            self._clear_job()
+            self._set_outcome("open_failed", error=clip(exc.message, 500))
+            st.phase = "upload" if st.pending and not self.watch else "complete"
+            return "polled"
+        st.unreachable_polls = 0  # scraper0 answered: the count is of CONSECUTIVE unanswered polls
         reaction = adapt.react_job(answer, now=self.now)
         if reaction.kind == "pending":
             st.next_poll_at = self.now + timedelta(seconds=float(self.settings.scraper0_poll_s))
@@ -653,6 +783,7 @@ class _Unit:
     def _clear_job(self) -> None:
         st = self.st
         st.job_id, st.job_submitted_at, st.next_poll_at = None, None, None
+        st.unreachable_polls = 0  # the count belongs to the job in flight
 
     # -------------------------------------------------------------- reactions (both the /v2 answer and a poll)
     def _react(self, reaction: Reaction, action: str) -> None:
@@ -726,10 +857,10 @@ class _Unit:
             self._set_outcome("session_missing")
         elif kind == "cancelled":
             self._set_outcome("cancelled")
-        elif kind == "lost":
-            st.keyword_error = clip(LOST_TEXT, 300)  # NOT counted by the consecutive-error breaker
+        elif kind == "lost":  # NOT counted by the consecutive-error breaker
+            st.keyword_error = clip(SUBMIT_UNCONFIRMED_TEXT if reaction.code == SUBMIT_UNCONFIRMED else LOST_TEXT, 300)
         else:  # page_error and anything unknown
-            st.keyword_error = clip(f"Page error: {reaction.message}" if reaction.message else "Page error", 300)
+            st.keyword_error = clip(_page_error(reaction.message), 300)
             st.consecutive_errors = int(st.consecutive_errors or 0) + 1
             if st.consecutive_errors >= self.settings.scrape_max_consecutive_errors:
                 log.warning("scraper0_consecutive_errors", run_id=self.run_id, count=st.consecutive_errors)
@@ -782,19 +913,27 @@ class _Unit:
         if row is None or not pending:
             st.pending = None
             return self._keyword_work_next("uploaded")
-        batch, rest = pending[: self.settings.scraper0_upload_batch], pending[self.settings.scraper0_upload_batch:]
+        if self._left() < self.budget / 2:
+            return "waiting"  # one triage batch needs at least half a step: the next step does it
+        size = self.settings.scraper0_upload_batch
+        batch, rest = pending[:size], pending[size:]
         row_id = row.id
-        st.pending = rest or None
-        self.db.flush()
-        ack = worker_service.upload_posts(
+
+        def applied(ack: p.KeywordAck) -> None:
+            # runs inside upload_posts right before its final commit: the batch leaves ``pending`` in the SAME
+            # transaction that records it as applied (upload_seq), so a crash keeps both or loses both (B4)
+            st = self.st
+            st.pending = rest or None
+            if ack.link_refs:
+                st.link_refs = list(dict.fromkeys([*(st.link_refs or []), *ack.link_refs]))
+            if ack.stop_kind == "llm":
+                self._set_outcome("finished")  # the server fails the run with the AI message (as for the laptop)
+
+        worker_service.upload_posts(
             self.db, self.run_id, row_id, p.UploadPostsRequest(seq=row.upload_seq + 1, posts=self._payloads(batch)),
-            llm=self.llm, now=self.now,
+            llm=self.llm, now=self.now, on_applied=applied,
         )
         st = self.st
-        if ack.link_refs:
-            st.link_refs = list(dict.fromkeys([*(st.link_refs or []), *ack.link_refs]))
-        if ack.stop_kind == "llm":
-            self._set_outcome("finished")  # the server fails the run with the AI message (as for the laptop)
         if st.pending:
             st.phase = "upload"
             return "uploaded"
@@ -815,20 +954,27 @@ class _Unit:
         st = self.st
         row = self._row()
         wanted = self._wanted_links()
-        st.phase = "finish"
         if row is None or not wanted:
+            st.phase = "finish"
             return "links"
+        if self._left() < float(self.settings.scraper0_short_link_budget_s):
+            return "waiting"  # resolution may take its whole budget: only started when it fits in this step
+        st.phase = "finish"
         row_id = row.id
         captured = adapt.resolve_links(
             wanted, base=base_url(self.settings), budget_s=float(self.settings.scraper0_short_link_budget_s),
             resolve=self.resolver,
         )
         self.db.flush()
+
+        def applied(_answer: p.UploadLinksResponse) -> None:
+            self.st.link_refs = None  # committed with the attached links
+
         worker_service.upload_links(
             self.db, self.run_id, row_id,
             p.UploadLinksRequest(links=dict(captured.links), attempts=int(captured.attempts)), now=self.now,
+            on_applied=applied,
         )
-        self.st.link_refs = None
         return "links"
 
     def _finish(self) -> str:
@@ -850,21 +996,27 @@ class _Unit:
         keyword_error = st.keyword_error
         row_id = row.id
         self.db.flush()
-        ack = worker_service.upload_posts(
+
+        def applied(ack: p.KeywordAck) -> None:
+            # inside upload_posts, before its final commit: the keyword's state is cleared (and the stop recorded)
+            # in the same transaction that closes the keyword, so a crash never closes it twice
+            st = self.st
+            if keyword_error is None:
+                st.consecutive_errors = 0  # an ok keyword resets the breaker, as LinkedInSearcher.scan does
+            runner_exhausted = bool(st.budget_hit) and merger.passes == 0  # the budget was gone before this keyword
+            st.row_id, st.passes, st.pass_index, st.merger = None, None, 0, None
+            st.pending, st.short_links, st.link_refs, st.keyword_error = None, None, None, None
+            st.budget_hit = runner_exhausted
+            if ack.stop_kind in ("post", "page"):
+                self._set_outcome("cap_hit", cap_kind=ack.stop_kind)
+            elif ack.stop_kind == "llm":
+                self._set_outcome("finished")
+
+        worker_service.upload_posts(
             self.db, self.run_id, row_id, p.UploadPostsRequest(seq=row.upload_seq + 1, final=True, result=meta),
-            llm=self.llm, now=self.now,
+            llm=self.llm, now=self.now, on_applied=applied,
         )
         st = self.st
-        if keyword_error is None:
-            st.consecutive_errors = 0  # an ok keyword resets the breaker, as LinkedInSearcher.scan does
-        runner_exhausted = bool(st.budget_hit) and merger.passes == 0  # the budget was gone before this keyword
-        st.row_id, st.passes, st.pass_index, st.merger = None, None, 0, None
-        st.pending, st.short_links, st.link_refs, st.keyword_error = None, None, None, None
-        st.budget_hit = runner_exhausted
-        if ack.stop_kind in ("post", "page"):
-            self._set_outcome("cap_hit", cap_kind=ack.stop_kind)
-        elif ack.stop_kind == "llm":
-            self._set_outcome("finished")
         if st.outcome:
             st.phase = "complete"
             return "finished"
@@ -985,9 +1137,9 @@ class _Unit:
             pend(partial, "cancel")
             return
         if kind == "lost":
-            pend(partial, "lost", message=LOST_TEXT)
+            pend(partial, "lost", message=SUBMIT_UNCONFIRMED_TEXT if reaction.code == SUBMIT_UNCONFIRMED else LOST_TEXT)
             return
-        pend(partial, "fail", message=f"Page error: {reaction.message}" if reaction.message else "Page error")
+        pend(partial, "fail", message=_page_error(reaction.message))
 
     def _ingest(self) -> str:
         st = self.st
@@ -997,12 +1149,15 @@ class _Unit:
         if row is None or not ctx:
             st.pending, st.row_id, st.phase = None, None, "submit"
             return "nothing"
-        if self.deadline - self.clock() < float(self.settings.scraper0_step_budget_s) / 2:
+        if self._left() < self.budget / 2:
             return "waiting"  # triage of up to 15 posts needs at least half a step: the next step does it
         after = pending.get("after")
         output = pending.get("output")
         state = self._watch_state()
         profile_id, profile_url, slug = int(ctx["profile_id"]), str(ctx["profile_url"]), str(ctx["slug"])
+        # Durations only: watch_job._WatchRun measures them on time.monotonic() itself (its contract), so ``started``
+        # must be on that clock. Every time LIMIT of this unit is read on the injected clock (``self._left()``) and
+        # every stored instant is ``self.now``.
         started = time.monotonic()
         result = None
         if isinstance(output, dict):

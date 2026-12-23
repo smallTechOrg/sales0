@@ -446,6 +446,9 @@ SAFETY_CODES: dict[str, SafetyKind] = {
     "runner_needs_login": "logout",
 }
 UNAVAILABLE_CODES = frozenset({"runner_offline", "runner_outdated", "runner_not_found", "action_not_available"})
+UNREACHABLE_CODE = "unreachable"  # a /v2 error answer without a scraper0 error code: scraper0 itself is not answering
+RATE_LIMITS = frozenset({"interval", "page_loads", "daily", "cooldown"})  # the contract's stable ``limit`` values
+PAGE_ERROR_PREFIX = "Page error"
 
 
 @dataclass(frozen=True)
@@ -463,6 +466,7 @@ class Reaction:
     retry_after_s: float | None = None  # wait: error.retry_after_s, else the Retry-After header, else 20
     job_id: str | None = None
     runner_reported: bool = False  # data.result.runner present (page-load fallback)
+    http_status: int | None = None  # the /v2 HTTP status of an ``unreachable`` answer (an error without a code)
 
     @property
     def page_loads(self) -> int:
@@ -513,6 +517,12 @@ def _field_of(message: str) -> str:
     return head.strip() if sep and head.strip() and " " not in head.strip() else "?"
 
 
+def invalid_field(message: str) -> str:
+    """The refused field's name of an ``invalid_input`` message ("max_posts: must be ..." -> "max_posts"), else "?".
+    Log this, never the message itself (it may quote the input: a keyword, a slug)."""
+    return _field_of(message or "")
+
+
 def react_v2(answer: V2Answer, *, now: datetime) -> Reaction:
     """A ``/v2 …/read`` answer → the sales0 outcome (contract "Errors and how sales0 reacts")."""
     body = _d(answer.body)
@@ -542,8 +552,15 @@ def react_v2(answer: V2Answer, *, now: datetime) -> Reaction:
     if status in (401, 403):
         return Reaction("unavailable", code or "auth", KEY_REFUSED_MESSAGE, **common)
 
+    if code is None and status >= 400:
+        # Not a scraper0 answer (a proxy / load balancer page, a bare 4xx / 5xx): scraper0 is not answering. The run
+        # ends "scraper0 at <host> did not answer" as for a network error, never one keyword's page error.
+        return Reaction("unavailable", UNREACHABLE_CODE, f"scraper0 did not answer (HTTP {status})",
+                        http_status=status, **common)
+
     if status == 429 and code == "runner_rate_limited":
         limit = err.get("limit")
+        safety = _d(err.get("safety"))
         wait_s = _num(err.get("retry_after_s"))
         if wait_s is None:
             wait_s = answer.retry_after_header
@@ -551,13 +568,31 @@ def react_v2(answer: V2Answer, *, now: datetime) -> Reaction:
             return Reaction("page_budget", code, message, **common)
         if limit == "cooldown":
             kind = _opt_str(err.get("cooldown_kind"))
-            until = now + timedelta(seconds=wait_s) if wait_s is not None else None
+            # the pause's end: error.retry_after_s, else safety.retry_after_s, else safety.cooldown_until (or a
+            # top-level error.cooldown_until), else the Retry-After header
+            pause_s = _num(err.get("retry_after_s"))
+            if pause_s is None:
+                pause_s = _num(safety.get("retry_after_s"))
+            until = now + timedelta(seconds=pause_s) if pause_s is not None else (
+                parse_iso(safety.get("cooldown_until")) or parse_iso(err.get("cooldown_until")))
+            if until is None and answer.retry_after_header is not None:
+                pause_s = answer.retry_after_header
+                until = now + timedelta(seconds=pause_s)
+            if until is None:
+                log.warning("scraper0_cooldown_without_end")  # contract gap: a pause with no end; shown as "later"
             return Reaction("cooldown", code, message, cooldown_until=until, cooldown_kind=kind,
-                            retry_after_s=wait_s, **common)
-        # "interval" (and, leniently, a 429 without a known limit): wait and send the same call again
-        return Reaction("wait", code, message, retry_after_s=wait_s if wait_s is not None else DEFAULT_INTERVAL_WAIT_S,
-                        **common)
+                            retry_after_s=pause_s, **common)
+        if limit == "interval":  # wait and send the same call again
+            return Reaction("wait", code, message,
+                            retry_after_s=wait_s if wait_s is not None else DEFAULT_INTERVAL_WAIT_S, **common)
+        # a missing or unknown ``limit`` (contract "Versioning": limit values are stable): an error, never a wait
+        log.warning("scraper0_unknown_rate_limit", limit=str(limit)[:40] if limit is not None else None)
+        return Reaction("page_error", code, message, **common)
 
+    # A refused submit (``timeout_s`` 0 answered at once with no job) opened nothing: it costs 0 page loads unless
+    # ``usage`` says otherwise. A /v2 safety answer WITH a job id is a job that ran (a held request): the runner
+    # attempted the navigation (the 1-load fallback applies).
+    ran = job_id is not None
     if code in SAFETY_CODES and status == 503:
         safety = _d(err.get("safety"))
         wait_s = _num(safety.get("retry_after_s"))
@@ -566,9 +601,10 @@ def react_v2(answer: V2Answer, *, now: datetime) -> Reaction:
             until = now + timedelta(seconds=answer.retry_after_header)
         return Reaction("safety", code, message, safety_kind=_safety_kind(safety, code),
                         safety_url=_safety_url(safety, None), cooldown_until=until,
-                        cooldown_kind=_safety_kind(safety, code), runner_reported=True, **common)
+                        cooldown_kind=_safety_kind(safety, code), runner_reported=ran, **common)
     if status == 503 and code == "runner_session_missing":
-        return Reaction("session_missing", code, message, runner_reported=True, **common)
+        # contract: "the profile has no LinkedIn session cookie; nothing was opened" (0 unless usage says otherwise)
+        return Reaction("session_missing", code, message, runner_reported=False, **common)
     if status == 503 and code == "runner_busy":
         return Reaction("busy", code, message, **common)
     if status == 503 and code == "runner_lost":
@@ -577,7 +613,7 @@ def react_v2(answer: V2Answer, *, now: datetime) -> Reaction:
         return Reaction("unavailable", code, message, **common)
 
     if status == 422 and code == "invalid_input":
-        log.error("scraper0_invalid_input", field=_field_of(message))
+        log.error("scraper0_invalid_input", field=invalid_field(message))
         return Reaction("bad_input", code, message, **common)
     if status == 422 and code == "action_failed":
         reason = _opt_str(err.get("reason"))
@@ -650,9 +686,11 @@ def _hhmm(when: datetime | None, tz: tzinfo | None) -> str:
     return when.astimezone(tz or ZoneInfo(DEFAULT_TZ)).strftime("%H:%M")
 
 
-def unavailable_message(reaction: Reaction, *, run_as: str, action: str, tz: tzinfo | None = None) -> str:
+def unavailable_message(reaction: Reaction, *, run_as: str, action: str, tz: tzinfo | None = None,
+                        host: str | None = None) -> str:
     """The run-ending message for a reaction that means "the account cannot be served" (and the login, page-error
-    and safety wording for the others). ``tz``: sales0's time zone for "until HH:MM" (default Asia/Kolkata)."""
+    and safety wording for the others). ``tz``: sales0's time zone for "until HH:MM" (default Asia/Kolkata).
+    ``host``: scraper0's host for the ``unreachable`` wording ("scraper0 at <host> did not answer")."""
     code = reaction.code
     kind = reaction.kind
     if kind == "cooldown":
@@ -685,6 +723,26 @@ def unavailable_message(reaction: Reaction, *, run_as: str, action: str, tz: tzi
         return NOT_CONFIGURED_MESSAGE
     if code in ("auth", "unauthorized", "forbidden") or reaction.message == KEY_REFUSED_MESSAGE:
         return KEY_REFUSED_MESSAGE
+    if code == UNREACHABLE_CODE:
+        status = f" (HTTP {reaction.http_status})" if reaction.http_status is not None else ""
+        return f"scraper0 at {host} did not answer{status}" if host else (reaction.message or "scraper0 did not answer")
     if kind == "page_error":
-        return f"Page error: {reaction.message}"
+        detail = page_error_detail(reaction.message)
+        return f"{PAGE_ERROR_PREFIX}: {detail}" if detail else PAGE_ERROR_PREFIX
     return reaction.message
+
+
+def page_error_detail(message: str | None) -> str:
+    """``message`` without any leading "Page error:" (repeated, any case): the jobs and the hosted driver add the
+    prefix themselves, so a message that already carries it would read "Page error: Page error: ..."."""
+    text = (message or "").strip()
+    head = PAGE_ERROR_PREFIX.lower()
+    while text.lower().startswith(head):
+        rest = text[len(head):].lstrip()
+        if rest.startswith(":"):
+            text = rest[1:].strip()
+        elif not rest:
+            text = ""
+        else:
+            break
+    return text

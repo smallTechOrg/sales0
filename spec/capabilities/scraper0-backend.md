@@ -85,6 +85,38 @@ may add a write action, a post, a connect or a message.
   the fetched text is used on the next **Research** / **Refresh summary** press, as today.
 - Hand-out gates are today's (no run in progress on the account, not disabled, no cool-down, daily page-load cap,
   `SALES0_COMPANY_PAGE_MAX_PER_DAY`), plus scraper0's own pause.
+- **One call in flight per account.** A queued task's step first takes the account's submit slot with ONE
+  conditional `UPDATE` (the task gets `worker_name = 'scraper0:submitting'` only while no other scraper0 company-page
+  task of the account is `claimed` or holds the slot under a live lease, and no run is `running`; the account row is
+  locked first where the engine supports `FOR UPDATE`). A second task waits `queued` ("waits for the current read")
+  and is submitted on a later step. A step that dies holding the slot frees it when its lease ends.
+  The run claim uses the SAME clause (`linkedin_page.in_flight_clause(account_id, now)`; read with
+  `linkedin_page.scraper0_call_in_flight(db, account_id, now)`): a run of the account is not claimed while a task is
+  `claimed` or holds the slot under a live lease. The slot, the laptop's claim and the driver's claim all take one
+  global claim lock first (PostgreSQL `pg_advisory_xact_lock`; SQLite serialises writers).
+- **Steps.** Each step is bounded by a deadline (default now + `SALES0_SCRAPER0_STEP_BUDGET_S`, 20 s); every scraper0
+  request of it (`GET /v1/runners`, the submit, `GET /v1/jobs/{id}`) carries that deadline, so the client's per-request
+  timeout and retries never pass it. A queued task sends nothing with less than 2 s left (before the pre-flight and
+  again before the submit) and stays queued for the next step. The step's lease is `max(SALES0_SCRAPER0_POLL_S, the
+  step's time budget + 10 s)`, where the budget is the larger of `SALES0_SCRAPER0_STEP_BUDGET_S` and the time left
+  to the caller's deadline, so no other request or instance can step the task while its request is in flight.
+- **Submit answers.** 202 / 200 hand the task out (`claimed`, `claimed_at` = now, 1 page load until scraper0 reports
+  its count). Any other answer to the `timeout_s: 0` submit is a refusal with no job (contract), so the task is never
+  handed out: `claimed_at` stays NULL (it does not count against `SALES0_COMPANY_PAGE_MAX_PER_DAY`) and only page
+  loads scraper0 reports explicitly in `usage` are counted (0 otherwise). 429 `interval` waits `retry_after_s` and
+  sends the same call again at most 5 times; the 6th refusal fails the task "scraper0 kept refusing calls less than
+  20 s apart - gave up after 5 retries; press Research again later". The first `runner_busy` waits 30 s, the second
+  fails the task.
+- **Cool-down.** scraper0's pause, seen at the pre-flight (`pacing.cooldown`) or as a 429 `cooldown`, is stored on the
+  account and fails the task with outcome `refused` (the task outcome sales0's own cool-down uses; the eligibility
+  code is `safety_cooldown`), "scraper0 is pausing <email>'s LinkedIn reads until HH:MM (<kind>)". Later tasks are
+  refused by the cool-down gate before any request.
+- **Logged out.** `runner_session_missing` (pre-flight session not `ok`, a 503 at submit, or a polled job) marks the
+  account `not_connected` and `runner_needs_login` is a `logout` safety stop; both messages name the scraper0 fix
+  ("run `uv run scraper0 agent login linkedin-com` on <email>'s machine"), never the laptop's Connect LinkedIn.
+
+> **Assumed:** the 2 s minimum left before a request and the lease formula above (the spec names only the 20 s step
+> budget); the run driver's lease uses the same 10 s slack.
 
 ### Where the reads are driven
 - **Local mode:** the existing background job thread runs the run, with a scraper0 reader in place of the browser.
@@ -107,8 +139,9 @@ The meaning of every code is the contract's; this table only names the sales0 ou
 | 200 / `succeeded` | build the pass / profile / page result (P3.2 mapping) |
 | 202 / `queued`, `running` | follow the job |
 | 429 `runner_rate_limited` `limit: "interval"` | wait `retry_after_s` (else the `Retry-After` header, else 20 s) and send the same call again; not an error (at most 5 times per call, then a keyword error) |
+| 429 `runner_rate_limited` with a missing or unknown `limit` | **page error** (the keyword / profile ends `error`, counted by the breaker); never waited out as an interval (the contract's `limit` values are stable) |
 | 429 `limit: "page_loads"` / `"daily"`; polled `failed`/`page_budget` | the keyword ends with stop reason `page_budget` (partial posts kept), then the run ends like sales0's own daily page-load cap ("Daily page-load limit reached", run `succeeded`, remaining keywords skipped) |
-| 429 `limit: "cooldown"` (`cooldown_kind`) | the pause is stored on the account (`now + retry_after_s`); run fails "scraper0 is pausing <email>'s LinkedIn reads until HH:MM (<kind>)"; Run now, the scheduler and company-page tasks are refused with `safety_cooldown` until then |
+| 429 `limit: "cooldown"` (`cooldown_kind`) | the pause is stored on the account (`now + retry_after_s`; without `retry_after_s`: `now + safety.retry_after_s`, else `safety.cooldown_until`, else `now +` the `Retry-After` header; with none of them no end is stored and the message says "until later"); run fails "scraper0 is pausing <email>'s LinkedIn reads until HH:MM (<kind>)"; Run now, the scheduler and company-page tasks are refused with `safety_cooldown` until then |
 | 503 / polled `site_rate_limited`, `site_captcha`, `site_checkpoint` | **safety stop** (`rate_limited` / `captcha` / `checkpoint`): partial posts saved and triaged first, the run ends `aborted` with that `abort_reason`, account `needs_attention`, sales0's own cool-down (60 / 15 min) starts; scraper0's `cooldown_until` is stored too (the later of the two applies) |
 | 503 / polled `runner_needs_login` | safety stop `logout` (as above); the message says "run `uv run scraper0 agent login linkedin-com` on <email>'s machine" |
 | 503 / polled `runner_session_missing` | **not logged in**: run fails, account `not_connected`, no cool-down; same login instruction |
@@ -118,11 +151,11 @@ The meaning of every code is the contract's; this table only names the sales0 ou
 | 503 / polled `runner_outdated` | run fails "update the scraper0 checkout on <email>'s machine and restart `scraper0 agent run`" |
 | 404 `runner_not_found` | run fails "no scraper0 runner is paired for <email> in this workspace — run `scraper0 agent pair`, or fix the scraper0 email in Setup" |
 | 404 `action_not_available` | run fails "scraper0 has no locked version of <action> — ask a scraper0 admin to lock it" |
-| 422 `action_failed` (any `reason` other than `cancelled`); polled `failed` with any other code (`site_http_error`, `job_timeout`, `plan_failed`, `off_site_redirect`, `url_blocked`, `result_too_large`, `invalid_result`, unknown) | **page error**: the keyword / profile ends `error` "Page error: <message>" (partial posts kept); counted by the consecutive-error breaker (`SALES0_SCRAPE_MAX_CONSECUTIVE_ERRORS` in a row → safety stop `rate_limited`, as the browser does) |
+| 422 `action_failed` (any `reason` other than `cancelled`); polled `failed` with any other code (`site_http_error`, `job_timeout`, `plan_failed`, `off_site_redirect`, `url_blocked`, `result_too_large`, `invalid_result`, unknown) | **page error**: the keyword / profile ends `error` "Page error: <message>" (partial posts kept; a "Page error:" already at the start of scraper0's message is dropped, so the prefix is never doubled); counted by the consecutive-error breaker (`SALES0_SCRAPE_MAX_CONSECUTIVE_ERRORS` in a row → safety stop `rate_limited`, as the browser does) |
 | 422 `action_failed` `reason: "cancelled"`; polled `cancelled`, or `error_code` `cancelled` whatever the status | **cancelled**: partial posts kept, no error counted; the run ends as an admin Stop ("Stopped by an admin.", `aborted`, no cool-down) |
 | 422 `invalid_input` | a sales0 bug: logged at ERROR with the field name; run fails "sales0 sent scraper0 an input it refused (<message>) — report this" |
 | 401 / 403 (key missing, wrong, revoked or not allowed) | run fails "scraper0 refused SALES0_SCRAPER0_API_KEY" |
-| network error / timeout / 5xx without a scraper0 error code, after retries | run fails "scraper0 at <host> did not answer" (posts already saved kept) |
+| network error / timeout / 5xx without a scraper0 error code, after retries; any other error answer (4xx / 5xx, not 401 / 403) without a scraper0 `error.code` | **scraper0 unreachable** (run-level, never one keyword's page error): run fails "scraper0 at <host> did not answer" ("… (HTTP <status>)" for an answer without a code; posts already saved kept). Exception: a poll of a job in flight (`GET /v1/jobs/{id}`) is retried up to 3 times — the job may still finish on the runner, so the job is kept and polled again after `SALES0_SCRAPER0_POLL_S`; the 3rd poll in a row that scraper0 does not answer ends the run with this message (the count is kept in the run state and reset by any answered poll) |
 | any code not listed | page error (contract: "any code not listed … is a ScrapeError") |
 
 The same table applies to a company-page task, whose outcomes are the existing task outcomes: done / safety stop
@@ -155,6 +188,13 @@ row; not `online` → `runner_offline` row; `sessions.linkedin-com.state` not `o
   loads today" or "… paused until 14:05 (captcha)" or the fix for offline / signed out / not paired. A green check marks
   the account connected; signed out marks it not connected; a pause is stored.
 - Switching back to `This app's browser` uses the stored Chrome profile / cookie again: nothing is erased by a switch.
+- Never stuck on scraper0: a row whose `read_backend` is `scraper0` while scraper0 is not configured (the settings were
+  removed after the switch) still shows the not-configured note plus **Switch back to this app's browser** (posts the
+  same Reads-through route with `browser`; the server never needs scraper0 config to switch to the browser). Switching
+  TO scraper0 stays unavailable then (no Reads-through select; a hand-made POST is refused `scraper0_not_configured`
+  409).
+- `POST /setup/linkedin/cookie` naming a scraper0 account's `account_id` is refused `account_reads_through_scraper0`
+  409 before anything is stored (no cookie written, no check started).
 - Runs page, hosted, while a scraper0 run is active: "Reading through scraper0 for <email>. This page keeps the run
   going while it is open." and the step poller. The API key is never shown anywhere.
 

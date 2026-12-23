@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import TYPE_CHECKING, Literal
 
 from sqlalchemy.orm import Session
 
 from sales0.clock import utcnow
 from sales0.config import get_settings
+from sales0.errors import DomainError
 from sales0.logging import get_logger
 from sales0.services import linkedin_accounts
 
@@ -30,6 +31,10 @@ StatusState = Literal["ok", "offline", "signed_out", "not_paired", "paused", "un
 NOT_CONFIGURED_LINE = "scraper0 not configured (SALES0_SCRAPER0_BASE_URL, SALES0_SCRAPER0_API_KEY)"
 NO_EMAIL_LINE = "Set the scraper0 email for this account in Setup first (its owner has no email)."
 LOGIN_COMMAND = "uv run scraper0 agent login linkedin-com"
+NOT_SCRAPER0_MESSAGE = (
+    "That account reads LinkedIn with this app's browser - switch Reads through to scraper0 first."
+)
+DISABLED_MESSAGE = "That LinkedIn account is disabled - enable it first."
 
 
 @dataclass(frozen=True)
@@ -42,10 +47,10 @@ class Scraper0Status:
     paused_until: datetime | None = None
 
 
-def _clock(until: datetime, now: datetime) -> str:
+def _clock(until: datetime, now: datetime, tz: tzinfo | str | None = None) -> str:
     from sales0.services import runs as runs_service
 
-    return runs_service.cooldown_clock(until, now)
+    return runs_service.cooldown_clock(until, now, tz)  # type: ignore[arg-type]
 
 
 def _runner_label(runner: RunnerInfo) -> str:
@@ -70,14 +75,24 @@ def _status(state: StatusState, line: str, runner: RunnerInfo | None = None, pau
     )
 
 
-def _word(runner: RunnerInfo, email: str, now: datetime) -> Scraper0Status:
-    """The state and line of one found runner (no side effects)."""
+def not_paired_line(who: str) -> str:
+    """The line of an email with no paired runner. ``who`` = the email, or "this account's email" (CLI: no email)."""
+    return (
+        f"No scraper0 runner is paired for {who} in this workspace - run `scraper0 agent pair`, "
+        "or fix the scraper0 email in Setup"
+    )
+
+
+def word_runner(runner: RunnerInfo, machine: str, now: datetime, *, tz: tzinfo | str | None = None) -> Scraper0Status:
+    """The state and line of one found runner (no side effects). Shared by Setup's Check scraper0 and the
+    ``scraper0-check`` CLI. ``machine`` names where the fix is run: "<email>'s machine" (Setup) or "that machine"
+    (the CLI, which never prints the email)."""
     label = _runner_label(runner)
     if runner.status != "online":
-        return _status("offline", f"{label} offline - start `scraper0 agent run` on {email}'s machine", runner)
+        return _status("offline", f"{label} offline - start `scraper0 agent run` on {machine}", runner)
     if runner.session_state != "ok":
         return _status(
-            "signed_out", f"{label} online · LinkedIn signed out - run `{LOGIN_COMMAND}` on {email}'s machine", runner
+            "signed_out", f"{label} online · LinkedIn signed out - run `{LOGIN_COMMAND}` on {machine}", runner
         )
     parts = [f"{label} online", "LinkedIn signed in"]
     loads = _loads(runner)
@@ -86,13 +101,30 @@ def _word(runner: RunnerInfo, email: str, now: datetime) -> Scraper0Status:
     until = runner.cooldown_until
     if until is not None and until > now:
         kind = f" ({runner.cooldown_kind})" if runner.cooldown_kind else ""
-        parts.append(f"paused until {_clock(until, now)}{kind}")
+        parts.append(f"paused until {_clock(until, now, tz)}{kind}")
         return _status("paused", " · ".join(parts), runner, paused_until=until)
     return _status("ok", " · ".join(parts), runner)
 
 
+def _word(runner: RunnerInfo, email: str, now: datetime) -> Scraper0Status:
+    return word_runner(runner, f"{email}'s machine", now)
+
+
+def _refuse_unless_scraper0(db: Session, account_id: int) -> None:
+    """Check scraper0 is for an enabled account that reads through scraper0 (409 otherwise; nothing is sent)."""
+    row = linkedin_accounts.get_account(db, account_id)  # 404 for an unknown account
+    if row.disabled:
+        raise DomainError("account_disabled", DISABLED_MESSAGE, 409)
+    if linkedin_accounts.read_backend_of(db, account_id) != "scraper0":
+        raise DomainError("account_reads_through_browser", NOT_SCRAPER0_MESSAGE, 409)
+
+
 def check(db: Session, account_id: int, *, client: Scraper0Client | None = None, now: datetime | None = None) -> Scraper0Status:
-    """One ``GET /v1/runners`` for the account's scraper0 email; stores what it learns (see the module docstring)."""
+    """One ``GET /v1/runners`` for the account's scraper0 email; stores what it learns (see the module docstring).
+
+    Raises ``DomainError``: ``not_found`` (404), ``account_disabled`` (409, a disabled account) and
+    ``account_reads_through_browser`` (409, the account does not read through scraper0); nothing is sent then.
+    scraper0 not configured is the ``not_configured`` status (checked first: the Setup row shows it for any account)."""
     from sales0.scraper.scraper0_client import Scraper0Error
 
     linkedin_accounts.get_account(db, account_id)  # 404 for an unknown account
@@ -100,6 +132,7 @@ def check(db: Session, account_id: int, *, client: Scraper0Client | None = None,
     now = now or utcnow()
     if client is None and not settings.scraper0_configured:
         return _status("not_configured", NOT_CONFIGURED_LINE)
+    _refuse_unless_scraper0(db, account_id)
     email = linkedin_accounts.scraper0_run_as(db, account_id)
     if not email:
         return _status("no_email", NO_EMAIL_LINE)
@@ -117,11 +150,7 @@ def check(db: Session, account_id: int, *, client: Scraper0Client | None = None,
         if owned:
             client.close()
     if runner is None:
-        status = _status(
-            "not_paired",
-            f"No scraper0 runner is paired for {email} in this workspace - run `scraper0 agent pair`, "
-            "or fix the scraper0 email in Setup",
-        )
+        status = _status("not_paired", not_paired_line(email))
         log.info("scraper0_check", linkedin_account_id=account_id, state=status.state)
         return status
     status = _word(runner, email, now)
@@ -140,4 +169,7 @@ def check(db: Session, account_id: int, *, client: Scraper0Client | None = None,
     return status
 
 
-__all__ = ["NOT_CONFIGURED_LINE", "Scraper0Status", "check"]
+__all__ = [
+    "DISABLED_MESSAGE", "NOT_CONFIGURED_LINE", "NOT_SCRAPER0_MESSAGE", "Scraper0Status", "check", "not_paired_line",
+    "word_runner",
+]

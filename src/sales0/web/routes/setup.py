@@ -16,6 +16,7 @@ from sales0.services import keywords as keywords_service
 from sales0.services import linkedin_accounts as accounts_service
 from sales0.services import offerings as offerings_service
 from sales0.services import session as session_service
+from sales0.services.linkedin_accounts import LinkedInAccountView
 from sales0.services.views import OfferingInput, OfferingView, SessionStatusView
 from sales0.web import cookies
 from sales0.web.acting import clear_flash, get_acting_member_optional, pop_flash, require_admin
@@ -85,8 +86,15 @@ def _html(*parts: str, headers: dict[str, str] | None = None) -> HTMLResponse:
     return HTMLResponse("".join(parts), headers=headers)
 
 
-def _linkedin_card(request: Request, session: SessionStatusView, *, changed: bool) -> HTMLResponse:
-    html = render_html(request, "setup/_linkedin_card.html", {"session": session})
+def _default_scraper0(db: Session) -> LinkedInAccountView | None:
+    """SMA-187 P4: the default account's view when it reads through scraper0 (the connection card then renders no
+    Connect / Re-check: "Check scraper0" on its accounts row replaces them), else None."""
+    view = accounts_service.account_view(db, accounts_service.default_account_id(db))
+    return view if view.read_backend == "scraper0" else None
+
+
+def _linkedin_card(request: Request, db: Session, session: SessionStatusView, *, changed: bool) -> HTMLResponse:
+    html = render_html(request, "setup/_linkedin_card.html", {"session": session, "default_scraper0": _default_scraper0(db)})
     return _html(html, headers={"HX-Trigger": "session-changed"} if changed else None)
 
 
@@ -169,6 +177,7 @@ def setup_page(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
         "setup/page.html",
         {
             "session": session,
+            "default_scraper0": _default_scraper0(db),
             "worker": hosted_worker(db),
             "public_url": get_settings().public_url,
             **_accounts_ctx(db),
@@ -458,7 +467,7 @@ def connect_linkedin(request: Request, db: Session = Depends(get_db)) -> Respons
     session = session_service.start_connect(db)
     if not is_htmx(request):
         return redirect("/setup")
-    return _linkedin_card(request, session, changed=True)
+    return _linkedin_card(request, db, session, changed=True)
 
 
 @router.post("/setup/linkedin/connect/cancel", response_model=None, dependencies=[Depends(require_admin)])
@@ -466,7 +475,7 @@ def cancel_connect(request: Request, db: Session = Depends(get_db)) -> Response:
     get_runner().cancel_connect()
     if not is_htmx(request):
         return redirect("/setup")
-    return _linkedin_card(request, session_service.session_status(db), changed=True)
+    return _linkedin_card(request, db, session_service.session_status(db), changed=True)
 
 
 @router.post("/setup/linkedin/check", response_model=None, dependencies=[Depends(require_admin)])
@@ -474,7 +483,7 @@ def check_linkedin(request: Request, db: Session = Depends(get_db)) -> Response:
     session = session_service.start_check(db)
     if not is_htmx(request):
         return redirect("/setup")
-    return _linkedin_card(request, session, changed=True)
+    return _linkedin_card(request, db, session, changed=True)
 
 
 @router.get("/setup/worker", response_class=HTMLResponse)
@@ -492,7 +501,7 @@ def worker_card(request: Request, db: Session = Depends(get_db)) -> HTMLResponse
 @router.get("/setup/linkedin/status", response_class=HTMLResponse)
 def linkedin_status(request: Request, prev: str = "", db: Session = Depends(get_db)) -> HTMLResponse:
     session = session_service.session_status(db)
-    return _linkedin_card(request, session, changed=bool(prev) and prev != _status_key(session))
+    return _linkedin_card(request, db, session, changed=bool(prev) and prev != _status_key(session))
 
 
 # ---------------------------------------------------------------------- LinkedIn accounts
@@ -562,6 +571,8 @@ def paste_linkedin_cookie(
 ) -> Response:
     """Store a pasted li_at (encrypted) on a db-backend account, then validate it with one feed load."""
     target = int(account_id) if account_id.strip().isdigit() else None
+    if target is not None:  # a scraper0 account's login lives on its runner: refuse before anything is stored
+        session_service.refuse_scraper0_account(db, accounts_service.get_account(db, target))
     account = accounts_service.paste_cookie(db, cookie, label=label or None, account_id=target, owner_member_id=admin.id if admin else None)
     db.commit()  # the check job reads the row from its own session
     try:

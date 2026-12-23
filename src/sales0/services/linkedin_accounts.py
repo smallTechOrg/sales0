@@ -253,8 +253,21 @@ def set_read_backend(
 ) -> LinkedInAccountView:
     """Switch which backend reads LinkedIn for one account (admin action; the caller checks the role).
 
-    Never erases the browser's ``session_state`` / ``profile_dirname``: switching back uses them again. ``run_as``
-    is stored only when given (blank clears the explicit email; the owner's email is then used).
+    ``read_backend`` is ``browser`` | ``scraper0`` (trimmed, case-insensitive). ``run_as`` is the person's scraper0
+    email (trimmed, lower-cased):
+
+    - choosing ``scraper0`` always stores it: an email sets the explicit one, blank clears it so the active owner's
+      email is used (``scraper0_run_as``);
+    - choosing ``browser`` keeps the stored email unless a new one is given (switching back to scraper0 later
+      reuses it).
+
+    A changed backend is written to ``status_history`` (field ``read_backend``). Never erases the browser's
+    ``session_state`` / ``profile_dirname``: switching back to ``browser`` uses them again. Never calls scraper0.
+
+    Raises ``DomainError``: ``not_found`` (404, no such account), ``read_backend_invalid`` (400),
+    ``field_invalid`` (400, a malformed email), ``scraper0_not_configured`` (409, scraper0 chosen without
+    ``SALES0_SCRAPER0_BASE_URL`` + ``SALES0_SCRAPER0_API_KEY``), ``scraper0_email_missing`` (409, scraper0 chosen
+    with no email and no owner email). Nothing is written when it raises.
     """
     choice = (read_backend or "").strip().lower()
     if choice not in LINKEDIN_READ_BACKENDS:
@@ -267,7 +280,7 @@ def set_read_backend(
             raise DomainError("scraper0_not_configured", SCRAPER0_NOT_CONFIGURED, 409)
         owner_email = _owner_emails(db, [row]).get(row.owner_member_id) if row.owner_member_id is not None else None
         if clean is None and owner_email is None:
-            raise DomainError("scraper0_email_missing", SCRAPER0_EMAIL_MISSING, 400)
+            raise DomainError("scraper0_email_missing", SCRAPER0_EMAIL_MISSING, 409)
     now = now_or(now)
     if row.read_backend != choice:
         record_history(db, HISTORY_ENTITY, row.id, "read_backend", row.read_backend, choice, now=now)

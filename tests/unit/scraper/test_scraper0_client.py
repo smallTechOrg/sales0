@@ -18,6 +18,7 @@ from sales0.scraper.scraper0_client import (
     NOT_CONFIGURED_MESSAGE,
     Scraper0Client,
     Scraper0Error,
+    display_host,
     retry_after_seconds,
     runner_from_json,
 )
@@ -318,6 +319,26 @@ def test_from_settings_uses_the_settings_and_transport() -> None:
     assert fake.requests[0].key_ok
 
 
+def test_read_backends_factory_builds_the_client_on_the_given_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    from pydantic import SecretStr
+
+    from sales0.services import read_backend
+
+    fake = FakeScraper0().runners(FakeScraper0.runner())
+    monkeypatch.setattr(read_backend, "_transport", fake.transport)
+    s = SimpleNamespace(scraper0_base_url="http://127.0.0.1:5999/", scraper0_api_key=SecretStr(SENTINEL_KEY),
+                        scraper0_timeout_s=7, scraper0_connect_timeout_s=2, scraper0_max_retries=0)
+    clock = Clock()
+    with read_backend.scraper0_client(s, clock=clock) as client:  # type: ignore[arg-type]
+        assert client.clock is clock and client.host == "127.0.0.1:5999"
+        assert len(client.runners()) == 1  # through the test seam's transport
+    with read_backend.scraper0_client(s) as client:  # type: ignore[arg-type]
+        assert client.clock is time.monotonic  # the default
+    assert SENTINEL_KEY not in repr(client)
+
+
 def test_the_key_appears_in_no_log_line_repr_or_error() -> None:
     fake = FakeScraper0().runners(FakeScraper0.runner())
     fake.on_submit("search_posts", FakeScraper0.v2_error(503, "site_captcha", "captcha"))
@@ -354,3 +375,88 @@ def test_the_fake_scraper0_fixture_configures_settings_and_never_waits(fake_scra
         assert client.find_runner(RUN_AS) is not None
     assert len(fake_scraper0.backoff_sleeps) == 1  # the module-level SLEEP was replaced: nothing really slept
     assert all(r.key_ok for r in fake_scraper0.requests)
+
+
+# ------------------------------------------------------------------ slice D review: time limit on cancel, one clock, no email in a repr
+
+
+def test_cancel_takes_the_time_limit_like_every_other_call() -> None:
+    seen: list[httpx.Request] = []
+    clock = Clock()
+    fake = FakeScraper0(on_request=seen.append)
+    with _client(fake, clock, timeout_s=15) as client:
+        client.cancel("job_9", deadline=clock.t + 3)
+    assert seen[0].extensions["timeout"]["read"] == 3  # the request timeout is cut to what is left
+    assert fake.cancels == ["job_9"]
+
+
+def test_a_cancel_past_its_deadline_sends_nothing_and_never_raises() -> None:
+    clock = Clock()
+    fake = FakeScraper0()
+    with capture_logs() as logs, _client(fake, clock) as client:
+        client.cancel("job_9", deadline=clock.t - 1)
+    assert fake.requests == []
+    assert any(e["event"] == "scraper0_cancel_failed" for e in logs)
+
+
+def test_cancel_retries_a_connect_failure_but_stops_at_the_deadline() -> None:
+    clock = Clock()
+    fake = FakeScraper0()
+    fake.fail_next(*([httpx.ConnectError] * 10))
+    with _client(fake, clock, max_retries=10) as client:
+        client.cancel("job_9", deadline=clock.t + 4)
+    assert 1 <= len(fake.requests) <= 3  # backoff 1, 2, ... never sleeps past the 4 s left
+    assert clock.t <= 1004
+
+
+def test_from_settings_builds_the_client_on_the_given_clock() -> None:
+    from pydantic import SecretStr
+
+    clock = Clock()
+    s = SimpleNamespace(scraper0_base_url="http://127.0.0.1:5999", scraper0_api_key=SecretStr(SENTINEL_KEY))
+    with Scraper0Client.from_settings(s, transport=FakeScraper0().transport, clock=clock) as client:  # type: ignore[arg-type]
+        assert client.clock is clock
+    with Scraper0Client.from_settings(s, transport=FakeScraper0().transport) as client:  # type: ignore[arg-type]
+        import time
+
+        assert client.clock is time.monotonic
+
+
+def test_the_run_as_email_is_in_no_repr() -> None:
+    from sales0.scraper.scraper0_client import Scraper0Target
+
+    target = Scraper0Target(account_id=3, run_as=RUN_AS)
+    assert RUN_AS not in repr(target) and "3" in repr(target)
+    assert target.run_as == RUN_AS and target == Scraper0Target(3, RUN_AS)
+    runner = runner_from_json(FakeScraper0.runner(email=RUN_AS))
+    assert runner is not None and runner.email == RUN_AS
+    assert RUN_AS not in repr(runner)
+
+
+# ------------------------------------------------------------------ display host (no userinfo in people-facing text)
+
+
+@pytest.mark.parametrize(("url", "host"), [
+    ("http://u:p@h:5001", "h:5001"),
+    ("http://u:p@h:5001/base/?k=v", "h:5001"),
+    ("https://user@scraper0.example.test", "scraper0.example.test"),
+    ("http://127.0.0.1:5999/", "127.0.0.1:5999"),
+    ("http://u:p@[::1]:5001", "[::1]:5001"),
+    ("http://[2001:db8::1]", "[2001:db8::1]"),
+    ("http://u:p@h:notaport", "h:notaport"),
+    ("", ""),
+])
+def test_display_host_is_host_and_port_only_never_the_userinfo(url: str, host: str) -> None:
+    assert display_host(url) == host
+    assert "u:p" not in display_host(url) and "@" not in display_host(url)
+
+
+def test_an_unreachable_message_never_carries_the_base_urls_userinfo() -> None:
+    fake = FakeScraper0().runners(FakeScraper0.runner())
+    fake.fail_next(*([httpx.ConnectError] * 2))
+    client = Scraper0Client("http://u:p@h:5001", SENTINEL_KEY, transport=fake.transport, max_retries=1,
+                            sleep=lambda s: None)
+    with client, pytest.raises(Scraper0Error) as exc:
+        client.runners()
+    assert client.host == "h:5001"
+    assert exc.value.message == "scraper0 at h:5001 did not answer" and "u:p" not in str(exc.value)

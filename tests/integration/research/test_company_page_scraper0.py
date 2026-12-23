@@ -117,7 +117,13 @@ def test_research_reads_the_company_page_through_scraper0_and_stores_its_text(fa
 
 
 @pytest.mark.parametrize("mode", ["local"], indirect=True)  # the hosted page needs the Zer0 sign-in (covered by F's web tests)
-def test_the_research_button_on_the_prospect_page_submits_and_the_page_follows_the_job(fake: FakeScraper0, web: TestClient) -> None:
+def test_the_research_button_on_the_prospect_page_submits_and_the_page_follows_the_job(
+    fake: FakeScraper0, web: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # This test moves ``scraper0_next_poll_at`` by hand: a long poll interval means no view polls on its own clock
+    # (the default few seconds could pass on a slow machine and add a poll).
+    monkeypatch.setenv("SALES0_SCRAPER0_POLL_S", "60")
+    reset_settings()
     job = fake.queue_job("company_page_text", fake.running(), fake.succeeded(fake.company_text(url=LI)))
     pid = make_prospect(website=None)
     resp = web.post(f"/pipeline/prospects/{pid}/research", headers=HX)
@@ -414,12 +420,41 @@ def test_every_scraper0_request_of_a_step_carries_the_step_deadline(fake: FakeSc
     before = time.monotonic()
     tid, _ = queue(make_prospect(website=None), t0)  # default deadline: now + SALES0_SCRAPER0_STEP_BUDGET_S
     with session_scope() as db:
-        assert linkedin_page.advance_scraper0_task(db, tid, now=t0 + timedelta(seconds=2), deadline=before + 3.5) == "polled"
+        # taken right before the call (MIN_REQUEST_S is 2 s: a deadline taken earlier could already be too close)
+        deadline = time.monotonic() + 3.5
+        assert linkedin_page.advance_scraper0_task(db, tid, now=t0 + timedelta(seconds=2), deadline=deadline) == "polled"
     budget = get_settings().scraper0_step_budget_s
     assert [n for n, _ in seen] == ["find_runner", "submit", "job"]
     assert all(d is not None for _, d in seen)
     assert before + budget - 1 <= seen[0][1] <= time.monotonic() + budget and seen[1][1] == seen[0][1]
-    assert seen[2][1] == before + 3.5
+    assert seen[2][1] == deadline
+
+
+def test_the_deadline_is_read_on_the_passed_clients_clock(fake: FakeScraper0) -> None:
+    class Clock:  # a clock far from time.monotonic: a deadline on it means nothing on the process clock
+        t = 1_000_000.0
+
+        def __call__(self) -> float:
+            return self.t
+
+    clock = Clock()
+    client = fake.client(clock=clock)
+    fake.queue_job("company_page_text", fake.running())
+    t0 = utcnow()
+    with session_scope() as db:
+        task_row = WorkerTask(kind="company_page", status="queued", read_backend="scraper0", target_url=LI,
+                              linkedin_account_id=linkedin_accounts.default_account_id(db), created_at=t0)
+        db.add(task_row)
+        db.flush()
+        tid = task_row.id
+    with session_scope() as db:  # 1 s left on the client's clock: too little for a request
+        assert linkedin_page.advance_scraper0_task(db, tid, now=t0, client=client, deadline=clock.t + 1) == "waiting"
+    assert fake.requests == [] and task(tid).status == "queued"
+    with session_scope() as db:  # 10 s left on the client's clock: the pre-flight and the submit go
+        assert linkedin_page.advance_scraper0_task(db, tid, now=t0 + timedelta(seconds=60), client=client,
+                                                   deadline=clock.t + 10) == "submitted"
+    assert fake.submitted_actions == ["company_page_text"] and task(tid).status == "claimed"
+    client.close()
 
 
 def test_a_passed_deadline_sends_no_request_and_keeps_a_claimed_task(fake: FakeScraper0) -> None:
@@ -471,6 +506,7 @@ def test_the_interval_refusal_is_retried_at_most_five_times_then_fails_unclaimed
         assert linkedin_page.advance_scraper0_task(db, tid, now=at + timedelta(seconds=21)) == "failed"
     row = task(tid)
     assert len(fake.submits) == 6 and (row.status, row.outcome, row.claimed_at, row.page_loads) == ("failed", "open_failed", None, 0)
+    assert "less than 20 s apart" in row.error and "gave up after 5 retries" in row.error
     with session_scope() as db:
         assert linkedin_page.tasks_today(db, row.linkedin_account_id) == (0, 0)
 
@@ -548,3 +584,183 @@ def test_scraper0s_daily_page_load_cap_at_the_pre_flight_fails_the_task_before_a
     assert (row.status, row.outcome, row.claimed_at, row.page_loads) == ("failed", "open_failed", None, 0)
     assert "daily page-load limit" in row.error and EMAIL in row.error and fake.submitted_actions == []
     assert account().status != "needs_attention"
+
+
+# ---------------------------------------------------------------------------------------------- audit round 2 (Slice E)
+def test_two_company_page_submits_of_one_account_never_overlap_even_mid_request(fake: FakeScraper0) -> None:
+    """The slot is taken in the database before the submit: a second instance stepping ANOTHER queued task of the
+    same account while the first submit's request is in flight waits and sends nothing."""
+    t0 = utcnow()
+    with session_scope() as db:  # a run blocks both tasks at queue time, so both are still queued
+        run = ScrapeRun(trigger="manual", mode="live", status="running", started_at=t0, heartbeat_at=t0)
+        db.add(run)
+        db.flush()
+        rid = run.id
+    fake.queue_job("company_page_text", fake.running())
+    first, _ = queue(make_prospect(website=None), t0)
+    second, _ = queue(make_prospect(name="Ravi Shah", company="Borealis Freight", website=None), t0)
+    assert task(first).status == task(second).status == "queued" and fake.requests == []
+    with session_scope() as db:
+        db.get(ScrapeRun, rid).status = "succeeded"
+        account_id = linkedin_accounts.default_account_id(db)
+    racing: list[str] = []
+    in_flight: list[bool] = []
+
+    def during_request(request: httpx.Request) -> None:
+        if request.method == "POST":  # the first task's submit is on the wire
+            with session_scope() as other:
+                in_flight.append(linkedin_page.scraper0_call_in_flight(other, account_id, t0 + timedelta(seconds=2)))
+                racing.append(linkedin_page.advance_scraper0_task(other, second, now=t0 + timedelta(seconds=2)))
+
+    fake.on_request = during_request
+    with session_scope() as db:
+        assert linkedin_page.advance_scraper0_task(db, first, now=t0 + timedelta(seconds=2)) == "submitted"
+    fake.on_request = None
+    assert racing == ["waiting"] and in_flight == [True] and fake.submitted_actions == ["company_page_text"]
+    row = task(second)
+    assert (row.status, row.claimed_at, row.worker_name) == ("queued", None, None)  # the slot was never taken
+    with session_scope() as db:
+        assert linkedin_page.scraper0_call_in_flight(db, account_id, t0 + timedelta(seconds=3))  # first is claimed
+
+
+def test_a_crashed_submit_frees_the_accounts_slot_when_its_lease_ends(fake: FakeScraper0) -> None:
+    t0 = utcnow()
+    fake.queue_job("company_page_text", fake.running())
+    with session_scope() as db:
+        account_id = linkedin_accounts.default_account_id(db)
+        ghost = WorkerTask(kind="company_page", status="queued", read_backend="scraper0", linkedin_account_id=account_id,
+                           target_url=LI, worker_name=linkedin_page.SUBMITTING, created_at=t0,
+                           scraper0_next_poll_at=t0 + timedelta(seconds=30))  # a step died holding the slot
+        db.add(ghost)
+        db.flush()
+        gid = ghost.id
+    tid, note = queue(make_prospect(website=None), t0)
+    assert task(tid).status == "queued" and "waits for the current read" in note and fake.requests == []
+    with session_scope() as db:
+        assert linkedin_page.scraper0_call_in_flight(db, account_id, t0 + timedelta(seconds=29))
+        assert not linkedin_page.scraper0_call_in_flight(db, account_id, t0 + timedelta(seconds=31))
+        db.get(WorkerTask, gid).status = "cancelled"  # keep the ghost out of the later steps
+    with session_scope() as db:
+        assert linkedin_page.advance_scraper0_task(db, tid, now=t0 + timedelta(seconds=31)) == "submitted"
+
+
+def test_the_lease_covers_a_longer_step_deadline_than_the_budget(fake: FakeScraper0) -> None:
+    t0 = utcnow()
+    fake.queue_job("company_page_text", fake.running())
+    tid, _ = queue(make_prospect(website=None), t0)
+    step_at = t0 + timedelta(seconds=2)
+    leased: list[datetime] = []
+    fake.on_request = lambda request: leased.append(ensure_utc(task(tid).scraper0_next_poll_at))
+    with session_scope() as db:
+        assert linkedin_page.advance_scraper0_task(db, tid, now=step_at, deadline=time.monotonic() + 60) == "polled"
+    fake.on_request = None
+    assert leased and leased[0] >= step_at + timedelta(seconds=60 + linkedin_page.LEASE_SLACK_S - 1)
+
+
+def test_a_queued_step_with_too_little_time_left_sends_nothing_and_stays_queued(fake: FakeScraper0) -> None:
+    t0 = utcnow()
+    with session_scope() as db:
+        run = ScrapeRun(trigger="manual", mode="live", status="running", started_at=t0, heartbeat_at=t0)
+        db.add(run)
+        db.flush()
+        rid = run.id
+    tid, _ = queue(make_prospect(website=None), t0)
+    with session_scope() as db:
+        db.get(ScrapeRun, rid).status = "succeeded"
+    with session_scope() as db:
+        assert linkedin_page.advance_scraper0_task(db, tid, now=t0 + timedelta(seconds=2), deadline=time.monotonic() + 0.5) == "waiting"
+    row = task(tid)
+    assert (row.status, row.claimed_at, row.worker_name) == ("queued", None, None) and fake.requests == []
+
+
+def test_a_pre_flight_that_uses_the_steps_time_leaves_the_submit_to_the_next_step(fake: FakeScraper0, monkeypatch: pytest.MonkeyPatch) -> None:
+    t0 = utcnow()
+    job = fake.queue_job("company_page_text", fake.succeeded(fake.company_text(url=LI)))
+    with session_scope() as db:
+        run = ScrapeRun(trigger="manual", mode="live", status="running", started_at=t0, heartbeat_at=t0)
+        db.add(run)
+        db.flush()
+        rid = run.id
+    tid, _ = queue(make_prospect(website=None), t0)
+    with session_scope() as db:
+        db.get(ScrapeRun, rid).status = "succeeded"
+    left = iter([15.0, 1.0])  # before the slot: plenty; after the pre-flight: under MIN_REQUEST_S
+    monkeypatch.setattr(linkedin_page, "_left", lambda deadline, client: next(left, 15.0))
+    with session_scope() as db:
+        assert linkedin_page.advance_scraper0_task(db, tid, now=t0 + timedelta(seconds=2)) == "waiting"
+    assert [(r.method, r.path) for r in fake.requests] == [("GET", "/v1/runners")]
+    assert (task(tid).status, task(tid).worker_name, task(tid).claimed_at) == ("queued", None, None)
+    with session_scope() as db:
+        assert linkedin_page.advance_scraper0_task(db, tid, now=t0 + timedelta(seconds=8)) == "submitted"
+    assert fake.submitted_actions == ["company_page_text"] and task(tid).scraper0_job_id == job
+
+
+@pytest.mark.parametrize(("code", "outcome", "status"), [
+    ("runner_session_missing", "session_missing", "not_connected"),
+    ("runner_needs_login", "safety_stop", "needs_attention"),
+])
+def test_logged_out_at_submit_uses_the_scraper0_login_wording_and_claims_nothing(fake: FakeScraper0, code: str, outcome: str,
+                                                                                 status: str) -> None:
+    fake.on_submit("company_page_text", fake.v2_error(503, code, safety={"kind": "logout", "url": LI} if code == "runner_needs_login" else None))
+    tid, note = queue(make_prospect(website=None), utcnow())
+    row = task(tid)
+    fix = f"run `uv run scraper0 agent login linkedin-com` on {EMAIL}'s machine"
+    assert (row.status, row.outcome, row.claimed_at, row.page_loads) == ("failed", outcome, None, 0) and fix in row.error
+    acc = account()
+    assert acc.status == status and fix in (acc.last_error or "")
+    for text in (row.error, acc.last_error or "", note):
+        assert "Connect" not in text and "laptop" not in text
+    with session_scope() as db:
+        assert linkedin_page.tasks_today(db, row.linkedin_account_id)[0] == 0
+
+
+@pytest.mark.parametrize("outcome", ["session_missing", "safety_stop"])
+def test_a_scraper0_logout_report_without_a_message_still_names_the_scraper0_login(fake: FakeScraper0, outcome: str) -> None:
+    from sales0.worker import protocol as p
+
+    fake.queue_job("company_page_text", fake.running())
+    tid, _ = queue(make_prospect(website=None), utcnow())
+    with session_scope() as db:
+        row = db.get(WorkerTask, tid)
+        linkedin_page._apply_result(db, row, p.TaskResultRequest(outcome=outcome, kind="logout"), utcnow(), page_loads=1)
+    acc = account()
+    assert "scraper0 agent login linkedin-com" in (acc.last_error or "") and EMAIL in (acc.last_error or "")
+    assert "laptop" not in (acc.last_error or "") and "Connect" not in (acc.last_error or "")
+
+
+def test_an_error_answer_without_a_scraper0_code_names_scraper0s_host(fake: FakeScraper0) -> None:
+    """A bare 4xx answering the submit (a proxy page, no scraper0 code): "scraper0 at <host> did not answer"."""
+    from tests.support.fake_scraper0 import Answer
+
+    fake.on_submit("company_page_text", Answer(404, {"detail": "not here"}))
+    tid, _ = queue(make_prospect(website=None), utcnow())
+    row = task(tid)
+    assert (row.status, row.outcome, row.page_loads) == ("failed", "open_failed", 0)
+    assert "scraper0 at 127.0.0.1:5999 did not answer" in row.error
+
+
+def test_an_invalid_input_refusal_logs_only_the_field_never_scraper0s_message(fake: FakeScraper0) -> None:
+    """scraper0's ``invalid_input`` message may quote the input (the run_as email): the log names the field only."""
+    fake.on_submit("company_page_text", fake.v2_error(422, "invalid_input", f"run_as: {EMAIL} is not a runner of this key"))
+    with capture_logs() as logs:
+        tid, _ = queue(make_prospect(website=None), utcnow())
+    row = task(tid)
+    assert (row.status, row.outcome, row.claimed_at, row.page_loads) == ("failed", "open_failed", None, 0)
+    lines = [e for e in logs if e.get("event") == "scraper0_invalid_input"]
+    assert lines and all(e.get("field") == "run_as" and "message" not in e for e in lines)
+    assert EMAIL not in repr(logs) and "is not a runner" not in repr(logs)
+
+
+def test_scraper0_wording_names_the_host_without_the_base_urls_userinfo(fake: FakeScraper0,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Settings already refuse a base URL with userinfo; the wording never relies on that (defence in depth)."""
+    from types import SimpleNamespace
+
+    from sales0.scraper import scraper0_adapt as adapt
+
+    real = get_settings()
+    stub = SimpleNamespace(scraper0_base_url="http://u:p@h:5001", tz=real.tz)
+    monkeypatch.setattr(linkedin_page, "get_settings", lambda: stub)
+    reaction = adapt.Reaction(kind="unavailable", code=adapt.UNREACHABLE_CODE, message="")
+    text = linkedin_page._wording(reaction, EMAIL)
+    assert text == "scraper0 at h:5001 did not answer" and "u:p" not in text

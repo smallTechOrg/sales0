@@ -67,6 +67,8 @@ from sales0.scraper.errors import (
     AccountSafetyStop,
     BackendUnavailable,
     BrowserClosed,
+    ADMIN_STOP_MESSAGE,
+    CancelledRead,
     RunnerLost,
     ScrapeError,
     SessionMissing,
@@ -228,7 +230,7 @@ class _Run:
             result = searcher.scan(row.keyword_text, max_posts)
         except AccountSafetyStop as stop:
             self.note_page_loads(searcher, None)
-            self.ingest_partial(row, stop)
+            self.ingest_partial(row, stop, searcher=searcher, index=index, total=total)
             row.status = "error"
             row.duration_ms = int((time.monotonic() - started) * 1000)
             # The keyword that tripped LinkedIn counts as "just run": the next run plans it
@@ -241,9 +243,19 @@ class _Run:
             self.note_page_loads(searcher, None)
             self.db.commit()
             raise
+        except CancelledRead as exc:
+            # scraper0 "cancelled" (an admin Stop): the posts read so far are kept, no error is counted; the run
+            # ends as an admin Stop in _execute (aborted, "Stopped by an admin.", no cool-down).
+            self.note_page_loads(searcher, None)
+            self.ingest_partial(row, exc, searcher=searcher, index=index, total=total)
+            row.status = "skipped"
+            row.error_message = clip(str(exc), 300)
+            row.duration_ms = int((time.monotonic() - started) * 1000)
+            self.db.commit()
+            raise
         except ScrapeError as exc:
             self.note_page_loads(searcher, None)
-            self.ingest_partial(row, exc)
+            self.ingest_partial(row, exc, searcher=searcher, index=index, total=total)
             row.status = "error"
             row.errors += 1
             row.error_message = clip(str(exc) if isinstance(exc, RunnerLost) else f"Page error: {exc}", 300)
@@ -275,16 +287,27 @@ class _Run:
 
         self.finish_keyword(row, result, keyword_id, started)
 
-    def ingest_partial(self, row: ScrapeRunKeyword, exc: BaseException) -> None:
+    def ingest_partial(
+        self, row: ScrapeRunKeyword, exc: BaseException, *, searcher: Any = None, index: int = 1, total: int = 1
+    ) -> None:
         """scraper0: the posts a stopped / failed pass had read are saved and triaged before the stop is handled
-        (no LinkedIn request). The browser never sets ``partial``, so this is a no-op there."""
+        (no LinkedIn request). The browser never sets ``partial``, so this is a no-op there.
+
+        With ``searcher`` the partial posts also get their permalinks (``capture_links``: scraper0 already copied
+        them, so no scraper0 call and no page load), unless AI triage stopped. A safety stop raised while copying
+        is not raised again here: the caller is already handling a stop."""
         partial = getattr(exc, "partial", None)
         posts = list(getattr(partial, "posts", None) or [])
         if not posts:
             return
         keyword_id = self._live_keyword_id(row)
         self.begin_keyword()
-        _, _, keyword_id = self.ingest_batch(row, posts, keyword_id)
+        link_ids, refs, keyword_id = self.ingest_batch(row, posts, keyword_id)
+        if searcher is not None and self.fatal_llm is None and link_ids:
+            try:
+                self.capture_links(searcher, row, link_ids, refs, index, total)
+            except AccountSafetyStop as stop:
+                log.warning("capture_links_stopped", keyword=row.keyword_text, kind=stop.kind)
         keywords_service.record_yield(self.db, keyword_id, row.posts_seen, row.posts_relevant)
         self.db.commit()
 
@@ -722,6 +745,7 @@ def _execute(
     open_skip: str | None = None
     session_missing = False
     entered = False
+    cancelled = False
     cap_hit = False
     cap_kind = "post"  # which daily cap ended the run early: post | page | visit
     try:
@@ -771,11 +795,18 @@ def _execute(
         db.rollback()
         open_error = open_skip = clip(exc.message, 500)
         log.error("scrape_backend_unavailable", code=exc.code, at_run_start=not entered)
+    except CancelledRead:  # scraper0 "cancelled": an admin Stop (partial posts already saved by scrape_keyword)
+        db.rollback()
+        cancelled = True
+        log.warning("scrape_read_cancelled")
     except ScrapeError as exc:  # only the session check on open raises it outside a keyword
         db.rollback()
         open_error = clip(f"Could not open LinkedIn: {exc}", 500)
         log.error("scrape_open_failed", error=str(exc)[:200])
 
+    if cancelled:
+        end_admin_stop(db, state.run, rows)
+        return
     finalise_run(
         db, state, rows, account_id, settings,
         abort_kind=abort_kind, abort_url=abort_url, session_missing=session_missing, open_error=open_error,
@@ -876,6 +907,15 @@ def finalise_run(
     db.flush()
     runs_service.sync_account_state(db, account_id, now)  # per-account counters + cool-down snapshot
     db.commit()
+
+def end_admin_stop(db: Session, run: ScrapeRun, rows: list[ScrapeRunKeyword]) -> None:
+    """End a run as an admin Stop (scraper0 ``cancelled``): ``aborted`` "Stopped by an admin.", no abort reason,
+    so no cool-down; unfinished rows are skipped. The same ending the hosted Stop uses
+    (``worker_service.end_run_plain``). Commits."""
+    from sales0.services import worker_service  # it imports this module
+
+    worker_service.end_run_plain(db, run, rows, "aborted", ADMIN_STOP_MESSAGE)
+
 
 def _reads_through_scraper0(db: Session, account_id: int | None) -> bool:
     from sales0.services import read_backend

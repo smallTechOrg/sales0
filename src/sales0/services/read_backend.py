@@ -8,6 +8,8 @@ Deprecating the browser later = changing ``open_searcher``'s default and the Set
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -39,11 +41,12 @@ def server_driven(db: Session, account_id: int | None) -> bool:
     return get_settings().is_hosted and backend_of(db, account_id) == "scraper0"
 
 
-def scraper0_client(settings: Settings | None = None) -> Scraper0Client:
-    """A client on ``SALES0_SCRAPER0_*`` (``BackendUnavailable`` when scraper0 is not configured)."""
+def scraper0_client(settings: Settings | None = None, *, clock: Callable[[], float] = time.monotonic) -> Scraper0Client:
+    """A client on ``SALES0_SCRAPER0_*`` (``BackendUnavailable`` when scraper0 is not configured). ``clock``: the clock
+    every ``deadline=`` of the client is read on (the hosted step driver passes its own: one clock per step)."""
     from sales0.scraper.scraper0_client import Scraper0Client
 
-    return Scraper0Client.from_settings(settings or get_settings(), transport=_transport)
+    return Scraper0Client.from_settings(settings or get_settings(), transport=_transport, clock=clock)
 
 
 def scraper0_target(db: Session, account_id: int | None) -> Scraper0Target | None:

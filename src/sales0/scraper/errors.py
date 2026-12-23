@@ -138,3 +138,17 @@ class RunnerLost(ScrapeError):
 
     def __init__(self, message: str = RUNNER_LOST_MESSAGE, *, partial: KeywordScrapeResult | None = None) -> None:
         super().__init__(message, partial=partial)
+
+
+ADMIN_STOP_MESSAGE = "Stopped by an admin."
+
+
+class CancelledRead(ScrapeError):
+    """scraper0's ``cancelled`` (capability reaction table, "cancelled" row): the read was cancelled by an admin
+    Stop. The posts read so far (``partial``) are kept, no error is counted (``breaker_exempt``) and the run ends
+    as an admin Stop: ``aborted`` "Stopped by an admin.", no cool-down. The jobs catch it before ``ScrapeError``."""
+
+    breaker_exempt = True
+
+    def __init__(self, message: str = ADMIN_STOP_MESSAGE, *, partial: KeywordScrapeResult | None = None) -> None:
+        super().__init__(message, partial=partial)

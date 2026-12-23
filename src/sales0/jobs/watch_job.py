@@ -33,7 +33,14 @@ from sales0.jobs.discovery_job import SAFETY_LABELS, _Run
 from sales0.jobs.session_log import log_run_start
 from sales0.llm import LLMClient
 from sales0.logging import bind_context, get_logger, unbind_context
-from sales0.scraper.errors import AccountSafetyStop, BackendUnavailable, RunnerLost, ScrapeError, SessionMissing
+from sales0.scraper.errors import (
+    AccountSafetyStop,
+    BackendUnavailable,
+    CancelledRead,
+    RunnerLost,
+    ScrapeError,
+    SessionMissing,
+)
 from sales0.scraper.profile_watch import own_posts, scan_profile
 from sales0.scraper.types import KeywordScrapeResult
 from sales0.services import events, linkedin_accounts, seen_posts
@@ -92,6 +99,13 @@ class _WatchRun(_Run):
             # scraper0 cannot serve the account: the row is skipped with the message and the run fails in _execute.
             self.note_page_loads(searcher, None)
             self.db.commit()
+            raise
+        except CancelledRead as exc:
+            # scraper0 "cancelled" (an admin Stop): partial posts kept, no error counted (not the breaker either);
+            # the run ends as an admin Stop in _execute.
+            self.note_page_loads(searcher, None, at_least=1)
+            self._ingest_partial(row, profile_id, profile_url, slug, exc, started)
+            self.cancel_profile(row, profile_id, str(exc), started)
             raise
         except RunnerLost as exc:
             self.note_page_loads(searcher, None, at_least=1)
@@ -223,6 +237,15 @@ class _WatchRun(_Run):
             log.warning("watch_error_breaker", consecutive=self.consecutive_errors)
             return True
         return False
+
+    def cancel_profile(self, row: ScrapeRunKeyword, profile_id: int, message: str, started: float) -> None:
+        """An admin Stop cancelled this visit: row ``skipped`` with ``message``, no error, the visit stamped
+        ``stopped`` (not a check; hits of the partial read still count)."""
+        row.status = "skipped"
+        row.error_message = clip(message, 300)
+        row.duration_ms = int((time.monotonic() - started) * 1000)
+        tracked.record_check(self.db, profile_id, "stopped", hits=self._partial_hits.pop(row.id, 0))
+        self.db.commit()
 
     def stop_profile(self, row: ScrapeRunKeyword, profile_id: int, started: float) -> None:
         """A safety stop on this profile: row ``error``, the visit stamped ``stopped`` (not a check)."""
@@ -378,6 +401,7 @@ def _execute(
     session_missing = False
     cap_hit = False
     entered = False
+    cancelled = False
     try:
         with factory(settings) as searcher:
             entered = True
@@ -400,11 +424,18 @@ def _execute(
         db.rollback()
         open_error = open_skip = clip(exc.message, 500)
         log.error("watch_backend_unavailable", code=exc.code, at_run_start=not entered)
+    except CancelledRead:  # scraper0 "cancelled": an admin Stop (partial posts already saved by scrape_profile)
+        db.rollback()
+        cancelled = True
+        log.warning("watch_read_cancelled")
     except ScrapeError as exc:
         db.rollback()
         open_error = clip(f"Could not open LinkedIn: {exc}", 500)
         log.error("watch_open_failed", error=str(exc)[:200])
 
+    if cancelled:
+        discovery_job.end_admin_stop(db, state.run, rows)
+        return
     finalise_watch(
         db, state, rows, account_id, settings, abort_kind=abort_kind, abort_url=abort_url,
         session_missing=session_missing, open_error=open_error, cap_hit=cap_hit, open_skip=open_skip,

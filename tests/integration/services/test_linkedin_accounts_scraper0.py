@@ -256,3 +256,11 @@ def test_browser_actions_are_refused_for_a_scraper0_account(db_url: str, scraper
             with pytest.raises(DomainError) as err:
                 start(db, aid)
             assert err.value.code == "account_reads_through_scraper0"
+
+
+def test_cli_target_lookup_tells_an_unknown_account_from_a_missing_email(db_url: str, scraper0_on: None) -> None:
+    from sales0 import cli
+
+    nobody = _account(None, label="Nobody")
+    assert cli._scraper0_target_from_db(999999) is cli.SCRAPER0_NO_ACCOUNT
+    assert cli._scraper0_target_from_db(nobody) is None  # exists, no scraper0 email

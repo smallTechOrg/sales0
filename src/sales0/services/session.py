@@ -212,6 +212,9 @@ def _refuse_scraper0_account(db: Session, row: LinkedInAccount) -> None:
         raise DomainError("account_reads_through_scraper0", SCRAPER0_BROWSER_ACTION, 409)
 
 
+refuse_scraper0_account = _refuse_scraper0_account  # public name: the cookie-paste route refuses before storing
+
+
 def start_connect(db: Session, account_id: int | None = None) -> SessionStatusView:
     from sales0.jobs import connect_job
 
@@ -273,6 +276,7 @@ __all__ = [
     "NOT_LOGGED_IN_MESSAGE",
     "not_logged_in_message",
     "SCRAPER0_BROWSER_ACTION",
+    "refuse_scraper0_account",
     "SCRAPER0_LOGIN_COMMAND",
     "scraper0_login_fix",
     "scraper0_not_logged_in_message",

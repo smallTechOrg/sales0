@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -534,32 +535,26 @@ def _pull_data(out: str, server_url: str | None, token: str | None, tables: str 
 
 
 SCRAPER0_CHECK_MAX_POSTS = 10
+SCRAPER0_NO_ACCOUNT = object()  # ``resolve_target``'s answer for an unknown --account id (distinct from "no email")
 _SCRAPER0_LOGIN = "run `uv run scraper0 agent login linkedin-com` on that machine"
 
 
 def scraper0_runner_line(runner: object | None, *, now: datetime, tz: tzinfo) -> tuple[str, bool]:
-    """One status line for a ``RunnerInfo`` (``None`` = no runner for the email) and whether reads may be sent."""
+    """One status line for a ``RunnerInfo`` (``None`` = no runner for the email) and whether reads may be sent.
+
+    The wording is Setup's Check scraper0 line (``scraper0_status.word_runner``), naming "that machine" instead of
+    the email; a runner whose page loads today are used up is not ready either."""
+    from sales0.services import scraper0_status
+
     if runner is None:
-        return (
-            "No scraper0 runner is paired for this account's email in this workspace - run `uv run scraper0 agent "
-            "pair` on that machine, or fix the scraper0 email in Setup",
-            False,
-        )
-    name = getattr(runner, "name", None) or getattr(runner, "runner_id", "?")
-    if getattr(runner, "status", None) != "online":
-        return f"Runner '{name}' {getattr(runner, 'status', None) or 'offline'} - start `uv run scraper0 agent run` on that machine", False
-    if getattr(runner, "session_state", None) != "ok":
-        return f"Runner '{name}' online · LinkedIn signed out - {_SCRAPER0_LOGIN}", False
-    today, cap = getattr(runner, "page_loads_today", None), getattr(runner, "page_loads_cap", None)
-    loads = f"{today if today is not None else '?'} / {cap if cap is not None else '?'} page loads today"
-    line = f"Runner '{name}' online · LinkedIn signed in · {loads}"
-    until = getattr(runner, "cooldown_until", None)
-    if until is not None and until > now:
-        kind = getattr(runner, "cooldown_kind", None)
-        return f"{line} · paused until {until.astimezone(tz):%H:%M}{f' ({kind})' if kind else ''}", False
+        return scraper0_status.not_paired_line("this account's email"), False
+    status = scraper0_status.word_runner(runner, "that machine", now, tz=tz)  # type: ignore[arg-type]
+    if status.state != "ok":
+        return status.line, False
+    today, cap = status.page_loads_today, status.page_loads_cap
     if today is not None and cap is not None and today >= cap:
-        return f"{line} · daily page-load budget used up", False
-    return line, True
+        return f"{status.line} · daily page-load budget used up", False
+    return status.line, True
 
 
 def scraper0_check(
@@ -591,6 +586,9 @@ def scraper0_check(
         print("scraper0-check: scraper0 is not configured (SALES0_SCRAPER0_BASE_URL, SALES0_SCRAPER0_API_KEY)", file=sys.stderr)
         return 2
     target = (resolve_target or _scraper0_target_from_db)(account_id)
+    if target is SCRAPER0_NO_ACCOUNT:
+        print(f"scraper0-check: no LinkedIn account {account_id} (see Setup -> LinkedIn accounts)", file=sys.stderr)
+        return 2
     if target is None:
         print(
             f"scraper0-check: account {account_id} has no scraper0 email (set it in Setup, or give the account an owner with an email)",
@@ -647,13 +645,13 @@ def _scraper0_one_read(  # type: ignore[no-untyped-def]
                 else:
                     label, result = f"recent_activity '{profile}'", searcher.scan_profile(profile, max_posts)
             except (AccountSafetyStop, BackendUnavailable, ScrapeError, SessionMissing) as exc:
-                print(_scraper0_stop_line(exc, searcher.page_loads))
+                print(_without_email(_scraper0_stop_line(exc, searcher.page_loads), target))
                 return 1
     except ValueError as exc:
         print(f"scraper0-check: {exc}", file=sys.stderr)
         return 2
     except (BackendUnavailable, SessionMissing, AccountSafetyStop) as exc:
-        print(_scraper0_stop_line(exc, 0))
+        print(_without_email(_scraper0_stop_line(exc, 0), target))
         return 1
     refs = [p.source_ref for p in result.posts if p.source_ref]
     new = len(set(refs) - known_refs(refs))
@@ -662,6 +660,15 @@ def _scraper0_one_read(  # type: ignore[no-untyped-def]
         f" · stop {result.stop_reason}"
     )
     return 0
+
+
+def _without_email(line: str, target) -> str:  # type: ignore[no-untyped-def]
+    """``line`` with the account's scraper0 email replaced by "LinkedIn account <id>" (scraper0-check never prints
+    the email; the run-ending wording names it, e.g. "<email>'s scraper0 runner is offline")."""
+    run_as = getattr(target, "run_as", "") or ""
+    if not run_as:
+        return line
+    return re.sub(re.escape(run_as), f"LinkedIn account {getattr(target, 'account_id', '?')}", line, flags=re.IGNORECASE)
 
 
 def _scraper0_stop_line(exc: Exception, page_loads: int) -> str:
@@ -679,7 +686,8 @@ def _scraper0_stop_line(exc: Exception, page_loads: int) -> str:
 
 
 def _scraper0_target_from_db(account_id: int):  # type: ignore[no-untyped-def]
-    """The account's ``Scraper0Target`` from a session that is rolled back (never commits)."""
+    """The account's ``Scraper0Target`` (None: no scraper0 email; ``SCRAPER0_NO_ACCOUNT``: no such account) from a
+    session that is rolled back (never commits)."""
     from sales0.db.engine import get_sessionmaker
     from sales0.db.models import LinkedInAccount
     from sales0.services import read_backend
@@ -687,7 +695,7 @@ def _scraper0_target_from_db(account_id: int):  # type: ignore[no-untyped-def]
     db = get_sessionmaker()()
     try:
         if db.get(LinkedInAccount, account_id) is None:
-            return None
+            return SCRAPER0_NO_ACCOUNT
         return read_backend.scraper0_target(db, account_id)
     finally:
         db.rollback()

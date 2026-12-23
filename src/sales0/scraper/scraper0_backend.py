@@ -32,6 +32,7 @@ from sales0.scraper.company_page import CompanyPageText
 from sales0.scraper.errors import (
     AccountSafetyStop,
     BackendUnavailable,
+    CancelledRead,
     RunnerLost,
     ScrapeError,
     SessionMissing,
@@ -45,12 +46,14 @@ from sales0.scraper.scraper0_adapt import (
     activity_input,
     company_input,
     company_page,
+    page_error_detail,
     pass_result,
     react_job,
     react_v2,
     resolve_links,
     search_input,
     short_links,
+    invalid_field,
     unavailable_message,
 )
 from sales0.scraper.scraper0_client import RunnerInfo, Scraper0Client, Scraper0Error, Scraper0Target
@@ -116,6 +119,7 @@ class Scraper0Searcher:
 
     def __enter__(self) -> Scraper0Searcher:
         if self._target is None or not self._target.run_as:
+            self.close()  # the HTTP client was built for this run: never leak it
             raise BackendUnavailable(RUN_AS_MISSING_MESSAGE, code="no_email")
         if self._client is None:
             raise BackendUnavailable("scraper0 is not configured (SALES0_SCRAPER0_BASE_URL, SALES0_SCRAPER0_API_KEY)")
@@ -171,7 +175,8 @@ class Scraper0Searcher:
         return self._render(Reaction(kind=kind, code=code, message=""), action)  # type: ignore[arg-type]
 
     def _render(self, reaction: Reaction, action: str) -> str:
-        return unavailable_message(reaction, run_as=self._run_as, action=action, tz=self._settings.tz)
+        host = self._client.host if self._client is not None else None
+        return unavailable_message(reaction, run_as=self._run_as, action=action, tz=self._settings.tz, host=host)
 
     def _note_cooldown(self, until: datetime | None, kind: str | None) -> None:
         if until is None or self._on_cooldown is None:
@@ -321,15 +326,17 @@ class Scraper0Searcher:
             raise SessionMissing(f"scraper0:{self._runner_name}", message=self._render(reaction, action))
         if kind in ("unavailable", "bad_input", "cooldown", "busy"):
             if kind == "bad_input":
-                log.error("scraper0_invalid_input", action=action, code=reaction.code, message=reaction.message[:200])
+                # code + the refused field's name only: scraper0's message may quote the input (a keyword, a slug)
+                log.error("scraper0_invalid_input", action=action, code=reaction.code,
+                          field=invalid_field(reaction.message))
             raise BackendUnavailable(self._render(reaction, action), code=reaction.code,
                                      cooldown_until=reaction.cooldown_until)
         if kind == "lost":
             raise RunnerLost("scraper0 runner stopped answering mid-call — retry later", partial=partial())
         if kind == "cancelled":
-            raise ScrapeError("cancelled", partial=partial())
-        # page_error and anything unknown (the jobs prefix "Page error: ")
-        raise ScrapeError(reaction.message or "scraper0 could not read the page", partial=partial())
+            raise CancelledRead(partial=partial())
+        # page_error and anything unknown. The jobs prefix "Page error: " themselves, so the message never carries it.
+        raise ScrapeError(page_error_detail(reaction.message) or "scraper0 could not read the page", partial=partial())
 
     def capture_links(self, refs: Sequence[str]) -> LinkCaptureResult:
         """Resolve the copied ``lnkd.in`` links of ``refs`` (of the last scan). No scraper0 call, no page load."""
@@ -366,6 +373,11 @@ class Scraper0Searcher:
         self._client_or_raise()
         s = self._settings
         name = f"watch:{slug}"
+        if self._runner_exhausted:  # the runner's page loads today were used up at the pre-flight: no call
+            log.warning("scraper0_page_budget", loads=self.page_loads, budget=self._page_load_budget,
+                        runner_exhausted=True)
+            return KeywordScrapeResult(keyword=name, posts=[], scrolls=0, parse_errors=0, drift_warning=False,
+                                       stop_reason="page_budget")
         inp = activity_input(slug, max_posts=max(1, min(max_posts, s.watch_max_posts_per_profile)), settings=s)
         reaction = self._call("recent_activity", inp)
         if reaction.kind == "ok":

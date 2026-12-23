@@ -18,7 +18,7 @@ from __future__ import annotations
 import random
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any, Literal
@@ -51,7 +51,7 @@ SLEEP: Callable[[float], None] = time.sleep
 @dataclass(frozen=True)
 class Scraper0Target:
     account_id: int
-    run_as: str  # the person's scraper0 sign-in email
+    run_as: str = field(repr=False)  # the person's scraper0 sign-in email: never in a repr / log line
 
 
 @dataclass(frozen=True)
@@ -60,7 +60,7 @@ class RunnerInfo:
 
     runner_id: str
     name: str | None
-    email: str
+    email: str = field(repr=False)  # never in a repr / log line
     status: str
     busy: bool
     agent_version: str | None
@@ -194,6 +194,22 @@ def _json_body(resp: httpx.Response) -> dict:
 # ------------------------------------------------------------------ the client
 
 
+def display_host(url: str) -> str:
+    """The host of ``url`` for people-facing text ("scraper0 at <host> did not answer"): host[:port] only, never
+    any ``user:pass@`` userinfo, path or query (an IPv6 host is bracketed)."""
+    raw = (url or "").strip()
+    try:
+        parts = urlsplit(raw)
+        hostname, port = parts.hostname, parts.port
+    except ValueError:  # a malformed port or IPv6 bracket
+        hostname, port = None, None
+    if hostname:
+        host = f"[{hostname}]" if ":" in hostname else hostname
+        return f"{host}:{port}" if port is not None else host
+    netloc = raw.split("//", 1)[-1].split("/", 1)[0]
+    return netloc.rpartition("@")[2]
+
+
 class Scraper0Client:
     def __init__(
         self,
@@ -212,7 +228,7 @@ class Scraper0Client:
         if not base or not api_key:
             raise BackendUnavailable(NOT_CONFIGURED_MESSAGE, code="not_configured")
         self._base = base
-        self._host = urlsplit(base).netloc or base
+        self._host = display_host(base)
         self._timeout_s = float(timeout_s)
         self._connect_timeout_s = float(connect_timeout_s)
         self._max_retries = max(0, int(max_retries))
@@ -228,7 +244,10 @@ class Scraper0Client:
         )
 
     @classmethod
-    def from_settings(cls, settings: Settings, *, transport: httpx.BaseTransport | None = None) -> Scraper0Client:
+    def from_settings(cls, settings: Settings, *, transport: httpx.BaseTransport | None = None,
+                      clock: Callable[[], float] = time.monotonic) -> Scraper0Client:
+        """A client on ``SALES0_SCRAPER0_*``. ``clock`` is the clock every ``deadline=`` of this client is read on
+        (the hosted step driver passes its own, so a step's time limit and the client's are one clock)."""
         base = getattr(settings, "scraper0_base_url", None)
         key = getattr(settings, "scraper0_api_key_value", None)
         if key is None:
@@ -246,6 +265,7 @@ class Scraper0Client:
             connect_timeout_s=getattr(settings, "scraper0_connect_timeout_s", 5),
             max_retries=getattr(settings, "scraper0_max_retries", 3),
             transport=transport,
+            clock=clock,
         )
 
     def __repr__(self) -> str:
@@ -256,6 +276,11 @@ class Scraper0Client:
     @property
     def host(self) -> str:
         return self._host
+
+    @property
+    def clock(self) -> Callable[[], float]:
+        """The monotonic clock ``deadline=`` instants of this client are compared with."""
+        return self._clock
 
     def __enter__(self) -> Scraper0Client:
         return self
@@ -391,11 +416,11 @@ class Scraper0Client:
             result=result if isinstance(result, dict) else None,
         )
 
-    def cancel(self, job_id: str) -> None:
+    def cancel(self, job_id: str, *, deadline: float | None = None) -> None:
         """``POST /v1/jobs/{job_id}/cancel``: best effort (a failure is logged, never raised). Only ever called for
-        sales0's own job on an admin Stop."""
+        sales0's own job on an admin Stop. ``deadline`` bounds it, retries included, like every other call."""
         path = f"/v1/jobs/{quote(job_id, safe='')}/cancel"
         try:
-            self._request("POST", path, job_id=job_id)
+            self._request("POST", path, deadline=deadline, job_id=job_id)
         except Scraper0Error as exc:
             log.warning("scraper0_cancel_failed", job_id=job_id, kind=exc.kind)

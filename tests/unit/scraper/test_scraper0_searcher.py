@@ -18,7 +18,14 @@ from structlog.testing import capture_logs
 
 from sales0.config import get_settings, reset_settings
 from sales0.scraper import scraper0_backend
-from sales0.scraper.errors import AccountSafetyStop, BackendUnavailable, RunnerLost, ScrapeError, SessionMissing
+from sales0.scraper.errors import (
+    AccountSafetyStop,
+    BackendUnavailable,
+    CancelledRead,
+    RunnerLost,
+    ScrapeError,
+    SessionMissing,
+)
 from sales0.scraper.scraper0_backend import Scraper0Searcher
 from sales0.scraper.scraper0_client import ALLOWED_ACTIONS, Scraper0Target
 from tests.support.fake_scraper0 import SENTINEL_KEY, FakeScraper0
@@ -320,6 +327,58 @@ def test_invalid_input_is_reported_as_a_sales0_bug() -> None:
     assert exc.value.message.startswith("sales0 sent scraper0 an input it refused") and "report this" in exc.value.message
 
 
+def test_invalid_input_logs_the_code_and_field_name_never_the_message() -> None:
+    fake = FakeScraper0()
+    fake.on_submit("search_posts", fake.v2_error(422, "invalid_input", "keywords: 'secret phrase xyz' is too long"))
+    searcher, _ = make(fake)
+    with capture_logs() as logs, searcher as s, pytest.raises(BackendUnavailable):
+        s.scan("hiring ai trainer", 5)
+    lines = [e for e in logs if e.get("event") == "scraper0_invalid_input"]
+    assert lines and all(e.get("field") == "keywords" and "message" not in e for e in lines)
+    assert "secret phrase xyz" not in repr(logs)
+
+
+@pytest.mark.parametrize(
+    ("code", "error"),
+    [("site_rate_limited", AccountSafetyStop), ("runner_needs_login", AccountSafetyStop),
+     ("runner_session_missing", SessionMissing)],
+)
+def test_a_refused_submit_without_a_job_counts_no_page_load(code: str, error: type[Exception]) -> None:
+    fake = FakeScraper0()
+    fake.on_submit("search_posts", fake.v2_error(503, code))  # job_id / usage null: answered at once, nothing opened
+    searcher, _ = make(fake)
+    with searcher as s, pytest.raises(error):
+        s.scan("hiring ai trainer", 5)
+    assert searcher.page_loads == 0
+
+
+def test_a_refused_submit_reporting_usage_counts_what_usage_says() -> None:
+    fake = FakeScraper0()
+    fake.on_submit("search_posts", fake.v2_error(503, "site_captcha", usage={"page_loads": 2}))
+    searcher, _ = make(fake)
+    with searcher as s, pytest.raises(AccountSafetyStop):
+        s.scan("hiring ai trainer", 5)
+    assert searcher.page_loads == 2
+
+
+def test_a_v2_safety_answer_of_a_job_that_ran_still_counts_one_page_load() -> None:
+    fake = FakeScraper0()
+    fake.on_submit("search_posts", fake.v2_error(503, "site_rate_limited", job_id="job_held01"))
+    searcher, _ = make(fake)
+    with searcher as s, pytest.raises(AccountSafetyStop):
+        s.scan("hiring ai trainer", 5)
+    assert searcher.page_loads == 1
+
+
+def test_a_polled_safety_stop_without_usage_still_counts_the_runners_navigation() -> None:
+    fake = FakeScraper0()
+    fake.queue_job("search_posts", fake.failed("site_captcha", null=("usage", "partial", "safety")))
+    searcher, _ = make(fake)
+    with searcher as s, pytest.raises(AccountSafetyStop):
+        s.scan("hiring ai trainer", 5)
+    assert searcher.page_loads == 1
+
+
 def test_a_cooldown_429_stores_the_pause_and_fails_the_run() -> None:
     fake = FakeScraper0()
     fake.on_submit("search_posts", fake.v2_error(429, "runner_rate_limited", limit="cooldown", retry_after_s=600,
@@ -381,13 +440,36 @@ def test_an_ok_scan_resets_the_breaker(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not isinstance(exc.value, AccountSafetyStop)
 
 
-def test_a_cancelled_job_is_a_cancelled_scrape_error_with_its_partial() -> None:
+def test_a_cancelled_job_is_a_cancelled_read_with_its_partial() -> None:
     fake = FakeScraper0()
     fake.queue_job("search_posts", fake.cancelled(partial=fake.feed([fake.post(3)])))
     searcher, _ = make(fake)
-    with searcher as s, pytest.raises(ScrapeError) as exc:
+    with searcher as s, pytest.raises(CancelledRead) as exc:
         s.scan("hiring ai trainer", 5)
-    assert str(exc.value) == "cancelled" and len(exc.value.partial.posts) == 1
+    assert isinstance(exc.value, ScrapeError) and exc.value.breaker_exempt is True
+    assert str(exc.value) == "Stopped by an admin." and len(exc.value.partial.posts) == 1
+
+
+def test_cancelled_reads_never_count_toward_the_breaker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SALES0_SCRAPE_MAX_CONSECUTIVE_ERRORS", "2")
+    reset_settings()
+    fake = FakeScraper0()
+    fake.on_submit("search_posts", *[fake.v2_error(422, "action_failed", reason="cancelled") for _ in range(4)])
+    searcher, _ = make(fake)
+    with searcher as s:
+        for kw in ("a", "b", "c"):
+            with pytest.raises(CancelledRead):  # never AccountSafetyStop
+                s.scan(kw, 5)
+
+
+def test_a_v2_cancelled_answer_is_a_cancelled_read() -> None:
+    fake = FakeScraper0()
+    fake.on_submit("search_posts", fake.v2_error(422, "action_failed", reason="cancelled",
+                                                 partial={"output": fake.feed([fake.post(2)])}))
+    searcher, _ = make(fake)
+    with searcher as s, pytest.raises(CancelledRead) as exc:
+        s.scan("hiring ai trainer", 5)
+    assert [p.source_ref for p in exc.value.partial.posts] == [fake.post(2)["source_ref"]]
 
 
 # ---------------------------------------------------------------- pre-flight
@@ -399,6 +481,19 @@ def test_preflight_without_an_email_refuses_before_any_request() -> None:
     with pytest.raises(BackendUnavailable) as exc:
         searcher.__enter__()
     assert "scraper0 email" in exc.value.message and fake.requests == []
+
+
+@pytest.mark.parametrize("target", [None, Scraper0Target(1, "")])
+def test_preflight_without_an_email_closes_the_http_client(target: Scraper0Target | None) -> None:
+    fake = FakeScraper0()
+    client = fake.client()
+    closed: list[bool] = []
+    real_close = client.close
+    client.close = lambda: (closed.append(True), real_close())  # type: ignore[method-assign]
+    searcher = Scraper0Searcher(get_settings(), target, client=client)
+    with pytest.raises(BackendUnavailable):
+        searcher.__enter__()
+    assert closed == [True] and not searcher.is_open
 
 
 @pytest.mark.parametrize(
@@ -532,6 +627,15 @@ def test_scan_profile_company_slug_and_page_budget() -> None:
     assert result.stop_reason == "page_budget" and result.posts == []
 
 
+def test_scan_profile_with_the_runner_budget_used_up_at_preflight_makes_no_call() -> None:
+    fake = FakeScraper0()
+    searcher, _ = make(fake, runner=fake.runner(email=EMAIL, page_loads_today=2000, page_loads_cap=2000))
+    with searcher as s:
+        result = s.scan_profile("in/meera-iyer-1", 5)
+    assert fake.submits == [] and result.stop_reason == "page_budget" and result.posts == []
+    assert result.keyword == "watch:in/meera-iyer-1" and searcher.page_loads == 0
+
+
 def test_scan_profile_bad_slug_is_a_value_error_before_any_call() -> None:
     fake = FakeScraper0()
     searcher, _ = make(fake)
@@ -582,3 +686,74 @@ def test_module_sleep_seam_is_used_when_no_sleep_is_given(monkeypatch: pytest.Mo
     with Scraper0Searcher(get_settings(), Scraper0Target(1, EMAIL), client=fake.client()) as s:
         s.scan("x", 5)
     assert slept == [3.0, 3.0]
+
+
+# ---------------------------------------------------------------- review fixes (SMA-187 Phase 4 fix pass)
+def test_a_page_error_message_that_already_says_page_error_is_never_doubled() -> None:
+    """The jobs prefix "Page error: " to a ScrapeError, so the searcher's message never carries it itself."""
+    fake = FakeScraper0()
+    fake.queue_job("search_posts", fake.failed("site_http_error", message="Page error: HTTP 500 on search"))
+    fake.on_submit("search_posts", fake.v2_error(422, "action_failed", "page error: plan step 2 failed", reason="plan_failed"))
+    searcher, _ = make(fake)
+    with searcher as s:
+        with pytest.raises(ScrapeError) as polled:
+            s.scan("hiring ai trainer", 5)
+        with pytest.raises(ScrapeError) as sync:
+            s.scan("ai workshop", 5)
+    assert str(polled.value) == "HTTP 500 on search"
+    assert str(sync.value) == "plan step 2 failed"
+    assert f"Page error: {polled.value}" == "Page error: HTTP 500 on search"  # what discovery_job / watch_job store
+
+
+def test_a_cooldown_429_without_retry_after_s_stores_safety_cooldown_until() -> None:
+    until = (datetime.now(UTC) + timedelta(minutes=25)).replace(microsecond=0)
+    fake = FakeScraper0()
+    fake.on_submit("search_posts", fake.v2_error(429, "runner_rate_limited", limit="cooldown", cooldown_kind="captcha",
+                                                 safety={"kind": "captcha", "url": None,
+                                                         "cooldown_until": until.isoformat()}))
+    cooldowns: list = []
+    searcher, clock = make(fake, cooldowns=cooldowns)
+    with searcher as s, pytest.raises(BackendUnavailable) as exc:
+        s.scan("hiring ai trainer", 5)
+    assert exc.value.cooldown_until == until and cooldowns == [(until, "captcha")]
+    assert "is pausing" in exc.value.message and "later" not in exc.value.message
+    assert clock.sleeps == []  # a pause is never waited out
+
+
+def test_a_cooldown_429_with_only_the_retry_after_header_stores_the_pause() -> None:
+    fake = FakeScraper0()
+    fake.on_submit("search_posts", fake.v2_error(429, "runner_rate_limited", limit="cooldown", cooldown_kind="checkpoint",
+                                                 headers={"Retry-After": "600"}))
+    cooldowns: list = []
+    searcher, _ = make(fake, cooldowns=cooldowns)
+    with searcher as s, pytest.raises(BackendUnavailable) as exc:
+        s.scan("hiring ai trainer", 5)
+    assert exc.value.cooldown_until is not None and cooldowns[0] == (exc.value.cooldown_until, "checkpoint")
+    left = (exc.value.cooldown_until - datetime.now(UTC)).total_seconds()
+    assert 590 <= left <= 600
+
+
+@pytest.mark.parametrize("status", [400, 404, 418])
+def test_an_error_answer_without_a_scraper0_code_ends_the_run_as_unreachable(status: int) -> None:
+    from tests.support.fake_scraper0 import Answer
+
+    fake = FakeScraper0()
+    fake.on_submit("search_posts", Answer(status, {"detail": "upstream says no"}, {}))
+    searcher, clock = make(fake)
+    with searcher as s, pytest.raises(BackendUnavailable) as exc:
+        s.scan("hiring ai trainer", 5)
+    assert exc.value.code == "unreachable"
+    assert exc.value.message == f"scraper0 at 127.0.0.1:5999 did not answer (HTTP {status})"  # fake BASE_URL's host
+    assert len(fake.submitted_actions) == 1 and clock.sleeps == []  # one call, no keyword-level retry
+
+
+@pytest.mark.parametrize("limit", [None, "hourly"])
+def test_a_429_with_an_unknown_limit_is_a_keyword_error_not_an_interval_wait(limit: str | None) -> None:
+    fake = FakeScraper0()
+    extra = {"limit": limit} if limit is not None else {}
+    fake.on_submit("search_posts", fake.v2_error(429, "runner_rate_limited", "slow down", retry_after_s=5, **extra))
+    searcher, clock = make(fake)
+    with searcher as s, pytest.raises(ScrapeError) as exc:
+        s.scan("hiring ai trainer", 5)
+    assert not isinstance(exc.value, RunnerLost) and str(exc.value) == "slow down"
+    assert len(fake.submitted_actions) == 1 and clock.sleeps == []  # never resent after a wait

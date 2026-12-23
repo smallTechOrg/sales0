@@ -1,7 +1,8 @@
 {# LinkedIn accounts card (Phase 5). Needs: accounts (list[LinkedInAccountView]), account_busy (JobName|None), accounts_notice (str|None),
    accounts_error (str|None), fixture_mode (bool), scraper0_configured (bool; SMA-187 P4: offer "Reads through" scraper0). The DEFAULT account is managed by the LinkedIn connection card above
    (same buttons, same ids), so its row here has no Connect / Re-check buttons. A scraper0 row (read_backend
-   "scraper0") has no browser actions at all: it shows "Check scraper0" instead. The scraper0 API key is never rendered. #}
+   "scraper0") has no browser actions at all: it shows "Check scraper0" instead. With scraper0 unconfigured a scraper0 row
+   still gets "Switch back to this app's browser" (never stuck); switching TO scraper0 is then unavailable. The scraper0 API key is never rendered. #}
 {% set busy = account_busy is not none %}
 {% set modifiers = {"connected": "connected", "not_connected": "not-connected", "needs_attention": "needs-attention", "disabled": "not-connected"} %}
 {% set labels = {"connected": "Connected", "not_connected": "Not connected", "needs_attention": "Needs attention", "disabled": "Disabled"} %}
@@ -42,6 +43,12 @@
         </form>
         {% else %}
         <span class="muted" id="scraper0-off-{{ a.id }}">scraper0 not configured (SALES0_SCRAPER0_BASE_URL, SALES0_SCRAPER0_API_KEY)</span>
+        {% if via_scraper0 %}{# never stuck on scraper0: switching back to the browser needs no scraper0 config #}
+        <form class="inline-form li-reads" method="post" action="/setup/linkedin/accounts/{{ a.id }}/reads" hx-post="/setup/linkedin/accounts/{{ a.id }}/reads" hx-target="#linkedin-accounts" hx-swap="outerHTML">
+          <input type="hidden" name="read_backend" value="browser">
+          <button id="reads-browser-{{ a.id }}" class="btn btn--ghost" type="submit">Switch back to this app's browser</button>
+        </form>
+        {% endif %}
         {% endif %}
         {% if via_scraper0 and not a.disabled %}
           <form method="post" action="/setup/linkedin/accounts/{{ a.id }}/scraper0-check" hx-post="/setup/linkedin/accounts/{{ a.id }}/scraper0-check" hx-target="#scraper0-status-{{ a.id }}" hx-swap="outerHTML">

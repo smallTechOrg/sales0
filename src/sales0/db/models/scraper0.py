@@ -56,6 +56,7 @@ class Scraper0RunState(Base):
     busy_retried: Mapped[bool] = _flag()
     interval_waits: Mapped[int] = _counter()
     consecutive_errors: Mapped[int] = _counter()
+    unreachable_polls: Mapped[int] = _counter()  # consecutive unanswered polls of the job in flight (3 end the run)
     page_loads: Mapped[int] = _counter()
     lease_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)

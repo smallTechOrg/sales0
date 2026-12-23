@@ -193,10 +193,12 @@ def test_401_403_reaction_if_ever_reacted_names_the_key() -> None:
     assert A.unavailable_message(r, run_as=RUN_AS, action="search_posts") == KEY_REFUSED_MESSAGE
 
 
-def test_a_body_that_is_not_json_or_has_no_error_is_a_page_error() -> None:
+def test_a_body_that_is_not_json_or_has_no_error_is_unreachable_or_a_page_error() -> None:
     from sales0.scraper.scraper0_client import V2Answer
 
-    assert A.react_v2(V2Answer(400, {}, None), now=NOW).kind == "page_error"
+    # an error status without a scraper0 code is scraper0 not answering (run-level), not a keyword page error
+    assert (A.react_v2(V2Answer(400, {}, None), now=NOW).kind, A.react_v2(V2Answer(400, {}, None), now=NOW).code) == (
+        "unavailable", A.UNREACHABLE_CODE)
     assert A.react_v2(V2Answer(202, {"data": None}, None), now=NOW).kind == "page_error"  # no job id
     assert A.react_v2(V2Answer(200, {"data": {"output": None}}, None), now=NOW).kind == "page_error"
 

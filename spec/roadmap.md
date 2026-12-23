@@ -672,7 +672,7 @@ uv sync
 uv run ruff check
 Q44_DB="sqlite:///$(mktemp -d)/q44.db"
 SALES0_DATABASE_URL="$Q44_DB" uv run alembic upgrade head
-SALES0_DATABASE_URL="$Q44_DB" uv run alembic current        # must print: q44_scraper0_6b1e9d27 (head)
+SALES0_DATABASE_URL="$Q44_DB" uv run alembic current        # must print: q45_s0_unreach_4c7a2e91 (head)
 SALES0_DATABASE_URL="$Q44_DB" uv run alembic check          # no drift between models and migrations
 uv run python -m sales0.cli env-docs --check README.md
 uv run pytest tests/unit -q -n auto

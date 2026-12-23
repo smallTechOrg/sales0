@@ -334,3 +334,63 @@ def test_only_genuine_posts_get_their_short_link_resolved_and_attached(
         sp = db.scalar(select(SeenPost).where(SeenPost.source_ref.in_([good["source_ref"], urn])))
         assert sp is not None and sp.post_url == f"{LI}/feed/update/{urn}/"
         assert db.scalar(select(func.count(SeenPost.id)).where(SeenPost.post_url.like("%rcm=%"))) == 0
+
+
+def test_a_cancelled_read_keeps_its_partial_posts_counts_no_error_and_ends_as_an_admin_stop(
+    fake_scraper0: FakeScraper0, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    """Capability reaction table, "cancelled" row: partial posts kept (and their copied links resolved), no error
+    counted toward the breaker, the run ends "Stopped by an admin." aborted with no cool-down."""
+    fake = fake_scraper0
+    setup("hiring ai trainer", "ai workshop")
+    aid = to_scraper0()
+    fake.runners(fake.runner(email=EMAIL))
+    linked = fake.post(1, short_link=True)
+    fake.queue_job("search_posts", fake.running(), fake.cancelled(partial=fake.feed([linked, fake.post(2)])))
+    urn = "urn:li:activity:7322222222222222222"
+    monkeypatch.setattr(permalink, "resolve_short_link", lambda link, *a, **k: f"{LI}/feed/update/{urn}/?rcm=X")
+    rid = run_job()
+    snap = snapshot(rid)
+    assert snap["status"] == "aborted"
+    assert snap["run"][:4] == (2, 2, 0, 2) and snap["enquiries"] == 2  # partial posts saved and triaged
+    assert snap["run"][7] == 0  # errors_count: a cancel is no error
+    assert keyword_rows(rid) == [
+        ("hiring ai trainer", "skipped", "Stopped by an admin."),
+        ("ai workshop", "skipped", "Not searched - run ended"),
+    ]
+    with session_scope() as db:
+        run = db.get(ScrapeRun, rid)
+        assert run.error_message == "Stopped by an admin." and run.abort_reason is None
+        assert run.permalinks_found == 1  # the partial post's copied link became its permalink
+        sp = db.scalar(select(SeenPost).where(SeenPost.post_url == f"{LI}/feed/update/{urn}/"))
+        assert sp is not None
+        assert runs.safety_cooldown_until(db, account_id=aid) is None  # no cool-down
+        assert runs.run_eligibility(db, account_id=aid).reason_code != "safety_cooldown"
+        account = db.get(LinkedInAccount, aid)
+        assert account.status != "needs_attention"
+    assert fake.submitted_actions == ["search_posts"] and fake.cancels == []
+
+
+def test_a_page_error_partial_gets_its_copied_links_resolved(
+    fake_scraper0: FakeScraper0, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    fake = fake_scraper0
+    setup("hiring ai trainer")
+    to_scraper0()
+    fake.runners(fake.runner(email=EMAIL))
+    linked = fake.post(3, short_link=True)
+    fake.queue_job("search_posts", fake.failed("site_http_error", message="HTTP 500", partial=fake.feed([linked])))
+    urn = "urn:li:activity:7333333333333333333"
+    resolved: list[str] = []
+
+    def resolver(link: str, *a, **k) -> str:
+        resolved.append(link)
+        return f"{LI}/feed/update/{urn}/"
+
+    monkeypatch.setattr(permalink, "resolve_short_link", resolver)
+    rid = run_job()
+    assert resolved == [linked["raw_card"]["copied_url"]]
+    with session_scope() as db:
+        run = db.get(ScrapeRun, rid)
+        assert run.permalinks_found == 1 and run.errors_count == 1
+        assert db.scalar(select(SeenPost).where(SeenPost.post_url == f"{LI}/feed/update/{urn}/")) is not None

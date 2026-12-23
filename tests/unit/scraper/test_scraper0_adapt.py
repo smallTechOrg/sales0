@@ -309,3 +309,79 @@ def test_fixtures_never_mutated_by_loading() -> None:
     b = copy.deepcopy(a)
     a["body"]["data"]["status"] = "x"
     assert load_fixture("job_succeeded") == b
+
+
+# ------------------------------------------------------------------ review fixes (SMA-187 Phase 4 fix pass)
+def _v2_err(status: int, err: dict | None, header: float | None = None) -> A.Reaction:
+    from sales0.scraper.scraper0_client import V2Answer
+
+    body = {"error": err} if err is not None else {}
+    return A.react_v2(V2Answer(status, body, header), now=NOW)
+
+
+def _cooldown(**extra: object) -> dict:
+    return {"code": "runner_rate_limited", "message": "paused", "limit": "cooldown", "cooldown_kind": "captcha",
+            "job_id": None, "partial": None, "usage": None, **extra}
+
+
+def test_cooldown_429_without_retry_after_s_uses_safety_cooldown_until() -> None:
+    until = "2026-12-23T09:40:00Z"
+    r = _v2_err(429, _cooldown(safety={"kind": "captcha", "url": None, "cooldown_until": until}))
+    assert r.kind == "cooldown" and r.cooldown_until == datetime(2026, 12, 23, 9, 40, tzinfo=UTC)
+    assert A.unavailable_message(r, run_as="asha@acme.example", action="search_posts", tz=UTC) == (
+        "scraper0 is pausing asha@acme.example's LinkedIn reads until 09:40 (captcha)")
+
+
+def test_cooldown_429_without_retry_after_s_uses_safety_retry_after_s_then_the_header() -> None:
+    from datetime import timedelta
+
+    r = _v2_err(429, _cooldown(safety={"kind": "captcha", "url": None, "retry_after_s": 300, "cooldown_until": None}))
+    assert r.cooldown_until == NOW + timedelta(seconds=300) and r.retry_after_s == 300
+    r2 = _v2_err(429, _cooldown(safety=None), header=120.0)  # only the Retry-After header names the end
+    assert r2.cooldown_until == NOW + timedelta(seconds=120) and r2.retry_after_s == 120.0
+    r3 = _v2_err(429, _cooldown(retry_after_s=60, safety={"cooldown_until": "2026-12-23T11:00:00Z"}), header=9.0)
+    assert r3.cooldown_until == NOW + timedelta(seconds=60)  # error.retry_after_s wins over everything else
+
+
+def test_cooldown_429_with_no_end_at_all_is_still_a_cooldown_with_no_until() -> None:
+    r = _v2_err(429, _cooldown(safety=None))
+    assert (r.kind, r.cooldown_until) == ("cooldown", None)
+    assert "until later (captcha)" in A.unavailable_message(r, run_as="a@b.example", action="search_posts", tz=UTC)
+
+
+@pytest.mark.parametrize("status", [400, 404, 418, 429, 500, 502])
+def test_an_error_answer_without_a_scraper0_code_is_scraper0_unreachable(status: int) -> None:
+    for err in (None, {"message": "Bad gateway"}, {"code": None, "message": "nginx"}):
+        r = _v2_err(status, err)
+        assert (r.kind, r.code, r.http_status) == ("unavailable", A.UNREACHABLE_CODE, status)
+        msg = A.unavailable_message(r, run_as="a@b.example", action="search_posts", host="scraper0.example")
+        assert msg == f"scraper0 at scraper0.example did not answer (HTTP {status})"
+        assert A.unavailable_message(r, run_as="a@b.example", action="search_posts") == (
+            f"scraper0 did not answer (HTTP {status})")
+
+
+@pytest.mark.parametrize("limit", [None, "hourly", 7])
+def test_a_429_rate_limit_with_a_missing_or_unknown_limit_is_an_error_not_a_wait(limit: object) -> None:
+    err = {"code": "runner_rate_limited", "message": "slow down", "retry_after_s": 5}
+    if limit is not None:
+        err["limit"] = limit
+    r = _v2_err(429, err)
+    assert (r.kind, r.code) == ("page_error", "runner_rate_limited")
+    assert r.retry_after_s is None
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("HTTP 500 on search", "Page error: HTTP 500 on search"),
+        ("Page error: HTTP 500 on search", "Page error: HTTP 500 on search"),
+        ("page error: Page Error:  HTTP 500", "Page error: HTTP 500"),
+        ("Page errors happen", "Page error: Page errors happen"),
+        ("Page error:", "Page error"),
+        ("", "Page error"),
+    ],
+)
+def test_page_error_wording_never_doubles_the_prefix(message: str, expected: str) -> None:
+    r = A.Reaction("page_error", "plan_failed", message)
+    assert A.unavailable_message(r, run_as="a@b.example", action="search_posts") == expected
+    assert not A.page_error_detail(message).lower().startswith("page error:")

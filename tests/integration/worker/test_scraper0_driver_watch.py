@@ -169,6 +169,17 @@ def test_a_profile_page_error_and_a_lost_runner_end_that_profile_and_the_watch_g
         assert rows[f"watch:{SLUG_B}"].error_message == "Page error: HTTP 502"
 
 
+def test_a_profile_page_error_that_already_says_page_error_is_not_doubled(rig: Rig) -> None:
+    add_profile(SLUG_A)
+    f = rig.fake
+    f.queue_job("recent_activity", f.failed("site_http_error", message="page error: Page error: HTTP 502"))
+    run_id = start_watch()
+    rig.drive(run_id)
+    with session_scope() as db:
+        row = db.scalar(select(ScrapeRunKeyword).where(ScrapeRunKeyword.run_id == run_id))
+        assert row is not None and row.error_message == "Page error: HTTP 502"
+
+
 def test_an_untracked_profile_is_skipped_without_a_call(rig: Rig) -> None:
     a = add_profile(SLUG_A)
     add_profile(SLUG_B)

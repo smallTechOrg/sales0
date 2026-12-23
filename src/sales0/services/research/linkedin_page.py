@@ -52,6 +52,8 @@ SAFETY_OUTCOMES = {"safety_stop"}
 
 @dataclass(frozen=True)
 class PageStatus:
+    """The prospect page's "LinkedIn page:" line: the newest task's state and the sentence shown for it."""
+
     state: str  # none | unavailable | queued | claimed | fetched | failed
     detail: str
     task_id: int | None = None
@@ -123,6 +125,8 @@ def _expire_stale(db: Session, now: datetime) -> None:
 
 
 def status_for(db: Session, prospect_id: int, company_url: str | None, now: datetime | None = None) -> PageStatus:
+    """The company-page state for the prospect page. Ends stale claimed tasks first; a pending scraper0 task whose
+    next poll is due is followed ONE step here (each view of the page moves the job on; never raises)."""
     now = now_or(now)
     _expire_stale(db, now)
     last = _latest(db, prospect_id)
@@ -305,21 +309,32 @@ def _apply_result(db: Session, task: WorkerTask, req: p.TaskResultRequest, now: 
         where = "through scraper0" if via_scraper0 else ""
         if req.outcome in SAFETY_OUTCOMES:
             kind = req.kind if req.kind in ("logout", "checkpoint", "captcha", "rate_limited") else "rate_limited"
-            if via_scraper0 and req.error:  # the spec's fix on the person's machine (session.safety_message)
-                stop = req.error
+            if via_scraper0:  # the spec's fix on the person's machine (session.safety_message), never Connect
+                stop = req.error or _scraper0_safety_text(db, task, kind)
             else:
                 stop = f"LinkedIn {kind.replace('_', ' ')} while reading a company page {where}".rstrip() + " - paused for safety"
             linkedin_accounts.mark_needs_attention(db, kind, stop, account_id, now=now)
         elif req.outcome == "session_missing":
-            text = req.error if via_scraper0 and req.error else "Not logged in to LinkedIn on the laptop"
+            if via_scraper0:  # sign in on the scraper0 runner, never the laptop's Connect
+                text = req.error or _login_text(_run_as(db, task) or "the account owner")
+            else:
+                text = "Not logged in to LinkedIn on the laptop"
             linkedin_accounts.mark_not_connected(db, text, account_id, now=now)
     db.flush()
     log.info("company_page_result", task_id=task.id, status=task.status, outcome=req.outcome, chars=len(task.result_text or ""),
              read_backend=task.read_backend or "browser")  # fmt: skip
 
 
+def _scraper0_safety_text(db: Session, task: WorkerTask, kind: str) -> str:
+    from sales0.services import session as session_service
+
+    return session_service.safety_message(kind, None, read_backend="scraper0", email=_run_as(db, task))
+
+
 def _message(req: p.TaskResultRequest, *, scraper0: bool = False) -> str:
     if scraper0:
+        if req.outcome == "session_missing" and req.error:
+            return req.error  # already the scraper0 login instruction (no doubled "not logged in")
         base = {
             "done": "The page had no readable text.",
             "safety_stop": f"LinkedIn showed a {(req.kind or 'safety').replace('_', ' ')} page to the scraper0 runner - the account is paused (cool-down).",
@@ -346,7 +361,9 @@ BUSY_MARK = "runner_busy"  # ``outcome`` mark of a still-queued task whose first
 INTERVAL_MARK = "interval_"  # ``outcome`` mark: how many times scraper0's 20 s interval 429 made the submit wait
 MAX_INTERVAL_WAITS = 5  # spec: at most 5 interval waits per call, then an error
 COOLDOWN_OUTCOME = "refused"  # scraper0's pause refuses the task like sales0's own cool-down (spec: ``safety_cooldown``)
-LEASE_SLACK_S = 10  # the lease outlives the step budget by this much (as the run driver's lease)
+LEASE_SLACK_S = 10  # the lease outlives the step's whole time budget by this much (as the run driver's lease)
+SUBMITTING = "scraper0:submitting"  # ``worker_name`` of a queued task whose submit is in flight (the account's slot)
+MIN_REQUEST_S = 2.0  # a queued task's step sends no request with less than this left of its deadline (it waits)
 
 
 def _tz() -> tzinfo:
@@ -359,8 +376,10 @@ def _tz() -> tzinfo:
 
 def _wording(reaction: Reaction, run_as: str) -> str:
     from sales0.scraper import scraper0_adapt as adapt
+    from sales0.scraper.scraper0_client import display_host
 
-    return adapt.unavailable_message(reaction, run_as=run_as, action="company_page_text", tz=_tz())
+    host = display_host(get_settings().scraper0_base_url or "") or None  # as Scraper0Client.host, never userinfo
+    return adapt.unavailable_message(reaction, run_as=run_as, action="company_page_text", tz=_tz(), host=host)
 
 
 def _login_text(run_as: str) -> str:
@@ -431,7 +450,8 @@ def _take_turn(db: Session, task_id: int, now: datetime, lease_until: datetime) 
 
 
 def _release_turn(db: Session, task_id: int, lease_until: datetime, next_at: datetime) -> None:
-    """After the step: the next poll time, unless the step set its own (a wait / busy retry) or ended the task."""
+    """After the step: the next poll time, unless the step set its own (a wait / busy retry) or ended the task; a
+    still-queued task gives the account's submit slot back (``SUBMITTING`` cleared)."""
     db.execute(
         update(WorkerTask)
         .where(WorkerTask.id == task_id, WorkerTask.scraper0_next_poll_at == lease_until,
@@ -439,7 +459,66 @@ def _release_turn(db: Session, task_id: int, lease_until: datetime, next_at: dat
         .values(scraper0_next_poll_at=next_at)
         .execution_options(synchronize_session=False)
     )
+    db.execute(
+        update(WorkerTask)
+        .where(WorkerTask.id == task_id, WorkerTask.status == "queued", WorkerTask.worker_name == SUBMITTING)
+        .values(worker_name=None)
+        .execution_options(synchronize_session=False)
+    )
     db.commit()
+
+
+def in_flight_clause(account_id: int, now: datetime, *, other_than: int | None = None):  # noqa: ANN202 - a SQL clause
+    """SQL: a scraper0 company-page call of ``account_id`` is in flight at ``now`` - a claimed task (its job is being
+    read), or a queued task holding the submit slot (``worker_name = 'scraper0:submitting'``) whose step lease
+    (``scraper0_next_poll_at``) has not run out (a crashed step frees it at lease end). The ONE clause of the rule
+    "one scraper0 call per account": the submit slot here and the run claim (``worker_service.claim_run`` and the
+    driver's pre-check) both use it."""
+    from sqlalchemy import and_, exists
+    from sqlalchemy.orm import aliased
+
+    other = aliased(WorkerTask)
+    conds = [
+        other.kind == "company_page", other.read_backend == "scraper0", other.linkedin_account_id == account_id,
+        or_(other.status == "claimed",
+            and_(other.status == "queued", other.worker_name == SUBMITTING, other.scraper0_next_poll_at > now)),
+    ]  # fmt: skip
+    if other_than is not None:
+        conds.append(other.id != other_than)
+    return exists().where(*conds)
+
+
+def scraper0_call_in_flight(db: Session, account_id: int, now: datetime | None = None) -> bool:
+    """True while a scraper0 company-page call of this LinkedIn account is in flight (submitted and not finished, or
+    being submitted). A run of the same account must not start meanwhile (spec: one scraper0 call per account)."""
+    return bool(db.scalar(select(in_flight_clause(account_id, now_or(now)))))
+
+
+def _reserve_submit(db: Session, task_id: int, account_id: int, now: datetime) -> bool:
+    """Take the account's single scraper0 submit slot for this queued task, race-safe in the database: ONE
+    conditional UPDATE that succeeds only while no other company-page call of the account is in flight and no run
+    is running (SQLite serialises writers; on PostgreSQL the global claim lock and then the account row are taken
+    first, the same order as a run claim, so neither two instances nor a run claim can pass together). False =
+    another call holds the slot; the task stays queued. Commits."""
+    from sqlalchemy import exists
+
+    from sales0.db.models import LinkedInAccount
+    from sales0.services import worker_service
+
+    worker_service.lock_claims(db)  # the one claim lock shared with the run claims
+    db.execute(select(LinkedInAccount.id).where(LinkedInAccount.id == account_id).with_for_update())
+    res = db.execute(
+        update(WorkerTask)
+        .where(
+            WorkerTask.id == task_id, WorkerTask.status == "queued",
+            ~in_flight_clause(account_id, now, other_than=task_id),
+            ~exists().where(ScrapeRun.status == "running"),  # one scraper0 call per account: after the run
+        )  # fmt: skip
+        .values(worker_name=SUBMITTING, linkedin_account_id=account_id)
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    return bool(res.rowcount)
 
 
 def _finish(db: Session, task: WorkerTask, now: datetime, outcome: str, *, error: str | None = None, kind: str | None = None,
@@ -460,6 +539,7 @@ def _fail_unclaimed(db: Session, task: WorkerTask, now: datetime, outcome: str, 
     nothing was opened, ``claimed_at`` stays NULL (it never counts against SALES0_COMPANY_PAGE_MAX_PER_DAY)."""
     task.status, task.outcome, task.finished_at, task.error = "failed", outcome, now, clip(reason, 500)
     task.linkedin_account_id, task.scraper0_next_poll_at, task.page_loads = account_id, None, 0
+    task.claimed_at, task.worker_name = None, None
     db.commit()
     log.info("company_page_refused", task_id=task.id, outcome=outcome, read_backend="scraper0")
     return "failed"
@@ -482,23 +562,27 @@ def advance_scraper0_task(db: Session, task_id: int, *, now: datetime | None = N
                           deadline: float | None = None) -> str:  # fmt: skip
     """One bounded step of a scraper0 company-page task. Returns submitted | polled | done | failed | waiting | busy.
 
-    A queued task's step is the pre-flight ``GET /v1/runners`` then ONE ``POST /v2 .../company_page_text/read``; a
-    claimed task's step is ONE ``GET /v1/jobs/{id}``. ``deadline`` (a ``time.monotonic()`` instant, default now +
-    ``SALES0_SCRAPER0_STEP_BUDGET_S``) bounds every request of the step, retries included. Never cancels a job.
-    Commits."""
+    A queued task's step takes the account's submit slot (``waiting`` while another company-page call or a run of
+    the account is in flight), then the pre-flight ``GET /v1/runners`` and ONE ``POST /v2 .../company_page_text/read``;
+    a claimed task's step is ONE ``GET /v1/jobs/{id}``. ``deadline`` (an instant on the passed client's clock
+    (``client.clock``; ``time.monotonic`` when it builds its own), default now + ``SALES0_SCRAPER0_STEP_BUDGET_S``)
+    bounds every request of the step, retries included; every time limit of the step is read on that one clock. The
+    step's lease lasts at least until that deadline plus ``LEASE_SLACK_S``. Never cancels a job. Commits."""
     from sales0.scraper.errors import BackendUnavailable
     from sales0.scraper.scraper0_client import Scraper0Error
 
     now = now_or(now)
     settings = get_settings()
+    clock = client.clock if client is not None else time.monotonic  # the one clock of the step's time limits
     if deadline is None:
-        deadline = time.monotonic() + settings.scraper0_step_budget_s
+        deadline = clock() + settings.scraper0_step_budget_s
     task = db.get(WorkerTask, task_id)
     if task is None or not _is_scraper0(task):
         return "failed"
     if task.status not in ("queued", "claimed"):
         return "done" if task.status == "done" else "failed"
-    lease_until = now + timedelta(seconds=max(settings.scraper0_poll_s, settings.scraper0_step_budget_s + LEASE_SLACK_S))
+    budget = max(float(settings.scraper0_step_budget_s), deadline - clock())  # the step's whole time budget
+    lease_until = now + timedelta(seconds=max(settings.scraper0_poll_s, budget + LEASE_SLACK_S))
     if not _take_turn(db, task_id, now, lease_until):
         return "busy"
     db.refresh(task)
@@ -509,7 +593,7 @@ def advance_scraper0_task(db: Session, task_id: int, *, now: datetime | None = N
         if own_client:
             from sales0.services import read_backend
 
-            client = read_backend.scraper0_client(settings)
+            client = read_backend.scraper0_client(settings, clock=clock)
         if task.status == "queued":
             did = _submit(db, task, now, client, deadline)
         else:
@@ -531,24 +615,23 @@ def advance_scraper0_task(db: Session, task_id: int, *, now: datetime | None = N
     return did
 
 
-def _other_call_in_flight(db: Session, task: WorkerTask, account_id: int) -> bool:
-    """Another scraper0 company-page job of the same account is still being read (one call in flight per account)."""
-    q = select(WorkerTask.id).where(
-        WorkerTask.kind == "company_page", WorkerTask.read_backend == "scraper0", WorkerTask.status == "claimed",
-        WorkerTask.linkedin_account_id == account_id, WorkerTask.id != task.id,
-    )  # fmt: skip
-    return db.scalar(q.limit(1)) is not None
+def _left(deadline: float, client: Scraper0Client) -> float:
+    """Seconds left before ``deadline``, read on the client's clock (the clock the deadline is an instant on)."""
+    return deadline - client.clock()
 
 
 def _submit(db: Session, task: WorkerTask, now: datetime, client: Scraper0Client, deadline: float) -> str:
+    """A queued task's step: the slot, the gates, the pre-flight and ONE submit. A refusal that ends the task leaves
+    ``claimed_at`` NULL (nothing was handed out); ``claimed_at`` is set only once scraper0 accepted the call."""
     from sales0.scraper import scraper0_adapt as adapt
     from sales0.services import read_backend
 
     account_id = task.linkedin_account_id or _account_id(db)
-    if _other_call_in_flight(db, task, account_id):
-        return "waiting"  # one scraper0 call per account: after the other company page
-    if db.scalar(select(ScrapeRun.id).where(ScrapeRun.status == "running").limit(1)) is not None:
-        return "waiting"  # one scraper0 call per account: after the run
+    if _left(deadline, client) < MIN_REQUEST_S:
+        return "waiting"  # too little time left for a request: the next step sends it (nothing was asked)
+    if not _reserve_submit(db, task.id, account_id, now):
+        return "waiting"  # one scraper0 call per account: after the other company page / the run
+    db.refresh(task)
     reason = _refuse(db, now, account_id)
     if reason:
         return _fail_unclaimed(db, task, now, "refused", reason, account_id=account_id)
@@ -564,13 +647,16 @@ def _submit(db: Session, task: WorkerTask, now: datetime, client: Scraper0Client
         if outcome == "session_missing":
             linkedin_accounts.mark_not_connected(db, message, account_id, now=now)
         return _fail_unclaimed(db, task, now, outcome, message, account_id=account_id)
+    if _left(deadline, client) < MIN_REQUEST_S:
+        return "waiting"  # the pre-flight used the step's time: the submit goes on the next step, never past the deadline
     answer = client.submit("company_page_text", adapt.company_input(f"company/{slug}"), target.run_as, deadline=deadline)
     reaction = adapt.react_v2(answer, now=now)
     busy, waits = _waits(task.outcome)
     task.linkedin_account_id = account_id
     if reaction.kind == "wait":  # scraper0's >= 20 s between calls: the same call later, not an error (at most 5 times)
         if waits >= MAX_INTERVAL_WAITS:
-            return _fail_unclaimed(db, task, now, "open_failed", _wording(reaction, target.run_as), account_id=account_id)
+            message = f"{_wording(reaction, target.run_as)} - gave up after {MAX_INTERVAL_WAITS} retries; press Research again later"
+            return _fail_unclaimed(db, task, now, "open_failed", message, account_id=account_id)
         task.outcome = _mark(busy, waits + 1)
         task.scraper0_next_poll_at = now + timedelta(seconds=reaction.retry_after_s or 20)
         db.commit()
@@ -585,19 +671,24 @@ def _submit(db: Session, task: WorkerTask, now: datetime, client: Scraper0Client
         if reaction.kind == "cooldown" and reaction.cooldown_until is not None:
             linkedin_accounts.note_scraper0_cooldown(db, account_id, reaction.cooldown_until, reaction.cooldown_kind)
         if reaction.kind == "bad_input":
-            log.error("scraper0_invalid_input", task_id=task.id, code=reaction.code, message=reaction.message)
+            log.error("scraper0_invalid_input", task_id=task.id, code=reaction.code, field=adapt.invalid_field(reaction.message))
         outcome = COOLDOWN_OUTCOME if reaction.kind == "cooldown" else "open_failed"
         return _fail_unclaimed(db, task, now, outcome, _wording(reaction, target.run_as), account_id=account_id)
     task.worker_name, task.outcome, task.scraper0_job_id = SCRAPER0_WORKER, None, reaction.job_id
-    if reaction.kind in ("pending", "ok") or reaction.page_loads > 0:  # the visit is attempted: counted from here
+    if reaction.kind in ("pending", "ok"):  # scraper0 accepted the call: handed out, the visit counted from here
         task.status, task.claimed_at, task.page_loads = "claimed", now, 1
         db.commit()
         log.info("company_page_claimed", task_id=task.id, worker=SCRAPER0_WORKER, job_id=reaction.job_id)
         if reaction.kind == "pending":
             return "submitted"
-    else:
-        db.commit()  # a final answer that opened nothing (session missing, a stop before any page): not handed out
-    return _react(db, task, now, reaction, target.run_as)
+        return _react(db, task, now, reaction, target.run_as)
+    # any other answer to a ``timeout_s`` 0 submit is a refusal with no job (contract: "a refusal ... is still
+    # answered at once with no job"), so nothing was opened: not handed out (claimed_at stays NULL) and only page
+    # loads scraper0 explicitly reports are counted (never the "runner reported" fallback of 1)
+    task.worker_name = None
+    db.commit()
+    loads = adapt.page_loads_of(reaction.usage, None, runner_reported=False)
+    return _react(db, task, now, reaction, target.run_as, page_loads=loads)
 
 
 def _poll(db: Session, task: WorkerTask, now: datetime, client: Scraper0Client, deadline: float) -> str:
@@ -619,13 +710,15 @@ def _run_as(db: Session, task: WorkerTask) -> str | None:
     return target.run_as if target else None
 
 
-def _react(db: Session, task: WorkerTask, now: datetime, reaction: Reaction, run_as: str) -> str:
-    """A terminal scraper0 answer onto the existing task outcomes (record_result's bookkeeping)."""
+def _react(db: Session, task: WorkerTask, now: datetime, reaction: Reaction, run_as: str, *,
+           page_loads: int | None = None) -> str:  # fmt: skip
+    """A terminal scraper0 answer onto the existing task outcomes (record_result's bookkeeping). ``page_loads``
+    overrides the reaction's count (a refusal at submit opened nothing)."""
     from sales0.scraper import scraper0_adapt as adapt
     from sales0.services import session as session_service
 
     account_id = task.linkedin_account_id or _account_id(db)
-    loads = reaction.page_loads
+    loads = reaction.page_loads if page_loads is None else page_loads
     kind = reaction.kind
     if kind == "ok":
         page = adapt.company_page(reaction.output)  # lenient: missing fields -> "" (an empty text fails as "empty")
@@ -645,7 +738,7 @@ def _react(db: Session, task: WorkerTask, now: datetime, reaction: Reaction, run
         return _finish(db, task, now, COOLDOWN_OUTCOME, error=_wording(reaction, run_as), page_loads=loads)
     if kind in ("unavailable", "bad_input", "busy", "page_budget"):
         if kind == "bad_input":
-            log.error("scraper0_invalid_input", task_id=task.id, code=reaction.code, message=reaction.message)
+            log.error("scraper0_invalid_input", task_id=task.id, code=reaction.code, field=adapt.invalid_field(reaction.message))
         return _finish(db, task, now, "open_failed", error=_wording(reaction, run_as), page_loads=loads)
     # page_error | lost | cancelled | anything new: the page was not read; no cool-down
     return _finish(db, task, now, "page_error", error=_wording(reaction, run_as), page_loads=loads)
@@ -653,5 +746,5 @@ def _react(db: Session, task: WorkerTask, now: datetime, reaction: Reaction, run
 
 __all__ = [
     "CAPABILITY", "PageStatus", "advance_scraper0_task", "claim_next", "pending_scraper0_tasks", "company_slug", "latest_text", "queue_for_prospect", "record_result",
-    "status_for", "tasks_today",
+    "in_flight_clause", "scraper0_call_in_flight", "status_for", "tasks_today",
 ]

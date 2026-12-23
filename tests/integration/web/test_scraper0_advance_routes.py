@@ -205,6 +205,22 @@ def test_runs_panel_driver_owned_run_without_an_email(admin: TestClient) -> None
     assert "Reading through scraper0 for " in html
 
 
+def test_runs_panel_omits_the_poller_for_a_read_only_viewer(hosted_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """api.md: the /scraper0/advance poller is for editors and admins; a viewer's page never posts it."""
+    login = sign_in(hosted_app, hosted_app.zer0, "viewer@acme.example", role="viewer")  # type: ignore[attr-defined]
+    assert login.status_code == 303, login.text
+    account_id = _default_reads_through_scraper0()
+    run_id = make_run("queued", linkedin_account_id=account_id)
+    for path in ("/runs", f"/runs/{run_id}/progress"):
+        html = unescape(hosted_app.get(path).text)
+        assert 'id="scraper0-run-note"' in html, path
+        assert "The run goes on while an editor or admin has the Runs page open." in html
+        assert 'id="scraper0-advance"' not in html and 'hx-post="/scraper0/advance"' not in html, path
+    calls = _stub_driver(monkeypatch, _Report([], 0))
+    assert hosted_app.post("/scraper0/advance").status_code == 403  # read-only, and nothing advanced
+    assert calls == []
+
+
 # ---------------------------------------------------------------------- hosted prospect watch guard
 class _Scheduler:
     defs = {"profile_watch": object()}

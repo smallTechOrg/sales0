@@ -221,10 +221,37 @@ def test_invalid_reads_form_is_refused(app_client: TestClient, configured: None,
 def test_scraper0_without_any_email_is_refused(app_client: TestClient, configured: None) -> None:
     account_id = _new_account("Nobody", owner=False)
     resp = _switch(app_client, account_id, "scraper0", headers=JSON)
-    assert resp.status_code in (400, 409) and resp.json()["error"]["code"] == "scraper0_email_missing"
+    assert resp.status_code == 409 and resp.json()["error"]["code"] == "scraper0_email_missing"  # api.md: a state precondition, like scraper0_not_configured
     toast = _switch(app_client, account_id, "scraper0")  # htmx: the message as a toast, the card untouched
     assert "Set the scraper0 email" in unescape(toast.text)
     assert _row(account_id).read_backend == "browser"
+
+
+def test_default_account_on_scraper0_hides_connect_and_recheck_on_the_connection_card(
+    app_client: TestClient, configured: None, fake: FakeRunners
+) -> None:
+    """ui.md: for a scraper0 row Connect / Re-check are not rendered. The default account's buttons live on the
+    LinkedIn connection card, so that card hides them too (page render, status poll) and points at Check scraper0."""
+    with session_scope() as db:
+        default_id = linkedin_accounts.ensure_default_account(db).id
+    before = unescape(app_client.get("/setup").text)
+    assert 'id="connect-linkedin"' in before and 'id="check-linkedin"' in before
+    assert 'id="linkedin-card-scraper0"' not in before
+
+    assert _switch(app_client, default_id, "scraper0", EMAIL).status_code == 200
+    page = unescape(app_client.get("/setup").text)
+    card = page.split('id="linkedin-card"', 1)[1].split("</section>", 1)[0]
+    assert 'id="connect-linkedin"' not in card and 'id="check-linkedin"' not in card
+    assert 'id="linkedin-card-scraper0"' in card and f"scraper0 runner of {EMAIL}" in card
+    assert f'id="scraper0-check-{default_id}"' in page  # the replacement action, on the default's accounts row
+    polled = unescape(app_client.get("/setup/linkedin/status").text)
+    assert 'id="connect-linkedin"' not in polled and 'id="linkedin-card-scraper0"' in polled
+    assert SENTINEL_KEY not in page + polled
+
+    assert _switch(app_client, default_id, "browser").status_code == 200
+    again = unescape(app_client.get("/setup/linkedin/status").text)
+    assert 'id="connect-linkedin"' in again and 'id="check-linkedin"' in again and "linkedin-card-scraper0" not in again
+    assert fake.requests == []
 
 
 # ---------------------------------------------------------------------- Check scraper0
@@ -322,8 +349,51 @@ def test_check_unreachable_and_refused_key(app_client: TestClient, configured: N
 
 def test_check_without_an_email(app_client: TestClient, configured: None, fake: FakeRunners) -> None:
     account_id = _new_account("Nobody", owner=False)
+    with session_scope() as db:  # a scraper0 account whose email went away (e.g. its owner lost theirs)
+        db.get(LinkedInAccount, account_id).read_backend = "scraper0"
     state, html = _check(app_client, account_id)
     assert state == "no_email" and "Set the scraper0 email" in html
+    assert fake.requests == []
+
+
+def test_check_on_a_browser_account_is_refused_and_sends_nothing(
+    app_client: TestClient, configured: None, fake: FakeRunners
+) -> None:
+    account_id = _new_account()
+    resp = app_client.post(f"/setup/linkedin/accounts/{account_id}/scraper0-check", headers=JSON)
+    assert resp.status_code == 409 and resp.json()["error"]["code"] == "account_reads_through_browser"
+    toast = app_client.post(f"/setup/linkedin/accounts/{account_id}/scraper0-check", headers=HX)
+    assert "switch Reads through to scraper0 first" in unescape(toast.text)  # htmx: the error toast
+    assert _row(account_id).status != "connected"
+    assert fake.requests == []
+
+
+def test_check_on_a_disabled_scraper0_account_is_refused_and_sends_nothing(
+    app_client: TestClient, configured: None, fake: FakeRunners
+) -> None:
+    account_id = _scraper0_account(app_client)
+    with session_scope() as db:
+        linkedin_accounts.disable_account(db, account_id)
+    resp = app_client.post(f"/setup/linkedin/accounts/{account_id}/scraper0-check", headers=JSON)
+    assert resp.status_code == 409 and resp.json()["error"]["code"] == "account_disabled"
+    assert fake.requests == []
+
+
+@pytest.mark.parametrize("path", ["/setup/linkedin/connect", "/setup/linkedin/check"])
+def test_connection_card_connect_and_recheck_are_refused_server_side_for_a_scraper0_default(
+    app_client: TestClient, configured: None, fake: FakeRunners, path: str
+) -> None:
+    """The card hides the two buttons for a scraper0 default account; a hand-made POST is refused too (409)."""
+    from sales0.jobs.runner import get_runner
+
+    with session_scope() as db:
+        default_id = linkedin_accounts.ensure_default_account(db).id
+    assert _switch(app_client, default_id, "scraper0", EMAIL).status_code == 200
+    resp = app_client.post(path, headers=JSON)
+    assert resp.status_code == 409 and resp.json()["error"]["code"] == "account_reads_through_scraper0"
+    toast = app_client.post(path, headers=HX)
+    assert "use Check scraper0" in unescape(toast.text)  # htmx: the error toast
+    assert get_runner().busy() is None  # no Connect / Re-check job was started
     assert fake.requests == []
 
 
@@ -340,3 +410,66 @@ def test_setup_page_never_renders_the_key(app_client: TestClient, configured: No
     assert f'id="scraper0-check-{account_id}"' in page.text
     assert SENTINEL_KEY not in page.text
     assert get_settings().scraper0_api_key_value == SENTINEL_KEY  # the sentinel really was configured
+
+
+# ---------------------------------------------------------------------- never stuck / no cookie on scraper0
+def _force_scraper0(account_id: int, email: str = EMAIL) -> None:
+    """Put a row on scraper0 directly (as if scraper0 was configured when it switched, then removed)."""
+    with session_scope() as db:
+        row = db.get(LinkedInAccount, account_id)
+        assert row is not None
+        row.read_backend, row.scraper0_run_as = "scraper0", email
+
+
+def test_unconfigured_scraper0_account_can_still_switch_back_to_the_browser(
+    app_client: TestClient, fake: FakeRunners
+) -> None:
+    """scraper0 config removed after the switch: the row offers "Switch back to this app's browser" and it works;
+    switching TO scraper0 stays unavailable (no select, refused server-side)."""
+    assert not get_settings().scraper0_configured
+    account_id = _new_account()
+    _force_scraper0(account_id)
+    row = _li(_card(app_client), account_id)
+    assert f'id="scraper0-off-{account_id}"' in row
+    assert f'id="reads-browser-{account_id}"' in row and "Switch back to this app's browser" in row
+    assert '<input type="hidden" name="read_backend" value="browser">' in row
+    assert f'id="reads-{account_id}"' not in row  # no "Reads through" select: scraper0 cannot be chosen
+    assert "Connect Priya" not in row and "Re-check Priya" not in row  # still a scraper0 row until switched back
+
+    back = _switch(app_client, account_id, "browser")
+    assert back.status_code == 200, back.text
+    html = unescape(back.text)
+    assert "reads LinkedIn with this app's browser again" in html
+    row = _li(html, account_id)
+    assert "Connect Priya" in row and "Re-check Priya" in row
+    assert f'id="reads-browser-{account_id}"' not in row  # a browser row gets no switch-back control
+    assert _row(account_id).read_backend == "browser"
+
+    again = _switch(app_client, account_id, "scraper0", EMAIL, headers=JSON)
+    assert again.status_code == 409 and again.json()["error"]["code"] == "scraper0_not_configured"
+    assert _row(account_id).read_backend == "browser"
+    assert fake.requests == []
+
+
+def test_pasting_a_cookie_onto_a_scraper0_account_is_refused_and_stores_nothing(
+    app_client: TestClient, configured: None, fake: FakeRunners, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sales0.jobs.runner import get_runner
+
+    monkeypatch.setenv("SALES0_SECRET_KEY", "test-secret-key-for-cookie-paste-0123456789")
+    reset_settings()
+    with session_scope() as db:
+        linkedin_accounts.ensure_default_account(db)
+        account_id = linkedin_accounts.add_account(db, "Server", backend="db").id
+    _force_scraper0(account_id)
+    before = _row(account_id)
+    data = {"cookie": "AQEDAR-fake-li-at-value-0123456789", "label": "", "account_id": str(account_id)}
+    resp = app_client.post("/setup/linkedin/cookie", data=data, headers=JSON)
+    assert resp.status_code == 409 and resp.json()["error"]["code"] == "account_reads_through_scraper0"
+    toast = app_client.post("/setup/linkedin/cookie", data=data, headers=HX)
+    assert "use Check scraper0" in unescape(toast.text)
+    after = _row(account_id)
+    assert after.session_state == before.session_state  # nothing stored
+    assert (after.status, after.read_backend) == (before.status, "scraper0")
+    assert get_runner().busy() is None  # no check job started
+    assert fake.requests == []

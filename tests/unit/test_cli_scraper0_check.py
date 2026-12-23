@@ -73,7 +73,7 @@ def test_keyword_sends_exactly_one_search_posts_pass_and_prints_counts_only(caps
 @pytest.mark.parametrize(
     ("runner", "expected"),
     [
-        (FakeScraper0.runner(email=EMAIL, status="offline"), "offline - start `uv run scraper0 agent run`"),
+        (FakeScraper0.runner(email=EMAIL, status="offline"), "offline - start `scraper0 agent run` on that machine"),
         (FakeScraper0.runner(email=EMAIL, session="logged_out"), "LinkedIn signed out - run `uv run scraper0 agent login linkedin-com`"),
         (FakeScraper0.runner(email=EMAIL, cooldown={"kind": "captcha", "until": (NOW + timedelta(minutes=5)).isoformat()}),
          "paused until 13:35 (captcha)"),
@@ -99,6 +99,38 @@ def test_a_safety_stop_mid_read_exits_1_with_the_kind_and_the_posts_read_before_
     out, _ = _no_key(capsys)
     assert "LinkedIn safety stop 'captcha' (posts read before it 1)" in out.splitlines()[1]
     assert fake.submitted_actions == ["search_posts"]
+
+
+def test_the_runner_lines_are_setups_check_scraper0_wording_without_the_email(capsys) -> None:  # type: ignore[no-untyped-def]
+    from sales0.scraper.scraper0_client import RunnerInfo
+    from sales0.services import scraper0_status
+
+    for raw in (FakeScraper0.runner(email=EMAIL, status="offline"), FakeScraper0.runner(email=EMAIL, session="logged_out"),
+                FakeScraper0.runner(email=EMAIL, page_loads_today=12)):
+        fake = FakeScraper0().runners(raw)
+        _run(fake)
+        out, _ = _no_key(capsys)
+        info = fake.client().find_runner(EMAIL)
+        assert isinstance(info, RunnerInfo)
+        expected = scraper0_status.word_runner(info, "that machine", NOW, tz="Asia/Kolkata").line
+        assert out == expected + "\n" and EMAIL not in out
+
+
+def test_a_stop_line_names_the_account_id_never_the_email(capsys) -> None:  # type: ignore[no-untyped-def]
+    fake = FakeScraper0().runners(FakeScraper0.runner(email=EMAIL))
+    fake.on_submit("search_posts", FakeScraper0.v2_error(503, "runner_offline"))
+    assert _run(fake, keyword="hiring ai trainer") == 1
+    out, err = _no_key(capsys)
+    assert "Read stopped: LinkedIn account 1's scraper0 runner is offline" in out
+    assert EMAIL not in out and EMAIL not in err
+
+
+def test_an_unknown_account_is_named_apart_from_a_missing_email(capsys) -> None:  # type: ignore[no-untyped-def]
+    fake = FakeScraper0().runners(FakeScraper0.runner(email=EMAIL))
+    assert _run(fake, target=cli.SCRAPER0_NO_ACCOUNT) == 2
+    err = capsys.readouterr().err
+    assert "no LinkedIn account 1" in err and "scraper0 email" not in err
+    assert fake.requests == []
 
 
 def test_company_prints_the_text_length_only(capsys) -> None:  # type: ignore[no-untyped-def]

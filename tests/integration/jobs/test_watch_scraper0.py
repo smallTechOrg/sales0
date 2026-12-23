@@ -208,3 +208,32 @@ def test_a_page_budget_on_a_profile_ends_the_watch_on_the_page_cap(fake_scraper0
     got = rows(rid)
     assert got[1][1] == "skipped" and got[1][5] == "Not checked - daily page-load limit reached"
     assert fake.submitted_actions == ["recent_activity"]
+
+
+def test_a_cancelled_visit_keeps_its_partial_posts_and_ends_as_an_admin_stop(
+    fake_scraper0: FakeScraper0, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    monkeypatch.setenv("SALES0_SCRAPE_MAX_CONSECUTIVE_ERRORS", "1")  # a counted error would trip the breaker at once
+    reset_settings()
+    fake = fake_scraper0
+    add_profile("in/meera-a", checked_days_ago=30)
+    add_profile("in/meera-b", checked_days_ago=20)
+    aid = to_scraper0()
+    fake.runners(fake.runner(email=EMAIL))
+    fake.queue_job("recent_activity", fake.running(),
+                   fake.cancelled(partial=fake.feed([own(fake, "in/meera-a", 1)])))
+    rid = run_watch()
+    status, seen, new, relevant, _done, hits, error = run_of(rid)
+    assert (status, seen, new, relevant, hits, error) == ("aborted", 1, 1, 1, 1, "Stopped by an admin.")
+    got = rows(rid)
+    assert got[0][1] == "skipped" and got[0][5] == "Stopped by an admin."
+    assert got[1][1] == "skipped"
+    with session_scope() as db:
+        run = db.get(ScrapeRun, rid)
+        assert run.abort_reason is None and run.errors_count == 0
+        from sales0.services import runs
+
+        assert runs.safety_cooldown_until(db, account_id=aid) is None
+        p = db.scalar(select(LinkedinProfile).where(LinkedinProfile.slug == "in/meera-a"))
+        assert p.watch_last_status == "stopped" and p.watch_hits == 1 and p.watch_checks == 0
+    assert fake.cancels == [] and len(fake.submits) == 1

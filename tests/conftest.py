@@ -17,6 +17,8 @@
   FAILS without one); ``llm`` integration tests replay cassettes (no key, no network) and the e2e journeys use a
   fake-LLM oracle except the real-model ones, which skip themselves when no key is configured.
   ``SALES0_LLM_BASE_URL`` is cleared, so every test sees the default (router0).
+* ``_CLEARED_ENV`` (incl. ``SALES0_WORKER_TOKEN`` and every ``SALES0_SCRAPER0_*``) is removed from the process env AND
+  from the ``.env`` the settings read (a per-session filtered copy), so a developer's ``.env`` cannot leak into a test.
 * ``db_url`` returns a fresh SQLite file migrated to head with Alembic.
 * ``SALES0_TEST_POSTGRES_URL`` (e.g. ``postgresql+psycopg://postgres@127.0.0.1:55432/postgres``) runs the same suites on
   PostgreSQL: one template database is migrated to head once per session and every test gets its own
@@ -36,7 +38,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 
-from sales0.config import get_settings, reset_settings
+from sales0.config import ENV_FILE, Settings, get_settings, reset_settings
 from sales0.db.migrate_check import alembic_config
 
 pytest_plugins = ["tests.llm_cassette"]
@@ -95,7 +97,11 @@ TEST_ENV = {
 }
 _CLEARED_ENV = ("SALES0_LOG_FILE", "SALES0_HOST", "SALES0_MCP_TOKEN", "SALES0_ZER0_ISSUER",
                 "SALES0_ZER0_CLIENT_ID", "SALES0_ZER0_CLIENT_SECRET", "SALES0_ZER0_TENANT",
-                "SALES0_LLM_BASE_URL")
+                "SALES0_LLM_BASE_URL",
+                # SMA-187: the laptop worker's token / server and every scraper0 setting. A developer's real worker or
+                # scraper0 config must never reach a test (the worker API would exist, hosted scraper0 would be on).
+                "SALES0_WORKER_TOKEN", "SALES0_WORKER_SERVER_URL",
+                *sorted(f"SALES0_{name.upper()}" for name in Settings.model_fields if name.startswith("scraper0_")))
 
 # ----------------------------------------------------------------------- port isolation
 # The user's own sales0. Tests never connect to it (socket guard) and never default to it.
@@ -318,9 +324,41 @@ def dead_test_port() -> int:
     return DEAD_TEST_PORT
 
 
+_filtered_env_path: Path | None = None
+
+
+def _filter_env_text(text: str, cleared: tuple[str, ...] = _CLEARED_ENV) -> str:
+    """``text`` (a ``.env``) without the lines setting a ``cleared`` key. Keys compare case-insensitively, as
+    pydantic-settings reads them (``sales0_worker_token=`` would still set ``SALES0_WORKER_TOKEN``)."""
+    drop = {key.upper() for key in cleared}
+    kept = [
+        line for line in text.splitlines()
+        if line.strip().removeprefix("export ").split("=", 1)[0].strip().upper() not in drop
+    ]
+    return "\n".join(kept) + "\n"
+
+
+def _filtered_env_file(factory: pytest.TempPathFactory) -> Path | None:
+    """A copy of the repo-root ``.env`` without the ``_CLEARED_ENV`` keys (made once per session / xdist worker).
+
+    The values are never printed; the copy lives in pytest's basetemp. ``None`` when there is no ``.env``."""
+    global _filtered_env_path
+    if not ENV_FILE.is_file():
+        return None
+    if _filtered_env_path is None:
+        path = factory.mktemp("dotenv") / ".env"
+        path.write_text(_filter_env_text(ENV_FILE.read_text(encoding="utf-8")), encoding="utf-8")
+        path.chmod(0o600)  # the copy holds the same secrets as .env
+        _filtered_env_path = path
+    return _filtered_env_path
+
+
 @pytest.fixture(autouse=True)
 def _isolated_runtime(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> Iterator[None]:
     data_dir = tmp_path / "data"
     monkeypatch.setenv("SALES0_DATA_DIR", str(data_dir))
@@ -341,6 +379,8 @@ def _isolated_runtime(
         monkeypatch.setenv(key, value)
     for key in _CLEARED_ENV:
         monkeypatch.delenv(key, raising=False)
+    # ...and out of the repo-root .env too: deleting the process variable alone lets pydantic fall back to .env.
+    monkeypatch.setitem(Settings.model_config, "env_file", _filtered_env_file(tmp_path_factory))
     # Never the default 8765 (overrides .env too). A test that runs a real server sets its
     # own SALES0_PORT afterwards; monkeypatch restores the dead port after it.
     monkeypatch.setenv("SALES0_PORT", str(DEAD_TEST_PORT))
