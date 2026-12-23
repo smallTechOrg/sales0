@@ -106,6 +106,9 @@ def _accounts_ctx(db: Session, *, notice: str | None = None, error: str | None =
         "accounts_error": error,
         "fixture_mode": get_settings().linkedin_mode == "fixture",
         "scraper0_configured": get_settings().scraper0_configured,  # SMA-187 P4: offer "Reads through" scraper0
+        # Hosted: the card is shown next to the laptop worker card only for switching accounts to / from scraper0;
+        # the in-process browser actions (Connect, Re-check, paste cookie) are hidden there.
+        "hosted": get_settings().is_hosted,
     }
 
 
