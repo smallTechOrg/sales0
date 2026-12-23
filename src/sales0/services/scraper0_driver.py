@@ -70,6 +70,25 @@ _TERMINAL_SKIP = ("pending", "wait", "busy")
 UNREACHABLE_POLL_LIMIT = 3
 
 
+# Driver-only keys kept beside ``PassMerger.to_dict()`` in ``scraper0_run_state.merger`` (discovery; JSON-safe):
+# the ref each kept post was queued for upload under (parallel to ``posts``: its SeenPost row's ``source_ref``), and
+# ``{queued ref: permalink}`` found by a later pass for an already-uploaded post, waiting for ``upload_links``.
+_QUEUED_REFS = "queued_refs"
+_UPGRADE_LINKS = "upgrade_links"
+
+
+def _queued_refs(saved: dict, merger: PassMerger) -> list[str]:
+    refs = [r for r in (saved.get(_QUEUED_REFS) or []) if isinstance(r, str)][: len(merger.posts)]
+    return refs + [x.source_ref for x in merger.posts[len(refs):]]
+
+
+def _upgrade_links(saved: dict | None) -> dict[str, str]:
+    links = (saved or {}).get(_UPGRADE_LINKS)
+    if not isinstance(links, dict):
+        return {}
+    return {k: v for k, v in links.items() if isinstance(k, str) and isinstance(v, str)}
+
+
 def _page_error(message: str | None) -> str:
     """"Page error: <detail>" with any "Page error:" the message already carries stripped (never doubled)."""
     detail = adapt.page_error_detail(message)
@@ -868,19 +887,51 @@ class _Unit:
         self._keyword_work_next("polled")
 
     def _merge(self, out: dict, reaction: Reaction, keyword: str) -> None:
+        """Fold one pass in. A post new to the keyword is queued for upload under its ref of that pass; a later
+        sighting that gives an already-queued post its permalink queues ``{queued ref: permalink}`` for
+        ``upload_links`` (the SeenPost row is keyed by the ref it was uploaded under), and short links are keyed by
+        the queued ref too, so the server's ``link_refs`` match them."""
         st = self.st
-        merger = PassMerger.from_dict(st.merger or {})
-        new = merger.add(adapt.pass_result(out, keyword=keyword, usage=reaction.usage,
-                                           runner_reported=reaction.runner_reported))
-        st.merger = merger.to_dict()
+        saved = st.merger or {}
+        merger = PassMerger.from_dict(saved)
+        known = len(merger.posts)
+        queued = _queued_refs(saved, merger)
+        had_post_link = [x.link_kind == "post" and bool(x.url) for x in merger.posts]
+        merger.add(adapt.pass_result(out, keyword=keyword, usage=reaction.usage, runner_reported=reaction.runner_reported))
+        # posts new to the keyword are appended in order; read them from ``merger.posts`` (their final form: a card
+        # seen twice in this same pass was upgraded there by its later sighting)
+        new = merger.posts[known:]
+        queued += [x.source_ref for x in new]
+        pending = list(st.pending or [])
+        upgrades = dict(saved.get(_UPGRADE_LINKS) or {})
+        for i in range(known):
+            post = merger.posts[i]
+            if had_post_link[i] or post.link_kind != "post" or not post.url:
+                continue
+            at = next((j for j, d in enumerate(pending) if isinstance(d, dict) and d.get("source_ref") == queued[i]), None)
+            if at is not None:  # not uploaded yet: upload the upgraded post instead (under its new ref)
+                pending[at] = adapt.post_to_dict(post)
+                queued[i] = post.source_ref
+            else:
+                upgrades[queued[i]] = post.url
         if new:
-            st.pending = list(st.pending or []) + [adapt.post_to_dict(x) for x in new]
-        st.short_links = {**(st.short_links or {}), **adapt.short_links(merger.posts)}
+            pending += [adapt.post_to_dict(x) for x in new]
+        st.pending = pending or None
+        d = merger.to_dict()
+        d[_QUEUED_REFS] = queued
+        if upgrades:
+            d[_UPGRADE_LINKS] = upgrades
+        st.merger = d
+        shorts = dict(st.short_links or {})
+        for ref, post in zip(queued, merger.posts, strict=True):
+            for link in adapt.short_links([post]).values():
+                shorts.setdefault(ref, link)
+        st.short_links = shorts or None
 
     def _keyword_work_next(self, did: str) -> str:
         """Where a discovery keyword goes once a call ended: upload what is pending, then finish or the next pass."""
         st = self.st
-        if st.pending:
+        if st.pending or _upgrade_links(st.merger):
             st.phase = "upload"
         elif st.outcome:
             st.phase = "complete"
@@ -910,8 +961,15 @@ class _Unit:
         st = self.st
         row = self._row()
         pending = list(st.pending or [])
-        if row is None or not pending:
+        if row is None:
             st.pending = None
+            if st.merger:
+                st.merger = {k: v for k, v in st.merger.items() if k != _UPGRADE_LINKS}
+            return self._keyword_work_next("uploaded")
+        if not pending:
+            st.pending = None
+            if _upgrade_links(st.merger):
+                return self._upload_upgrades(row.id)
             return self._keyword_work_next("uploaded")
         if self._left() < self.budget / 2:
             return "waiting"  # one triage batch needs at least half a step: the next step does it
@@ -937,6 +995,27 @@ class _Unit:
         if st.pending:
             st.phase = "upload"
             return "uploaded"
+        return self._keyword_work_next("uploaded")
+
+    def _upload_upgrades(self, row_id: int) -> str:
+        """Attach the permalinks a later pass found for posts already uploaded (queued by ``_merge``). The queue
+        leaves the state only in ``on_applied`` (same transaction as the attached links, B4)."""
+        queued = _upgrade_links(self.st.merger)
+        links = dict(list(queued.items())[: p.MAX_LINKS_PER_UPLOAD])
+
+        def applied(_answer: p.UploadLinksResponse) -> None:
+            st = self.st
+            rest = {k: v for k, v in _upgrade_links(st.merger).items() if k not in links}
+            st.merger = {k: v for k, v in (st.merger or {}).items() if k != _UPGRADE_LINKS}
+            if rest:
+                st.merger[_UPGRADE_LINKS] = rest
+            if st.link_refs:  # a post with its permalink attached needs no short-link resolution
+                st.link_refs = [r for r in st.link_refs if r not in links] or None
+
+        worker_service.upload_links(
+            self.db, self.run_id, row_id, p.UploadLinksRequest(links=links, attempts=0), now=self.now,
+            on_applied=applied, count=False,  # the local path stores these with the post and counts nothing
+        )
         return self._keyword_work_next("uploaded")
 
     def _wanted_links(self) -> dict[str, str]:

@@ -145,6 +145,17 @@ def test_a_scraper0_run_stores_the_same_rows_as_the_browser_over_the_same_posts(
         assert SENTINEL_KEY not in repr(logs) + caplog.text and EMAIL not in repr(logs)
     else:
         assert fake.requests == []  # a browser account never calls scraper0
+    # run log fields: a scraper0 run names its backend and none of the local browser's fields
+    start = next(e for e in logs if e["event"] == "linkedin_session")
+    run_line = next(e for e in logs if e["event"] == "scrape_run")
+    local = {"browser", "browser_version", "headless"}
+    if backend == "scraper0":
+        assert start["backend"] == run_line["backend"] == "scraper0"
+        assert not local & start.keys() and "browser" not in run_line
+        assert start["action"] == "run_start" and start["result"] == "connected"
+    else:
+        assert local <= start.keys() and start["headless"] is True and "browser" in run_line
+        assert "backend" not in start and "backend" not in run_line  # browser runs unchanged
 
 
 def test_a_second_run_sees_the_same_posts_as_already_seen(fake_scraper0: FakeScraper0) -> None:  # noqa: F811
@@ -247,7 +258,11 @@ def test_signed_out_runner_is_not_logged_in_with_the_runner_login_instruction(
     setup("hiring ai trainer")
     aid = to_scraper0()
     fake.runners(fake.runner(email=EMAIL, session="expired"))
-    rid = run_job()
+    with capture_logs() as logs:
+        rid = run_job()
+    start = next(e for e in logs if e["event"] == "linkedin_session")
+    assert (start["result"], start["backend"]) == ("not_connected", "scraper0")
+    assert not {"browser", "browser_version", "headless"} & start.keys()
     with session_scope() as db:
         run = db.get(ScrapeRun, rid)
         assert run.status == "failed" and run.abort_reason is None

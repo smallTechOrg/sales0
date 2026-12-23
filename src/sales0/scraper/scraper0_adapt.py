@@ -10,7 +10,8 @@ short-link resolver of :func:`resolve_links`.
 - The two contract reaction tables as data (:func:`react_v2`, :func:`react_job`) → a :class:`Reaction` whose
   ``kind`` names the sales0 outcome (``capabilities/scraper0-backend.md`` → Errors). Every nested read treats
   ``usage`` / ``partial`` / ``safety`` / ``safety.cooldown_until`` / ``data.result`` as "absent or null".
-- :class:`PassMerger`: the multi-pass merge by ``source_ref`` the browser's ``_scan_keyword`` does.
+- :class:`PassMerger`: the multi-pass merge by ``source_ref`` the browser's ``_scan_keyword`` does, plus the card's
+  component key (scraper0's ``source_ref`` for one card differs between passes: URN vs ``ck:``).
 - Short links (``https://lnkd.in/p/<code>`` in ``raw_card.copied_url``): :func:`short_links` picks them,
   :func:`resolve_links` resolves them with ``permalink.resolve_short_link`` and keeps only the canonical post path
   (``urls.canonical_post_url``): the redirect's query (``rcm=``, the sharer's member id) is never kept.
@@ -22,13 +23,13 @@ import re
 import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any, Literal, get_args
 from zoneinfo import ZoneInfo
 
 from sales0.logging import get_logger
-from sales0.scraper import permalink
+from sales0.scraper import parsing, permalink
 from sales0.scraper.company_page import CompanyPageText
 from sales0.scraper.errors import SAFETY_KINDS, SafetyKind
 from sales0.scraper.scraper0_client import KEY_REFUSED_MESSAGE, NOT_CONFIGURED_MESSAGE, JobAnswer, V2Answer, parse_iso
@@ -257,9 +258,50 @@ def post_from_dict(d: dict[str, Any]) -> ScrapedPost | None:
 # ------------------------------------------------------------------ merging passes
 
 
+_CK_PREFIX = "ck:"
+
+
+def _merge_keys(post: ScrapedPost) -> list[str]:
+    """The identities one post is known by across passes: its ``source_ref`` and ``ck:<component_key>`` (from a
+    ``ck:`` ref or ``raw_card.component_key``). scraper0 reports the same card as ``urn:li:activity:N`` in a pass that
+    copied its permalink and as ``ck:<KEY>`` in one that did not (contract gap 11)."""
+    keys = [post.source_ref]
+    raw_key = (post.raw_card or {}).get("component_key")
+    key = parsing.component_key_of(raw_key)
+    if key is not None and f"{_CK_PREFIX}{key}" not in keys:
+        keys.append(f"{_CK_PREFIX}{key}")
+    return keys
+
+
+def _upgrade(first: ScrapedPost, later: ScrapedPost) -> ScrapedPost:
+    """First sighting wins; only what it lacked is taken from a later sighting of the same card: the post URN
+    (``source_ref``), the post permalink (``url`` / ``link_kind`` ``post``) and missing ``raw_card`` keys (e.g. a
+    ``copied_url`` short link)."""
+    changes: dict[str, Any] = {}
+    if first.urn is None and later.urn is not None:
+        changes["source_ref"] = later.source_ref
+    if first.link_kind != "post" and later.link_kind == "post" and later.url:
+        changes["url"] = later.url
+        changes["link_kind"] = "post"
+    if later.raw_card:
+        merged = {**later.raw_card, **(first.raw_card or {})}
+        if merged != (first.raw_card or {}):
+            changes["raw_card"] = merged
+    return replace(first, **changes) if changes else first
+
+
+def _same_card(known: ScrapedPost, later: ScrapedPost) -> bool:
+    """False when both sightings have a post URN and they differ: those are two posts whatever else they share."""
+    return known.urn is None or later.urn is None or known.urn == later.urn
+
+
 class PassMerger:
-    """Merge the passes of one keyword by ``source_ref`` (first sighting wins, at most ``cap`` posts), summing the
-    counters, exactly as ``LinkedInSearcher._scan_keyword`` does. JSON round-trip for the hosted driver's state."""
+    """Merge the passes of one keyword by ``source_ref`` and by the card's component key (first sighting wins, at
+    most ``cap`` posts; a later sighting only adds the URN / permalink the first lacked), summing the counters, as
+    ``LinkedInSearcher._scan_keyword`` does. JSON round-trip for the hosted driver's state.
+
+    Only posts new to the keyword are returned by :meth:`add` (in their final form after that pass); an upgraded
+    post is updated in :attr:`posts` (and so in :meth:`result`) but never returned twice."""
 
     def __init__(self, keyword: str, cap: int) -> None:
         self.keyword = keyword
@@ -284,7 +326,8 @@ class PassMerger:
         return len(self.posts) >= self.cap
 
     def add(self, result: KeywordScrapeResult) -> list[ScrapedPost]:
-        """Fold one pass in; returns the posts NEW to this keyword (≤ cap)."""
+        """Fold one pass in; returns the posts NEW to this keyword (≤ cap), each in its final form after this pass (a
+        card seen twice in the same pass comes back once, upgraded by its later sighting)."""
         self.passes += 1
         self.scrolls += result.scrolls
         self.expanded += result.expanded
@@ -301,17 +344,26 @@ class PassMerger:
         self.last_stop = result.stop_reason
         if result.drift_warning:
             self.drift = True  # an unknown layout will not get better with another pass
-        known = {p.source_ref for p in self.posts}
-        new: list[ScrapedPost] = []
+        index: dict[str, int] = {}
+        for i, known in enumerate(self.posts):
+            for key in _merge_keys(known):
+                index.setdefault(key, i)
+        known = len(self.posts)
         for post in result.posts:
-            if len(self.posts) >= self.cap:
-                break
-            if post.source_ref in known:
+            keys = _merge_keys(post)
+            # never merge two sightings that carry different post URNs (a shared/reused component key is not proof)
+            hit = next((index[k] for k in keys if k in index and _same_card(self.posts[index[k]], post)), None)
+            if hit is not None:
+                self.posts[hit] = _upgrade(self.posts[hit], post)
+                for key in _merge_keys(self.posts[hit]):
+                    index.setdefault(key, hit)
                 continue
-            known.add(post.source_ref)
+            if len(self.posts) >= self.cap:
+                continue  # still look for later sightings of posts already kept (their permalink may be there)
+            for key in keys:
+                index.setdefault(key, len(self.posts))
             self.posts.append(post)
-            new.append(post)
-        return new
+        return list(self.posts[known:])  # appended in order; a same-pass upgrade replaced the object in ``posts``
 
     def result(self, *, budget_hit: bool = False) -> KeywordScrapeResult:
         posts = list(self.posts)

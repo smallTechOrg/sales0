@@ -425,6 +425,12 @@ def _default_reads_through_scraper0(db: Session) -> bool:
     return read_backend.backend_of(db, None) == "scraper0"
 
 
+def reads_through_scraper0(db: Session) -> bool:
+    """True when research's company page is read through scraper0 (the default account's read backend), so the
+    prospect page names scraper0, never the laptop worker."""
+    return _default_reads_through_scraper0(db)
+
+
 def pending_scraper0_tasks(db: Session) -> list[int]:
     """Queued / claimed company-page tasks driven through scraper0, oldest first."""
     q = select(WorkerTask.id).where(

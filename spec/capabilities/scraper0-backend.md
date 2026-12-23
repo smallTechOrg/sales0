@@ -57,7 +57,12 @@ may add a write action, a post, a connect or a message.
   variants, `SALES0_SCRAPE_MAX_PASSES_PER_KEYWORD`) and sends **one `search_posts` call per pass**: the pass's query,
   date filter, sort (`latest` → `date_posted`), and its caps (posts, scrolls, "see more" clicks, permalink menu
   operations: mapping in `architecture.md`).
-- Passes of one keyword are merged by `source_ref`, first sighting wins, up to the keyword's post cap; scrolls, "see
+- Passes of one keyword are merged by `source_ref` **and by the card's component key** (`ck:<KEY>` ref or
+  `raw_card.component_key`), first sighting wins, up to the keyword's post cap: scraper0 reports one card as
+  `urn:li:activity:N` in a pass that copied its permalink and as `ck:<KEY>` in a later pass that did not (the permalink
+  budget falls 15, 3, 0), so a `source_ref`-only merge counted it twice ("scanned 18 · already seen 6" for 12 posts).
+  A later sighting adds only what the kept post lacked (its URN, its post permalink, missing `raw_card` keys) and is
+  never counted as new (contract gap 11); scrolls, "see
   more" clicks, page loads, permalink attempts / hits, parse errors and field misses are summed; the keyword's stop
   reason is computed as today (`cap`, `no_growth`, `max_scrolls`, `no_results`, `drift`, `page_budget`; scraper0's
   `deadline` reads as `max_scrolls`).
@@ -341,3 +346,8 @@ stated.
     or until `agent login` succeeds", but sales0 learns the early clear only from `GET /v1/runners` (`pacing.cooldown`
     null). sales0 keeps its own logout cool-down (`SALES0_SAFETY_COOLDOWN_CHECKPOINT_MIN`) regardless, and a **Check
     scraper0** that shows no pause clears only the stored scraper0 pause, never sales0's own.
+11. **`source_ref` is not stable across calls.** The same card is `urn:li:activity:N` in a call that copied its
+    permalink and `ck:<component_key>` in one that did not (`max_permalinks` lower or spent), so the contract's "merge
+    passes by `source_ref`" counts it twice. sales0 also merges on `raw_card.component_key` and keeps the URN /
+    permalink from whichever sighting has it. Wanted: the URN whenever the card shows one regardless of the permalink
+    budget, or a stable card id (the component key) as a documented Post field.

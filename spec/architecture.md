@@ -256,8 +256,8 @@ Dependency rule: everything needed at runtime or deploy time goes in `[project].
 - `http_request`: `method`, `path`, `status`, `latency_ms`, `htmx` (bool), `input_summary` (query keys + form field names, no values for password fields), `output_summary` (content-type + bytes).
 - `llm_call`: `feature`, `model`, `prompt_version`, `input_tokens`, `output_tokens`, `cost_usd`, `latency_ms`, `status` (`ok|error`), `error_type`, `fewshot_count`, `input_summary` (first 80 chars of the enquiry text), `output_summary` (verdict + priority + offering_id).
 - `scrape_keyword`: `keyword`, `posts_seen`, `posts_new`, `posts_dupe`, `errors`, `duration_ms`, `status`. Phase 1.1 adds `cards_found`, `parse_errors`, `field_misses` (dict of field → count), `drift` (bool), `no_results` (bool). Phase 1.2 adds `strategy` (`sdui|urn|none`), `permalink_attempts`, `permalinks_found`. The level is WARNING when `status=warning`.
-- `scrape_run`: `status`, totals, `abort_reason`, `duration_ms`. Phase 1.1 adds `layout_warnings` and `browser` (`chrome|chromium`).
-- `linkedin_session`: `action` (`connect|check|run_start`), `result`, `reason`. Phase 1.1 adds `browser` (`chrome|chromium`), `browser_version`, `headless` (bool), `cookie_present` (bool, never the value), `final_path` (URL path only, no query), `status_code`, and `soft_hints` (names of the matched soft DOM hints, possibly empty). When `soft_hints` is empty on a logged-in verdict, a separate WARNING `linkedin_dom_hints_missing` is logged. This is informational and never blocks.
+- `scrape_run`: `status`, totals, `abort_reason`, `duration_ms`. Phase 1.1 adds `layout_warnings` and `browser` (`chrome|chromium`). A run of a scraper0 account (SMA-187 P4) logs `backend: scraper0` instead of `browser`.
+- `linkedin_session`: `action` (`connect|check|run_start`), `result`, `reason`. Phase 1.1 adds `browser` (`chrome|chromium`), `browser_version`, `headless` (bool), `cookie_present` (bool, never the value), `final_path` (URL path only, no query), `status_code`, and `soft_hints` (names of the matched soft DOM hints, possibly empty). When `soft_hints` is empty on a logged-in verdict, a separate WARNING `linkedin_dom_hints_missing` is logged. This is informational and never blocks. A `run_start` line of a scraper0 account (SMA-187 P4) logs `backend: scraper0` and omits `browser`, `browser_version` and `headless` (no local browser is opened); browser runs are unchanged.
 - `browser_launch` (DEBUG): `channel`, `headless`, `profile` (dir name only), `user_agent_overridden` (bool).
 - Cookie values are never logged at any level, never rendered, and never returned by an endpoint. Only presence booleans are allowed.
 - Never log secret values (`api_key_present: bool` only). Never log full raw post text above DEBUG.
@@ -1714,6 +1714,8 @@ def unavailable_message(reaction: Reaction, *, run_as: str, action: str) -> str 
 class PassMerger:
     def __init__(self, keyword: str, cap: int) -> None
     def add(self, result: KeywordScrapeResult) -> list[ScrapedPost]   # the posts NEW to this keyword (first sighting wins, <= cap)
+        # identity = source_ref OR "ck:" + raw_card.component_key (one card is urn:… in one pass, ck:… in another; gap 11);
+        # a later sighting only adds the URN / post permalink / missing raw_card keys the kept post lacked, never returned as new
     full: bool            # len(posts) >= cap
     drift: bool           # some pass drifted (drift_detected); no further pass is sent
     posts: list[ScrapedPost]

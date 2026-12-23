@@ -60,7 +60,7 @@ from sales0.services.costs_report import SpendCapReached, ensure_within_spend_ca
 from sales0.db.models import Keyword, LlmCall, ScrapeRun, ScrapeRunKeyword
 from sales0.llm import LLMClient, get_llm_client
 from sales0.logging import bind_context, get_logger, unbind_context
-from sales0.jobs.session_log import log_run_start
+from sales0.jobs.session_log import backend_for_log, log_run_start
 from sales0.scraper.urls import urn_from_href
 from sales0.scraper.errors import (
     BROWSER_CLOSED_MESSAGE,
@@ -643,6 +643,10 @@ def execute(
     finally:
         run = db.get(ScrapeRun, run_id)
         if run is not None:
+            where: dict[str, object] = (
+                {"backend": "scraper0"} if backend_for_log(db, run.linkedin_account_id) == "scraper0"
+                else {"browser": session_service.browser_channel()}
+            )
             log.info(
                 "scrape_run",
                 status=run.status,
@@ -662,7 +666,7 @@ def execute(
                 abort_reason=run.abort_reason,
                 duration_ms=int((time.monotonic() - started) * 1000),
                 layout_warnings=_layout_warnings(db, run_id),
-                browser=session_service.browser_channel(),
+                **where,
             )
         db.close()
         unbind_context("run_id", "linkedin_account_id")
@@ -718,6 +722,7 @@ def _execute(
     if factory is None:
         budget = max(0, settings.scrape_max_pageloads_per_day - page_loads_today(db, account_id=account_id))
         factory = lambda s: _default_searcher_factory(s, account_id, budget)  # noqa: E731
+    backend = backend_for_log(db, account_id)
 
     info["purged"] = seen_posts.purge_expired(db)
     db.commit()
@@ -753,7 +758,7 @@ def _execute(
             entered = True
             check = getattr(searcher, "session", None)
             log_run_start("connected", "ok", url=getattr(check, "url", None), cookie_present=True,
-                          soft_hints=tuple(getattr(check, "soft_hints", ()) or ()))
+                          soft_hints=tuple(getattr(check, "soft_hints", ()) or ()), backend=backend)
             for index, row in enumerate(rows, start=1):
                 if index > 1:
                     seconds = rng.uniform(settings.scrape_keyword_pause_min_s, settings.scrape_keyword_pause_max_s)
@@ -784,12 +789,12 @@ def _execute(
     except SessionMissing as missing:
         db.rollback()
         session_missing = True
-        log_run_start("not_connected", "no_cookie", url=getattr(missing, "url", None), cookie_present=False)
+        log_run_start("not_connected", "no_cookie", url=getattr(missing, "url", None), cookie_present=False, backend=backend)
     except AccountSafetyStop as stop:
         db.rollback()
         abort_kind, abort_url = stop.kind, stop.url
         if not entered:
-            log_run_start("needs_attention", stop.kind, url=stop.url, cookie_present=True)
+            log_run_start("needs_attention", stop.kind, url=stop.url, cookie_present=True, backend=backend)
         log.warning("scrape_safety_stop", kind=stop.kind, url=stop.url, at_run_start=not entered)
     except BackendUnavailable as exc:  # scraper0 cannot serve this account: the fix is in the message
         db.rollback()

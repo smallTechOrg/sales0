@@ -30,7 +30,7 @@ from sales0.db.engine import get_sessionmaker
 from sales0.db.models import Enquiry, LinkedinProfile, ScrapeRun, ScrapeRunKeyword, SeenPost, WatchRun
 from sales0.jobs import discovery_job
 from sales0.jobs.discovery_job import SAFETY_LABELS, _Run
-from sales0.jobs.session_log import log_run_start
+from sales0.jobs.session_log import backend_for_log, log_run_start
 from sales0.llm import LLMClient
 from sales0.logging import bind_context, get_logger, unbind_context
 from sales0.scraper.errors import (
@@ -381,6 +381,7 @@ def _execute(
     bind_context(linkedin_account_id=account_id)
     if factory is None:
         factory = lambda s: _default_factory(s, account_id)  # noqa: E731
+    backend = backend_for_log(db, account_id)
     seen_posts.purge_expired(db)
     rows = plan_rows(db, run_id)
     run.keywords_planned = len(rows)
@@ -407,18 +408,18 @@ def _execute(
             entered = True
             check = getattr(searcher, "session", None)
             log_run_start("connected", "ok", url=getattr(check, "url", None), cookie_present=True,
-                          soft_hints=tuple(getattr(check, "soft_hints", ()) or ()))
+                          soft_hints=tuple(getattr(check, "soft_hints", ()) or ()), backend=backend)
             cap_hit = watch_phase(state, searcher, rows, sleep, rng)
     except SessionMissing as missing:
         db.rollback()
         session_missing = True
-        log_run_start("not_connected", "no_cookie", url=getattr(missing, "url", None), cookie_present=False)
+        log_run_start("not_connected", "no_cookie", url=getattr(missing, "url", None), cookie_present=False, backend=backend)
     except AccountSafetyStop as stop:
         db.rollback()
         abort_kind = stop.kind
         abort_url = stop.url
         if not entered:
-            log_run_start("needs_attention", stop.kind, url=stop.url, cookie_present=True)
+            log_run_start("needs_attention", stop.kind, url=stop.url, cookie_present=True, backend=backend)
         log.warning("watch_safety_stop", kind=stop.kind, url=abort_url, at_run_start=not entered)
     except BackendUnavailable as exc:  # scraper0 cannot serve this account: the fix is in the message
         db.rollback()

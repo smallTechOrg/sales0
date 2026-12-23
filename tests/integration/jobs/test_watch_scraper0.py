@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import select
+from structlog.testing import capture_logs
 
 from sales0.config import get_settings, reset_settings
 from sales0.db.engine import session_scope
@@ -106,8 +107,14 @@ def test_a_scraper0_watch_stores_the_same_rows_and_hits_as_the_browser(
         fake.on_submit("recent_activity", fake.v2_ok(fake.feed(data["company/acme-example"])))
     else:
         factory = WatchSearcher({k: [scraped_post(p) for p in v] for k, v in data.items()})
-    rid = run_watch(factory)
+    with capture_logs() as logs:
+        rid = run_watch(factory)
     assert run_of(rid)[:6] == ("succeeded", 3, 3, 2, 2, 2)
+    start = next(e for e in logs if e["event"] == "linkedin_session")
+    if backend == "scraper0":  # no local browser is opened: name the backend, never the laptop's Chrome
+        assert start["backend"] == "scraper0" and not {"browser", "browser_version", "headless"} & start.keys()
+    else:
+        assert {"browser", "browser_version", "headless"} <= start.keys() and "backend" not in start
     got = rows(rid)
     assert [g[:5] for g in got] == [("watch:in/meera-a", "done", 2, 2, 1), ("watch:company/acme-example", "done", 1, 1, 1)]
     assert got[0][5] == "1 post by others skipped"

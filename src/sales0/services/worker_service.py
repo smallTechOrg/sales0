@@ -660,9 +660,13 @@ def _stop_after_keyword(db: Session, state: Any, run: ScrapeRun, row: ScrapeRunK
 
 def upload_links(
     db: Session, run_id: int, row_id: int, req: p.UploadLinksRequest, *, now: datetime | None = None,
-    on_applied: Callable[[p.UploadLinksResponse], None] | None = None,
+    on_applied: Callable[[p.UploadLinksResponse], None] | None = None, count: bool = True,
 ) -> p.UploadLinksResponse:
-    """Attach captured permalinks. ``on_applied`` runs before the commit (same transaction), as in ``upload_posts``."""
+    """Attach captured permalinks. ``on_applied`` runs before the commit (same transaction), as in ``upload_posts``.
+
+    ``count=False`` attaches without adding to ``permalinks_found``: the hosted scraper0 driver uses it for a
+    permalink a later pass gave an already-uploaded post, which the local path stores with the post itself and never
+    counts (only resolved short links count, ``discovery_job._Run.capture_links``)."""
     run = _running(db, run_id)
     row = db.get(ScrapeRunKeyword, row_id)
     if row is None or row.run_id != run_id:
@@ -682,8 +686,9 @@ def upload_links(
                     found += 1
         except Exception:  # noqa: BLE001 - one bad link must not lose the others
             log.exception("attach_permalink_failed", seen_post_id=sid)
-    row.permalinks_found += found
-    run.permalinks_found += found
+    if count:
+        row.permalinks_found += found
+        run.permalinks_found += found
     answer = p.UploadLinksResponse(attached=found)
     if on_applied is not None:
         on_applied(answer)

@@ -135,6 +135,8 @@ def test_the_research_button_on_the_prospect_page_submits_and_the_page_follows_t
         db.get(WorkerTask, tid).scraper0_next_poll_at = utcnow() - timedelta(seconds=1)  # the poll interval has passed
     html = web.get(f"/pipeline/prospects/{pid}").text  # this view polls once: still running
     assert 'data-state="claimed"' in html and "being read through scraper0" in html and fake.polls == [job]
+    # the info tip names scraper0 as the reader, never the laptop worker
+    assert "the LinkedIn company page once scraper0 has read it." in html and "laptop worker" not in html
     with session_scope() as db:
         db.get(WorkerTask, tid).scraper0_next_poll_at = utcnow() - timedelta(seconds=1)
     html = web.get(f"/pipeline/prospects/{pid}").text

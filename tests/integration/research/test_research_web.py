@@ -146,3 +146,12 @@ def test_without_web_search_the_card_says_so_and_research_still_runs(
     assert not any(r.server_tools for r in llm.requests)
     reset_settings()
     reset_llm_client()
+
+
+def test_the_info_tip_names_the_laptop_worker_for_a_browser_account(web: TestClient) -> None:
+    """A browser account's company page is fetched by the laptop worker (a scraper0 account's tip names scraper0:
+    ``test_company_page_scraper0``)."""
+    pid = make_prospect()
+    page = web.get(f"/pipeline/prospects/{pid}").text
+    assert "the LinkedIn company page once the laptop worker has fetched it." in page
+    assert "scraper0 has read it" not in page

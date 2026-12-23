@@ -190,6 +190,77 @@ def test_merger_stop_reasons_match_the_browser_scan() -> None:
     assert A.PassMerger("k", cap=0).full
 
 
+def _card(n: int, *, urn: bool, **fields) -> dict:
+    """The same SDUI card as scraper0 reports it: with its URN + permalink (a pass that copied the link) or as
+    ``ck:<KEY>`` with the author's profile as ``url`` (a pass with ``max_permalinks`` 0)."""
+    post = F.post(n, **fields)
+    key = f"cardKey{n:04d}"
+    post["raw_card"] = {**post["raw_card"], "component_key": key}
+    if not urn:
+        post.update(source_ref=f"ck:{key}", url=post["author_profile_url"], link_kind="profile")
+    return post
+
+
+def test_merger_same_card_under_urn_and_ck_refs_is_one_post_and_keeps_the_permalink() -> None:
+    # Live finding: passes 1..3 send max_permalinks 15, 3, 0, so one card comes back as urn:… then as ck:… (or the
+    # reverse); merging by source_ref alone counted 12 distinct posts as "scanned 18 · already seen 6".
+    m = A.PassMerger("hiring ai trainer", cap=10)
+    new1 = m.add(_pass([_card(1, urn=True), _card(2, urn=False, text="first sighting")]))
+    new2 = m.add(_pass([_card(1, urn=False), _card(2, urn=True, text="second sighting"), _card(3, urn=False)]))
+    assert [p.source_ref for p in new1] == ["urn:li:activity:7300000000000000001", "ck:cardKey0002"]
+    assert [p.source_ref for p in new2] == ["ck:cardKey0003"]  # never returned twice
+    r = m.result()
+    assert len(r.posts) == 3 and r.passes == 2
+    one, two, three = r.posts
+    assert one.source_ref == "urn:li:activity:7300000000000000001" and one.link_kind == "post"
+    # first sighting wins (text), the URN / permalink of the later sighting is kept
+    assert two.text == "first sighting"
+    assert two.source_ref == "urn:li:activity:7300000000000000002"
+    assert two.url.endswith("/feed/update/urn:li:activity:7300000000000000002/") and two.link_kind == "post"
+    assert three.source_ref == "ck:cardKey0003" and three.link_kind == "profile"
+    # a third pass seeing card 2 as ck: again matches the upgraded post (by component key), and the state survives JSON
+    back = A.PassMerger.from_dict(json.loads(json.dumps(m.to_dict())))
+    assert back.add(_pass([_card(2, urn=False), _card(1, urn=True)])) == []
+    assert len(back.posts) == 3
+
+
+def test_merger_returns_a_card_seen_twice_in_one_pass_once_in_its_upgraded_form() -> None:
+    # the hosted driver uploads what add() returns: the stale first sighting would lose the permalink
+    m = A.PassMerger("hiring ai trainer", cap=10)
+    new = m.add(_pass([_card(1, urn=False, text="first sighting"), _card(1, urn=True, text="second sighting")]))
+    assert len(new) == 1 and new[0] is m.posts[0]
+    assert new[0].source_ref == "urn:li:activity:7300000000000000001" and new[0].link_kind == "post"
+    assert new[0].url.endswith("/feed/update/urn:li:activity:7300000000000000001/")
+    assert new[0].text == "first sighting"  # first sighting still wins the rest
+
+
+def test_merger_component_key_merge_ignores_missing_or_bad_keys_and_respects_the_cap() -> None:
+    m = A.PassMerger("k", cap=2)
+    a, b = F.post(1), F.post(2)
+    a["raw_card"] = {**a["raw_card"], "component_key": "bad key"}  # whitespace: not a usable key
+    b["raw_card"] = {**b["raw_card"], "component_key": "bad key"}
+    assert len(m.add(_pass([a, b]))) == 2  # distinct URNs, an invalid shared key never merges them
+    # at the cap, a later URN sighting of a kept ck: card still upgrades it
+    capped = A.PassMerger("k", cap=1)
+    capped.add(_pass([_card(5, urn=False)]))
+    assert capped.add(_pass([_card(6, urn=True), _card(5, urn=True)])) == []
+    assert [p.source_ref for p in capped.posts] == ["urn:li:activity:7300000000000000005"]
+
+
+def test_merger_never_merges_two_sightings_with_different_urns() -> None:
+    # a shared component key is not proof: two different post URNs are two posts
+    m = A.PassMerger("k", cap=5)
+    a, b = _card(1, urn=True), _card(2, urn=True)
+    b["raw_card"] = {**b["raw_card"], "component_key": a["raw_card"]["component_key"]}
+    assert len(m.add(_pass([a]))) == 1
+    new = m.add(_pass([b]))
+    assert [p.source_ref for p in new] == ["urn:li:activity:7300000000000000002"]
+    assert [p.source_ref for p in m.posts] == ["urn:li:activity:7300000000000000001",
+                                                "urn:li:activity:7300000000000000002"]
+    # a ck: sighting of that key (no URN) still merges into the first kept post
+    assert m.add(_pass([_card(1, urn=False)])) == [] and len(m.posts) == 2
+
+
 def test_merger_json_round_trip() -> None:
     m = A.PassMerger("hiring ai trainer", cap=4)
     m.add(_pass([F.post(1), F.post(3, short_link=True)], scrolls=3, field_misses={"truncated": 1}, cards_found=7))
