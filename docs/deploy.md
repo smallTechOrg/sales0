@@ -291,6 +291,25 @@ the approval hash covers the bytes, which are re-read and re-verified at send ti
 were written to `/tmp` and lost on every restart; migration `q13_followch_3e7a6c58` marks those rows "file missing -
 upload again" (Outreach > Decks), and uploading the same PDF again restores them in place.
 
+## 5a. LinkedIn through scraper0 (second read backend)
+
+An account switched to **scraper0 runner** (Setup → LinkedIn accounts → Reads through) reads LinkedIn through that
+person's scraper0 local runner instead of the laptop worker. Other accounts keep the worker.
+
+One-time setup (spec/capabilities/scraper0-backend.md):
+1. Infra repo: secrets `sales0-scraper0-api-key` and `sales0-scraper0-tick-token` (containers + `sales0-run` access) and
+   the paused Cloud Scheduler job `sales0-scraper0-tick` (`product_sales0.tf`).
+2. A scraper0 API key (scraper0 dashboard → API keys) into Secret Manager, never printed:
+   `pbpaste | gcloud secrets versions add sales0-scraper0-api-key --project ai-agent-boilerplate0 --data-file=-`
+3. `deploy/deploy.sh --apply --step secrets` (adds the tick token if it has no version), then deploy (GitHub Actions or
+   `--step deploy`): the service gets `SALES0_SCRAPER0_BASE_URL` and mounts the key and token once they have versions.
+4. `deploy/deploy.sh --apply --step scheduler`: sets the job's bearer header from the token and resumes it. Every
+   minute it calls `POST /api/scraper0/tick`, which advances hosted scraper0 runs; without it a run only moves while
+   someone has the Runs page open.
+5. In scraper0: the person pairs a runner, signs it in to LinkedIn, and an admin locks the LinkedIn read actions.
+
+Turn it off: switch accounts back to "This app's browser"; `gcloud scheduler jobs pause sales0-scraper0-tick`.
+
 ## 6. Gmail OAuth (per member)
 
 Gmail needs a **Web application** OAuth client (the Desktop type only allows loopback redirects). In the Google Cloud
