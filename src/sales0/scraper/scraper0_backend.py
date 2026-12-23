@@ -57,7 +57,7 @@ from sales0.scraper.scraper0_adapt import (
     unavailable_message,
 )
 from sales0.scraper.scraper0_client import RunnerInfo, Scraper0Client, Scraper0Error, Scraper0Target
-from sales0.scraper.search import apply_links
+from sales0.scraper.links import apply_links
 from sales0.scraper.types import KeywordScrapeResult, LinkCaptureResult, SessionCheckResult
 from sales0.scraper.urls import base_url
 from sales0.scraper.variants import plan_passes
