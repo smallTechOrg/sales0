@@ -279,3 +279,20 @@ def test_badge_counts_only_what_the_page_shows_sma257(web: TestClient, team: Tea
     assert 'id="replies-unread" title="Replies waiting for you" hidden hx-swap-oob="true"' in resp.text
     resp = web.post(f"/replies/{rid}/handled", data={"handled": "0"}, headers=HX)
     assert 'hx-swap-oob="true">1<' in resp.text
+
+
+def test_reply_badges_show_exact_counts(web: TestClient, team: Team, db) -> None:  # noqa: ANN001
+    m1 = sent_message(db, team.ann)
+    m2 = sent_message(db, team.ann, subject="second")
+    for _ in range(3):
+        add_reply(team.ann.id, m1.id)
+    add_reply(team.ann.id, m2.id)
+    add_reply(team.ann.id, m2.id, handled=True)
+    for m in (m1, m2):
+        m.reply_status = "replied"
+    db.commit()
+    act_as(web, team.ann)
+    nav = re.search(r'id="replies-unread"[^>]*>\s*(\d+)\s*<', web.get("/replies").text)
+    assert nav and nav.group(1) == "4"
+    outbox = web.get("/outreach").text
+    assert "Replied (3)" in outbox and "Replied (2)" in outbox
