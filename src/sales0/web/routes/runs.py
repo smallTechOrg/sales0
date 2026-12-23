@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from sales0.config import get_settings
 from sales0.db.engine import get_db
 from sales0.db.models import TeamMember
+from sales0.errors import DomainError
 from sales0.services import runs as runs_service
 from sales0.services.views import RunView
 from sales0.web.acting import get_acting_member_optional, require_admin
@@ -109,6 +110,21 @@ def _scraper0_run(db: Session, run: RunView | None, active: bool) -> dict | None
     return {"email": linkedin_accounts.scraper0_run_as(db, account_id), "poll_s": f"{settings.scraper0_poll_s:g}"}
 
 
+def _idle_scraper0(db: Session, active: bool) -> dict | None:
+    """Hosted and idle, when the default account (the one "Queue a run" uses) reads through scraper0: the panel says
+    the person's scraper0 runner does the run, not the laptop worker. ``email`` is shown, never logged."""
+    if active or not get_settings().is_hosted:
+        return None
+    from sales0.services import linkedin_accounts, read_backend
+
+    try:
+        if read_backend.backend_of(db, None) != "scraper0":
+            return None
+        return {"email": linkedin_accounts.scraper0_run_as(db, None)}
+    except DomainError:
+        return None
+
+
 def _panel_ctx(db: Session, run: RunView | None, last_run: RunView | None = None) -> dict:
     """``run`` is the run this panel tracks (data-run-id, polling); ``last_run`` is only
     shown as a "Last run …" outcome on a fresh idle page and never sets data-run-id, so a
@@ -136,6 +152,7 @@ def _panel_ctx(db: Session, run: RunView | None, last_run: RunView | None = None
         "hosted": get_settings().is_hosted,
         "worker": hosted_worker(db),
         "scraper0_run": _scraper0_run(db, run, active),
+        "idle_scraper0": _idle_scraper0(db, active),
     }
 
 
