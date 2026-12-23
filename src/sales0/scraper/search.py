@@ -94,7 +94,8 @@ from sales0.scraper.types import (
     StopReason,
 )
 from sales0.scraper.variants import plan_passes
-from sales0.scraper.urls import base_url, canonical_post_url, link_kind_of, search_url, urn_from_href
+from sales0.scraper.links import apply_links  # re-exported: pure, importable without Playwright
+from sales0.scraper.urls import base_url, canonical_post_url, search_url
 
 log = get_logger("sales0.scraper.search")
 
@@ -728,18 +729,3 @@ class _PassOutcome:
     stop: StopReason
 
 
-def apply_links(posts: Sequence[ScrapedPost], links: dict[str, str]) -> list[ScrapedPost]:
-    """Pure: upgrade posts that got a permalink (url, post link kind, and the URN as source_ref when
-    the link carries one). A post whose new ref repeats an earlier one is dropped."""
-    out: list[ScrapedPost] = []
-    seen: set[str] = set()
-    for post in posts:
-        url = links.get(post.source_ref)
-        if url:
-            ref = urn_from_href(url) or post.source_ref
-            post = replace(post, source_ref=ref, url=url, link_kind=link_kind_of(url) or "post")
-        if post.source_ref in seen:
-            continue
-        seen.add(post.source_ref)
-        out.append(post)
-    return out

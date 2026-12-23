@@ -38,12 +38,23 @@ import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
-from playwright.sync_api import ElementHandle, Page
-from playwright.sync_api import Error as PlaywrightError
+
+# The hosted image has no Playwright: the scraper0 driver imports this module only for resolve_short_link (plain
+# httpx). The menu capture below runs only in the laptop worker, where Playwright is installed.
+try:
+    from playwright.sync_api import Error as PlaywrightError
+except ImportError:  # pragma: no cover - the hosted image; see tests/unit/test_hosted_imports.py
+
+    class PlaywrightError(Exception):  # type: ignore[no-redef]
+        """Stand-in: never raised without Playwright."""
+
+
+if TYPE_CHECKING:
+    from playwright.sync_api import ElementHandle, Page
 
 from sales0.logging import get_logger
 from sales0.scraper import selectors as S
