@@ -79,3 +79,21 @@ def test_hosted_with_scraper0_switches_an_account_and_checks_it(scraper0_on: Non
 
     back = hosted.post(f"/setup/linkedin/accounts/{account_id}/reads", data={"read_backend": "browser"}, headers=HX)
     assert back.status_code == 200 and "reads LinkedIn with this app's browser again" in back.text.replace("&#39;", "'")
+
+
+def test_hosted_runs_idle_copy_follows_the_default_accounts_backend(scraper0_on: None, hosted: TestClient) -> None:
+    """Idle Runs panel: the laptop worker copy (and its offline hint) while the default account reads through the
+    worker; the scraper0 runner copy once it reads through scraper0."""
+    sign_in(hosted, hosted.zer0, get_settings().admin_email, role="admin")
+    before = hosted.get("/runs").text
+    assert "the laptop worker (<code>sales0 worker</code>)" in before
+    assert 'id="scraper0-idle-note"' not in before
+
+    account_id = _account_id()
+    resp = hosted.post(f"/setup/linkedin/accounts/{account_id}/reads",
+                       data={"read_backend": "scraper0", "scraper0_run_as": EMAIL}, headers=HX)
+    assert resp.status_code == 200, resp.text
+    after = hosted.get("/runs").text
+    assert 'id="scraper0-idle-note"' in after and f"(for {EMAIL})" in after
+    assert "laptop worker (<code>sales0 worker</code>)" not in after
+    assert 'id="worker-offline-hint"' not in after

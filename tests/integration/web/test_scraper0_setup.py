@@ -285,7 +285,7 @@ def test_check_paused_stores_the_pause_and_a_later_clear_check_clears_only_it(
     fake.runners = [runner(cooldown={"kind": "captcha", "until": until.isoformat()})]
     state, html = _check(app_client, account_id)
     assert state == "paused" and "badge--warn" in html
-    assert re.search(r"LinkedIn signed in · 123 / 2000 page loads today · paused until \d\d:\d\d \(captcha\)", html), html
+    assert re.search(r"LinkedIn signed in · 123 / 2000 page loads today · paused until \d\d:\d\d( tomorrow)? \(captcha\)", html), html
     stored = _row(account_id)
     assert stored.scraper0_cooldown_kind == "captcha" and stored.scraper0_cooldown_until is not None
     assert abs((stored.scraper0_cooldown_until.replace(tzinfo=until.tzinfo) - until).total_seconds()) < 1

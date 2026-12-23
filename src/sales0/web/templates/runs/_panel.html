@@ -61,7 +61,9 @@
           <span id="run-now-reason" class="field__error" data-reason-code="{{ eligibility.reason_code or '' }}">{{ eligibility.reason }}</span>
         {% endif %}
       </div>
-      {% if hosted %}
+      {% if hosted and idle_scraper0 %}
+        <p class="muted" id="scraper0-idle-note">Queue a run and your scraper0 runner{% if idle_scraper0.email %} (for {{ idle_scraper0.email }}){% endif %} searches LinkedIn in its own Chrome and sends the posts here for AI triage. You can close this tab; progress is kept.</p>
+      {% elif hosted %}
         <p class="muted">Queue a run and the laptop worker (<code>sales0 worker</code>) picks it up, searches LinkedIn with its own Chrome and uploads the posts here for AI triage. You can close this tab; progress is kept.</p>
         {% if worker and not worker.online %}<p class="outcome outcome--warn" id="worker-offline-hint">{{ worker.offline_hint }}</p>{% endif %}
       {% else %}
