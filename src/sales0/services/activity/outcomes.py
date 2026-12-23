@@ -55,13 +55,16 @@ METRICS: dict[str, tuple[str, str, str]] = {
     # SMA-210: a reply came in (each company once); "Enquiries contacted" is a secondary metric (the weekly table)
     "enquiries_responded": ("Enquiries responded", "Enquiries", "Replies to our emails, responses logged, leads opened and meetings; each company once"),
     "enquiries_closed": ("Enquiries closed", "Enquiries", "Discards, closes and lost / no response, with their reasons"),
-    "meetings": ("Meetings held", "Enquiries", "Meetings logged on the company page (a proposed or mentioned meeting does not count)"),
+    "meetings": ("Meetings held", "Enquiries", "Meetings logged with enquiry companies (a proposed or mentioned meeting does not count)"),
     # SMA-215: decks uploaded as a custom profile / proposal, each once, in the period of their date of creation
     "custom_profiles": ("New custom profiles", "Enquiries", "Decks uploaded as a custom profile, by their date of creation; each once"),
     "proposals": ("New proposals", "Enquiries", "Decks uploaded as a proposal, by their date of creation; each once"),
-    "pricing": ("Pricing asked", "Enquiries", "Follow-ups and notes, read in the background"),
-    # SMA-211: people contacted at companies we approached, each person once (never mixed into the enquiry numbers)
-    "outreach_started": ("Prospect outreach started", "Prospect outreach", "People contacted at companies we approached, each person once: first contacts, follow-up logs, emails, notes"),
+    "pricing": ("Pricing asked", "Enquiries", "Enquiry companies that asked for pricing (follow-ups and notes, read in the background)"),
+    # SMA-211 / 269: companies and people contacted at companies we approached, each once (never mixed into the enquiry numbers)
+    "outreach_companies": ("Companies contacted", "Prospect outreach", "Companies we approached, each company once: first contacts, follow-up logs, emails, notes"),
+    "outreach_started": ("People contacted", "Prospect outreach", "People contacted at companies we approached, each person once: first contacts, follow-up logs, emails, notes"),
+    "outreach_meetings": ("Meetings held", "Prospect outreach", "Meetings logged with companies we approached"),
+    "outreach_pricing": ("Pricing asked", "Prospect outreach", "Companies we approached that asked for pricing (follow-ups and notes, read in the background)"),
     "outreach_contacts_closed": ("Outreach contacts closed", "Prospect outreach", "People who said no or did not respond, or whose prospect closed"),
     "outreach_closed": ("Prospect outreach closed", "Prospect outreach", "Stage history: outreach prospects closed"),
     "converted_lead": ("Converted to lead", "Conversion", "Stage history: a lead was opened"),
@@ -323,6 +326,7 @@ class _Ctx:
         self.db = db
         self.companies = dict(db.execute(select(Company.id, Company.name)).tuples().all())
         self.paths = dict(db.execute(select(Company.id, Company.pipeline_path)).tuples().all())
+        self.enquiry_companies = set(db.scalars(select(Enquiry.company_id).where(Enquiry.company_id.is_not(None)).distinct()))
         self.prospect = {pid: (cid, src, origin, contact) for pid, cid, src, origin, contact in db.execute(
             select(Prospect.id, Prospect.company_id, Prospect.source, Prospect.origin_enquiry_id, Prospect.contact_id))}
         self.contact_names = {i: n or "" for i, n in db.execute(select(Contact.id, Contact.full_name))}
@@ -339,7 +343,12 @@ class _Ctx:
                 return False
             if src in ("manual", "import", "sheet"):
                 return self.paths.get(company_id or _cid) != "enquiry"
-        return self.paths.get(company_id) == "outreach"
+            company_id = company_id or _cid
+        path = self.paths.get(company_id) if company_id else None
+        if path:
+            return path == "outreach"
+        # SMA-269: not in the pipeline (or closed before it had a path): outreach unless an enquiry brought it in
+        return company_id is not None and company_id not in self.enquiry_companies
 
 
 def _href(company_id: int | None, enquiry_id: int | None = None) -> str:
@@ -427,9 +436,10 @@ def _activity_facts(db: Session, ctx: _Ctx, start: datetime, end: datetime) -> l
         base = {"at": at, "company_id": cid, "company": ctx.name(cid, "—"), "person": person, "to": ACTIVITY_TYPE_LABELS[ev.event_type],
                 "who": "Read from a " + ev.source.replace("_", " ") + (" (AI)" if ev.read_by == "ai" else ""),
                 "why": f"{ev.channel.title()}, {ev.direction}", "href": _href(cid), "channel": ev.channel}
-        if ev.event_type in ACTIVITY_METRIC:
-            facts.append(Fact(ACTIVITY_METRIC[ev.event_type], **base))  # type: ignore[arg-type]
-        if ctx.outreach(ev.prospect_id, cid) and person:
+        out = ctx.outreach(ev.prospect_id, cid)
+        if ev.event_type in ACTIVITY_METRIC:  # SMA-269: an outreach company's pricing question is outreach
+            facts.append(Fact(("outreach_" if out else "") + ACTIVITY_METRIC[ev.event_type], **base))  # type: ignore[arg-type]
+        if out and person:
             if ev.event_type in ("rejection", "no_response"):
                 facts.append(Fact("outreach_contacts_closed", **{**base, "category": "rejected_by_them" if ev.event_type == "rejection"
                                                                    else "no_response"}))  # type: ignore[arg-type]
@@ -455,7 +465,7 @@ def _meeting_facts(db: Session, ctx: _Ctx, start: datetime, end: datetime) -> li
     for m in db.scalars(select(Meeting).where(Meeting.held_at >= start, Meeting.held_at < end)):
         people = ", ".join(n or "" for n in db.scalars(
             select(Contact.full_name).join(MeetingPerson, MeetingPerson.contact_id == Contact.id).where(MeetingPerson.meeting_id == m.id)))
-        out.append(Fact("meetings", ensure_utc(m.held_at), m.company_id, ctx.name(m.company_id, "—"), people, "", "Meeting held",
+        out.append(Fact("outreach_meetings" if ctx.outreach(None, m.company_id) else "meetings", ensure_utc(m.held_at), m.company_id, ctx.name(m.company_id, "—"), people, "", "Meeting held",
                         m.actor, m.title, _href(m.company_id)))
     return out
 
@@ -506,7 +516,10 @@ def facts_for(db: Session, start: datetime, end: datetime, *, offering_id: int |
 
 
 # ------------------------------------------------------------------------------------------------ the page
-def _tiles(facts: list[Fact], prev: list[Fact]) -> list[Tile]:
+SHARED_GROUPS = ("Conversion", "Leads by stage")  # SMA-269: shown with the split (from enquiries / from outreach)
+
+
+def _tiles(facts: list[Fact], prev: list[Fact], outreach: Any = None) -> list[Tile]:
     by: dict[str, list[Fact]] = defaultdict(list)
     for f in facts:
         by[f.metric].append(f)
@@ -516,8 +529,13 @@ def _tiles(facts: list[Fact], prev: list[Fact]) -> list[Tile]:
     out = []
     for key, (label, group, source) in METRICS.items():
         rows = by.get(key, [])
+        note = ""
+        if group in SHARED_GROUPS and outreach is not None and rows:
+            out_keys = {f.key for f in rows if outreach(None, f.company_id)}
+            note = f"{len({f.key for f in rows}) - len(out_keys)} from enquiries · {len(out_keys)} from outreach"
         out.append(Tile(key, label, group, source, len({f.key for f in rows}), len({f.company_key for f in rows}), len(before.get(key, ())),
-                        records=len(rows), unit="people" if key in PEOPLE_METRICS else "decks" if key in DECK_METRICS.values() else "companies"))
+                        note=note, records=len(rows),
+                        unit="people" if key in PEOPLE_METRICS else "decks" if key in DECK_METRICS.values() else "companies"))
     return out
 
 
@@ -532,7 +550,7 @@ def _funnel(db: Session, facts: list[Fact], enquiry_rows: list[tuple[Any, ...]])
 
     added = {f"c{r.company_id}" if r.company_id else f"e{r.id}" for r in enquiry_rows}
     qualified = companies("enquiries_qualified")
-    contacted = companies("enquiries_contacted") | companies("outreach_started")
+    contacted = companies("enquiries_contacted") | companies("outreach_companies")
     lead = companies("converted_lead")
     engaged = companies("lead_engaged")
     won = companies("converted_customer")
@@ -557,7 +575,7 @@ def _funnel(db: Session, facts: list[Fact], enquiry_rows: list[tuple[Any, ...]])
     steps = [
         ("added", "Enquiries added", len(added), span(None, "accepted"), ""),
         ("qualified", "Qualified", len(qualified), span("accepted", "contacted"), ""),
-        ("contacted", "Contacted", len(contacted), span("contacted", "lead"), "Enquiries and outreach prospects"),
+        ("contacted", "Contacted", len(contacted), span("contacted", "lead"), "Enquiry companies and outreach companies"),
         ("lead", "Converted to lead", len(lead), span("lead", "engaged"), ""),
         ("engaged", "Engaged", len(engaged), span("engaged", "won"), ""),
         ("won", "Won", len(won), (None, 0), ""),
@@ -707,7 +725,7 @@ def build(db: Session, *, period: str = DEFAULT_PERIOD, offering_id: int | None 
     ctx = _Ctx(db)
     facts, rows = facts_for(db, start, end, offering_id=offering_id, ctx=ctx)
     prev, _prev_rows = facts_for(db, start - span, start, offering_id=offering_id, ctx=ctx)
-    tiles = _tiles(facts, prev)
+    tiles = _tiles(facts, prev, ctx.outreach)
     closed = [f for f in facts if f.metric in ("enquiries_closed", "outreach_closed", "lead_lost")]
     by_cat: Counter[str] = Counter()
     seen: set[tuple[str, str]] = set()

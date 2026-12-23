@@ -33,6 +33,7 @@ from sales0.services.metrics.compute import relevant_clause
 from sales0.services.metrics.weeks import Bucketer, Week, last_weeks
 
 TARGET_PREFIX = "secondary_target."
+Side = Callable[[int | None, int | None], bool]  # (prospect_id, company_id) -> on this side (enquiry / outreach)
 DEFAULT_WEEKS = 4
 WEEK_CHOICES = (4, 8, 12)
 
@@ -52,13 +53,21 @@ DEFS: tuple[Def, ...] = (
     # SMA-210: "Enquiries contacted" lives here: companies we reached out to, each once (not only once they replied)
     Def("first_contact", "Enquiries contacted", "Enquiries contacted", 25,
         "Companies we reached out to, each once: first contacts, follow-up logs, emails sent, notes (not prospect outreach)"),
-    Def("first_follow_up", "Enquiries contacted", "First follow-up", 20, "Companies moved to Follow-up (stage history)"),
+    Def("first_follow_up", "Enquiries contacted", "First follow-up", 20, "Enquiry companies moved to Follow-up (stage history)"),
     Def("final_or_closed", "Enquiries contacted", "Final follow-up or closure", None,
-        "Companies moved to Final follow-up, or closed (stage history)"),
-    Def("whatsapp_sent", "Enquiries contacted", "WhatsApp messages sent", None, "Follow-ups and notes on WhatsApp, sent by us"),
-    Def("calls_made", "Enquiries contacted", "Calls made", None, "Follow-ups and notes that were calls we made"),
+        "Enquiry companies moved to Final follow-up, or closed (stage history)"),
+    Def("whatsapp_sent", "Enquiries contacted", "WhatsApp messages sent", None, "Follow-ups and notes on WhatsApp to enquiry companies, sent by us"),
+    Def("calls_made", "Enquiries contacted", "Calls made", None, "Follow-ups and notes that were calls we made to enquiry companies"),
     Def("meeting_or_pricing", "Enquiries contacted", "Meeting or pricing fixed", 4,
-        "Meetings logged, and companies that asked for pricing"),
+        "Meetings logged with enquiry companies, and enquiry companies that asked for pricing"),
+    # SMA-269: prospect outreach (companies we approached) is counted here, never in the enquiry rows above
+    Def("out_companies", "Prospect outreach", "Companies contacted", None, "Companies we approached, each once (first contact)"),
+    Def("out_people", "Prospect outreach", "People contacted", None, "People at those companies, each once (first contact)"),
+    Def("out_follow_up", "Prospect outreach", "First follow-up", None, "Outreach companies moved to Follow-up (stage history)"),
+    Def("out_whatsapp", "Prospect outreach", "WhatsApp messages sent", None, "Follow-ups and notes on WhatsApp to outreach companies"),
+    Def("out_calls", "Prospect outreach", "Calls made", None, "Calls we made to outreach companies"),
+    Def("out_meeting_or_pricing", "Prospect outreach", "Meeting or pricing fixed", None,
+        "Meetings logged with outreach companies, and outreach companies that asked for pricing"),
     Def("people_tracked", "Community", "People being tracked", 4, "LinkedIn profiles newly tracked"),
     Def("runs", "Community", "Number of runs", 20, "Discovery and profile-watch runs started"),
     Def("prospects_found", "Research", "Prospects found", 40, "Companies added to approach (not from an enquiry)"),
@@ -134,9 +143,10 @@ def _at_day(d) -> datetime:  # type: ignore[no-untyped-def]
 
 
 def _activity(db: Session, lo: datetime, hi: datetime, *, channel: str | None = None, direction: str | None = None,
-              types: Iterable[str] | None = None) -> list[tuple[object, datetime]]:
+              types: Iterable[str] | None = None, side: Side | None = None) -> list[tuple[object, datetime]]:
     tz = get_settings().tz
-    stmt = select(ActivityEvent.source, ActivityEvent.source_id, ActivityEvent.happened_on).where(
+    stmt = select(ActivityEvent.source, ActivityEvent.source_id, ActivityEvent.happened_on, ActivityEvent.prospect_id,
+                  ActivityEvent.company_id).where(
         ActivityEvent.happened_on >= lo.astimezone(tz).date(), ActivityEvent.happened_on <= hi.astimezone(tz).date(),
         ActivityEvent.confidence >= MIN_CONFIDENCE)
     if channel:
@@ -146,10 +156,10 @@ def _activity(db: Session, lo: datetime, hi: datetime, *, channel: str | None = 
     if types is not None:
         stmt = stmt.where(ActivityEvent.event_type.in_(tuple(types)))
     # one per note: a note that mentions two follow-ups on WhatsApp is still one message logged
-    return [((src, sid), _at_day(on)) for src, sid, on in db.execute(stmt)]
+    return [((src, sid), _at_day(on)) for src, sid, on, pid, cid in db.execute(stmt) if side is None or side(pid, cid)]
 
 
-def _first_contacts(db: Session, lo: datetime, hi: datetime, channel: str | None = None) -> list[tuple[object, datetime]]:
+def _first_contacts(db: Session, lo: datetime, hi: datetime, channel: str | None = None, side: Side | None = None) -> list[tuple[object, datetime]]:
     stmt = select(StageEvent.company_id, StageEvent.prospect_id, StageEvent.occurred_at, StageEvent.channel).where(
         StageEvent.entity == "prospect", StageEvent.from_stage == "new", StageEvent.to_stage == "contacted",
         StageEvent.occurred_at >= lo, StageEvent.occurred_at < hi)
@@ -157,36 +167,53 @@ def _first_contacts(db: Session, lo: datetime, hi: datetime, channel: str | None
     for cid, pid, at, ch in db.execute(stmt):
         if channel and not (ch or "").lower().startswith(channel):
             continue
+        if side is not None and not side(pid, cid):
+            continue
         out.append((cid or f"p{pid}", ensure_utc(at)))
     return out
 
 
-def _enquiry_firsts(db: Session, lo: datetime, hi: datetime) -> list[tuple[object, datetime]]:
+def _firsts(db: Session, lo: datetime, hi: datetime, metric: str, cache: dict) -> list[tuple[object, datetime]]:
     from sales0.services.activity import touches
 
-    return [(k, t.at) for k, t in touches.by_path(db)["enquiries_contacted"].items() if lo <= t.at < hi]
+    if "firsts" not in cache:
+        cache["firsts"] = touches.by_path(db)
+    return [(k, t.at) for k, t in cache["firsts"][metric].items() if lo <= t.at < hi]
 
 
-def _counters(db: Session, lo: datetime, hi: datetime) -> dict[str, Callable[[], Iterable[tuple[object, datetime]]]]:
+def _counters(db: Session, lo: datetime, hi: datetime, cache: dict | None = None) -> dict[str, Callable[[], Iterable[tuple[object, datetime]]]]:
+    """SMA-269: enquiry sourcing and prospect outreach are counted apart; an outreach touch never adds to an enquiry row."""
+    from sales0.services.activity.outcomes import _Ctx
+
+    cache = {} if cache is None else cache
+    if "ctx" not in cache:
+        cache["ctx"] = _Ctx(db)
+    is_out: Side = cache["ctx"].outreach
+
+    def is_enq(pid: int | None, cid: int | None) -> bool:
+        return not is_out(pid, cid)
+
     def enquiries(origin: str) -> Iterable[tuple[object, datetime]]:
         return [(eid, ensure_utc(at)) for eid, at in db.execute(
             select(Enquiry.id, Enquiry.date_added).where(relevant_clause(), Enquiry.origin == origin,
                                                          Enquiry.date_added >= lo, Enquiry.date_added < hi))]
 
-    def stages(entity: str, to: tuple[str, ...]) -> Iterable[tuple[object, datetime]]:
-        return [(cid or f"x{eid}", ensure_utc(at)) for cid, eid, at in db.execute(
-            select(StageEvent.company_id, StageEvent.entity_id, StageEvent.occurred_at).where(
+    def stages(entity: str, to: tuple[str, ...], side: Side) -> Iterable[tuple[object, datetime]]:
+        return [(cid or f"x{eid}", ensure_utc(at)) for cid, eid, pid, ent, at in db.execute(
+            select(StageEvent.company_id, StageEvent.entity_id, StageEvent.prospect_id, StageEvent.entity, StageEvent.occurred_at).where(
                 StageEvent.entity.in_((entity,) if entity != "*" else ("prospect", "enquiry", "company")),
-                StageEvent.to_stage.in_(to), StageEvent.occurred_at >= lo, StageEvent.occurred_at < hi))]
+                StageEvent.to_stage.in_(to), StageEvent.occurred_at >= lo, StageEvent.occurred_at < hi))
+            if (ent == "enquiry" and side is is_enq) or (ent != "enquiry" and side(pid, cid))]
 
-    def meeting_or_pricing() -> Iterable[tuple[object, datetime]]:
-        held = [(f"m{mid}", ensure_utc(at)) for mid, at in db.execute(
-            select(Meeting.id, Meeting.held_at).where(Meeting.held_at >= lo, Meeting.held_at < hi))]
+    def meeting_or_pricing(side: Side) -> Iterable[tuple[object, datetime]]:
+        held = [(f"m{mid}", ensure_utc(at)) for mid, cid, at in db.execute(
+            select(Meeting.id, Meeting.company_id, Meeting.held_at).where(Meeting.held_at >= lo, Meeting.held_at < hi)) if side(None, cid)]
         tz = get_settings().tz
-        pricing = [(f"c{cid}", _at_day(on)) for cid, on in db.execute(
-            select(ActivityEvent.company_id, ActivityEvent.happened_on).where(
+        pricing = [(f"c{cid}", _at_day(on)) for cid, pid, on in db.execute(
+            select(ActivityEvent.company_id, ActivityEvent.prospect_id, ActivityEvent.happened_on).where(
                 ActivityEvent.event_type == "pricing_asked", ActivityEvent.confidence >= MIN_CONFIDENCE,
-                ActivityEvent.happened_on >= lo.astimezone(tz).date(), ActivityEvent.happened_on <= hi.astimezone(tz).date()))]
+                ActivityEvent.happened_on >= lo.astimezone(tz).date(), ActivityEvent.happened_on <= hi.astimezone(tz).date()))
+            if side(pid, cid)]
         return held + pricing
 
     def tracked() -> Iterable[tuple[object, datetime]]:
@@ -216,13 +243,23 @@ def _counters(db: Session, lo: datetime, hi: datetime) -> dict[str, Callable[[],
     return {
         "enq_linkedin_scraping": lambda: enquiries("discovery"),
         "enq_linkedin_outreach": lambda: enquiries("manual"),
-        "first_contact": lambda: _enquiry_firsts(db, lo, hi),
-        "first_follow_up": lambda: stages("prospect", ("follow_up",)),
-        "final_or_closed": lambda: stages("*", ("final_follow_up", "closed", "discarded", "lost", "no_response")),
-        "whatsapp_sent": lambda: _activity(db, lo, hi, channel="whatsapp", direction="outbound")
-        + _first_contacts(db, lo, hi, "whatsapp"),
-        "calls_made": lambda: _activity(db, lo, hi, channel="call", direction="outbound") + _first_contacts(db, lo, hi, "call"),
-        "meeting_or_pricing": meeting_or_pricing,
+        "first_contact": lambda: _firsts(db, lo, hi, "enquiries_contacted", cache),
+        "first_follow_up": lambda: stages("prospect", ("follow_up",), is_enq),
+        "final_or_closed": lambda: stages("*", ("final_follow_up", "closed", "discarded", "lost", "no_response"), is_enq),
+        "whatsapp_sent": lambda: _activity(db, lo, hi, channel="whatsapp", direction="outbound", side=is_enq)
+        + _first_contacts(db, lo, hi, "whatsapp", is_enq),
+        "calls_made": lambda: _activity(db, lo, hi, channel="call", direction="outbound", side=is_enq)
+        + _first_contacts(db, lo, hi, "call", is_enq),
+        "meeting_or_pricing": lambda: meeting_or_pricing(is_enq),
+        # SMA-269: prospect outreach, apart
+        "out_companies": lambda: _firsts(db, lo, hi, "outreach_companies", cache),
+        "out_people": lambda: _firsts(db, lo, hi, "outreach_started", cache),
+        "out_follow_up": lambda: stages("prospect", ("follow_up",), is_out),
+        "out_whatsapp": lambda: _activity(db, lo, hi, channel="whatsapp", direction="outbound", side=is_out)
+        + _first_contacts(db, lo, hi, "whatsapp", is_out),
+        "out_calls": lambda: _activity(db, lo, hi, channel="call", direction="outbound", side=is_out)
+        + _first_contacts(db, lo, hi, "call", is_out),
+        "out_meeting_or_pricing": lambda: meeting_or_pricing(is_out),
         "people_tracked": tracked,
         "runs": runs,
         "prospects_found": outreach_prospects,

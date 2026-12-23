@@ -192,6 +192,8 @@ def by_path(db: Session, outreach: Callable[[int | None, int | None], bool] | No
         "enquiries_contacted": firsts([t for t in sent if not outreach(t.prospect_id, t.company_id)], by="company"),
         "enquiries_responded": firsts([t for t in answered if not outreach(t.prospect_id, t.company_id)], by="company"),
         "outreach_started": firsts([t for t in sent if outreach(t.prospect_id, t.company_id)], by="person"),
+        # SMA-269: outreach also counts the companies contacted, each once
+        "outreach_companies": firsts([t for t in sent if outreach(t.prospect_id, t.company_id)], by="company"),
     }
 
 

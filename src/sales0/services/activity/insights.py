@@ -176,7 +176,7 @@ def _bottleneck(db: Session, cur: outcomes.Outcomes, end: datetime) -> list[Insi
 
 
 def _notes_insight(db: Session, cur: outcomes.Outcomes) -> list[Insight]:
-    pricing = {f.company_id for f in cur.facts if f.metric == "pricing" and f.company_id}
+    pricing = {f.company_id for f in cur.facts if f.metric in ("pricing", "outreach_pricing") and f.company_id}
     contacted = {f.company_id for f in cur.facts if f.metric in ("enquiries_contacted", "outreach_started") and f.company_id}
     if not pricing or not contacted:
         return []

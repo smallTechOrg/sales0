@@ -33,9 +33,14 @@ def test_secondary_metrics_are_weekly_with_targets(client: TestClient) -> None:
         s = secondary.build(db)
         rows = {r.key: r for r in s.rows}
         assert len(s.weeks) == 4 and [d.key for d in secondary.DEFS] == [r.key for r in s.rows]
-        assert rows["first_contact"].this_week == 1 and rows["first_follow_up"].this_week == 1
-        assert rows["whatsapp_sent"].this_week == 1 and rows["calls_made"].this_week == 1
-        assert rows["meeting_or_pricing"].this_week == 1 and rows["prospects_found"].this_week == 1
+        assert rows["first_contact"].this_week == 1 and rows["prospects_found"].this_week == 1
+        # SMA-269: Northwind is a company we approached: its follow-up, WhatsApp, call and pricing are prospect outreach,
+        # never in the enquiry rows
+        assert rows["first_follow_up"].this_week == rows["whatsapp_sent"].this_week == rows["calls_made"].this_week == 0
+        assert rows["meeting_or_pricing"].this_week == 0
+        assert rows["out_follow_up"].this_week == 1 and rows["out_whatsapp"].this_week == 1 and rows["out_calls"].this_week == 1
+        assert rows["out_meeting_or_pricing"].this_week == 1
+        assert rows["out_companies"].this_week == 1 and rows["out_people"].this_week >= 1
         assert rows["enq_linkedin_scraping"].target == 15 and rows["calls_made"].target is None
         assert rows["first_contact"].pct == 4  # 1 of 25
     page = unescape(client.get("/metrics/outcomes").text)

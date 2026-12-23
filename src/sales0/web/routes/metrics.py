@@ -216,10 +216,10 @@ def _outcomes_ctx(request: Request, db: Session, period: str, start: str = "", e
 
 @router.get("/metrics/outcomes", response_class=HTMLResponse)
 def outcomes_page(request: Request, db: Session = Depends(get_db), period: str = "4w", start: str = "", end: str = "",
-                  sw: str = "4") -> HTMLResponse:
+                  sw: str = "4", pr_channel: str = "") -> HTMLResponse:
     from sales0.clock import local_today
     from sales0.config import get_settings
-    from sales0.services.activity import member_log, outcomes
+    from sales0.services.activity import credit, member_log, outcomes
 
     o, q, offering_name, range_error = _outcomes_ctx(request, db, period, start, end)
     flash = pop_flash(request)
@@ -231,6 +231,8 @@ def outcomes_page(request: Request, db: Session = Depends(get_db), period: str =
         "sec": _secondary(db, sw), "sec_groups": _secondary_groups(), "sec_week_choices": _secondary_choices(),
         "mail_pending": _mail_pending(db), "reply_pending": _reply_pending(db),
         "people": member_log.person_activity(db, o.start, o.end),  # type: ignore[attr-defined]
+        "results": credit.build(db, o.start, o.end, channel=pr_channel),  # type: ignore[attr-defined]  # SMA-268
+        "result_channels": credit.CHANNELS, "min_contacted": credit.MIN_CONTACTED,
     })
     if flash:
         clear_flash(response)
