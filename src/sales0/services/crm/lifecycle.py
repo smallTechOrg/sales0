@@ -102,6 +102,14 @@ def ensure_ledger(db: Session, company_id: int, *, actor: Actor = TEAM, now: dat
     return p
 
 
+def open_leads_of(db: Session, company_id: int) -> list[Lead]:
+    """Every open lead of the company, newest first."""
+    return list(db.scalars(
+        select(Lead).where(Lead.closed_at.is_(None), (Lead.company_id == company_id) | Lead.prospect_id.in_(
+            select(Prospect.id).where(Prospect.company_id == company_id))).order_by(Lead.id.desc())
+    ))
+
+
 def open_lead_of(db: Session, company_id: int) -> Lead | None:
     return db.scalar(
         select(Lead).where(Lead.closed_at.is_(None), (Lead.company_id == company_id) | Lead.prospect_id.in_(
@@ -190,11 +198,14 @@ def set_lead_status(db: Session, company_id: int, sub_status: str, *, actor: Act
     if sub_status not in COMPANY_SUB_STATUSES["lead"]:
         raise invalid("stage_invalid", "Choose a valid lead status.")
     co = company_row(db, company_id)
-    ld = open_lead_of(db, company_id)
-    if ld is None:
+    open_leads = open_leads_of(db, company_id)
+    if not open_leads:
         raise DomainError("stage_invalid", "This company is not a lead.", 409)
-    leads.move_stage(db, ld.id, sub_status, proposal_sent_on=proposal_sent_on, meeting_at=meeting_at,
-                     value_estimate=value_estimate, outcome_note=outcome_note, actor=actor, now=now)
+    # SMA-236: a company can hold more than one open lead (one per merged prospect). The company shows the furthest
+    # along, so a status change moves them all: moving only the newest left the card where it was.
+    for ld in open_leads:
+        leads.move_stage(db, ld.id, sub_status, proposal_sent_on=proposal_sent_on, meeting_at=meeting_at,
+                         value_estimate=value_estimate, outcome_note=outcome_note, actor=actor, now=now)
     _refresh(db, co)
     return co
 
@@ -722,10 +733,16 @@ def person_roles(db: Session, company_id: int) -> dict[int, str]:
     return out
 
 
-def set_owner(db: Session, company_id: int, member_id: int | None) -> Company:
+def set_owner(db: Session, company_id: int, member_id: int | None, *, actor: Actor = TEAM, now: datetime | None = None) -> Company:
+    from sales0.services.activity import member_log
+
     co = company_row(db, company_id)
+    before = co.owner_member_id
     co.owner_member_id = member_id
     db.flush()
+    # SMA-265: the permanent record (the owner column itself is overwritten)
+    member_log.record_assignment(db, subject="company", company_id=company_id, from_member_id=before, to_member_id=member_id,
+                                 actor=actor, now=now)
     return co
 
 

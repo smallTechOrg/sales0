@@ -10,6 +10,7 @@ from sales0.db.models import enums, enums_crm
 from sales0.db.models.ai_provider import AiProviderConfig
 from sales0.db.models.analytics import ActivityEvent, MailTouch, NoteReading, StageEvent
 from sales0.db.models.meetings import Meeting, MeetingPerson
+from sales0.db.models.member_log import MemberLog
 from sales0.db.models.contacts import (
     Contact,
     ContactDistinctPair,
@@ -57,6 +58,7 @@ __all__ = [
     "StageEvent",
     "ContactDistinctPair",
     "ContactLinkedInConnection",
+    "MemberLog",
     "AiProviderConfig",
     "CompanyOffering",
     "FollowUpNote",

@@ -333,7 +333,7 @@ def reopen(request: Request, company_id: PathId, db: Session = Depends(get_db),
 def owner(request: Request, company_id: PathId, owner_member_id: str = Form(""), db: Session = Depends(get_db),
           member: TeamMember | None = Depends(get_acting_member_optional)) -> Response:
     def go() -> str:
-        lifecycle.set_owner(db, company_id, opt_int(owner_member_id, "owner"))
+        lifecycle.set_owner(db, company_id, opt_int(owner_member_id, "owner"), actor=actor_of(member))
         return "Owner saved."
 
     return _act(request, db, company_id, None, go)

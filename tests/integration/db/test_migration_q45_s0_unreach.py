@@ -95,5 +95,6 @@ def test_downgrade_drops_only_the_counter_and_upgrades_again(db_url: str, tmp_pa
 
 def test_q45_is_the_single_head_after_q44() -> None:
     script = ScriptDirectory.from_config(alembic_config("sqlite://"))
-    assert script.get_heads() == [REV]
+    assert len(script.get_heads()) == 1
     assert script.get_revision(REV).down_revision == PARENT
+    assert REV in {rev.revision for rev in script.iterate_revisions(script.get_heads()[0], PARENT)}

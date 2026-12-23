@@ -276,6 +276,9 @@ def complete(
         how = f" via {CHANNEL_LABELS[channel]}" if channel else ""
         _event(db, f, "follow_up_done", f"{KIND_LABELS.get(f.kind, f.kind)} done{how}" + (f": {note}" if note else ""), actor, now,
                data={**({"channel": channel} if channel else {}), **({"note": note} if note else {})})
+        from sales0.services.activity import member_log  # SMA-265: the permanent record of who did it
+
+        member_log.record_follow_up_done(db, f, actor, now=stamp)
         stop_drafts(db, [f.id], f"{KIND_LABELS.get(f.kind, f.kind)} was done{how}", now=stamp)  # a pending draft is moot now
         if f.prospect_id and f.kind != "custom":  # earlier auto reminders are done too (the company does NOT move)
             complete_up_to(db, f.prospect_id, f.kind, actor=actor, now=now, reason=f"{KIND_LABELS.get(f.kind, f.kind)} was done")
@@ -412,6 +415,11 @@ def add_custom(
                  created_by_member_id=actor.member_id)  # fmt: skip
     db.add(f)
     db.flush()
+    if f.assignee_member_id and f.assignee_member_id != actor.member_id:  # SMA-265: added for someone else
+        from sales0.services.activity import member_log
+
+        member_log.record_assignment(db, subject="follow_up", company_id=member_log.company_of_follow_up(db, f),
+                                     from_member_id=None, to_member_id=f.assignee_member_id, actor=actor, follow_up_id=f.id, now=now)
     who = db.get(TeamMember, f.assignee_member_id) if f.assignee_member_id else None
     _event(db, f, "follow_up_added", f"Follow-up added for {due_on.isoformat()}" + (f", assigned to {who.name}" if who else "")
            + (f": {note.strip()}" if note and note.strip() else ""), actor, now,
@@ -442,8 +450,13 @@ def assign(db: Session, follow_up_id: int, member_id: int, *, actor: Actor = TEA
     f = _open(db, follow_up_id)
     _check_member(db, member_id)
     if f.assignee_member_id != member_id:
+        before = f.assignee_member_id
         f.assignee_member_id, f.updated_at = member_id, now_or(now)
         db.flush()
+        from sales0.services.activity import member_log  # SMA-265
+
+        member_log.record_assignment(db, subject="follow_up", company_id=member_log.company_of_follow_up(db, f),
+                                     from_member_id=before, to_member_id=member_id, actor=actor, follow_up_id=f.id, now=now)
         _event(db, f, "note", f"Follow-up assigned to {db.get(TeamMember, member_id).name}", actor, now,
                data={"system": True, "assignee_member_id": member_id})  # fmt: skip
     return views_for(db, [f], _today(now))[0]

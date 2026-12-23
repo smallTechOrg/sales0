@@ -579,6 +579,7 @@ progress.progress::-moz-progress-bar { background: var(--color-primary); border-
 .replies-status--idle .replies-status__dot { background: #8b95a1; }
 .replies-status--warn .replies-status__dot { background: #ffb020; }
 .replies-status--off .replies-status__dot { background: transparent; border: 1px solid #8b95a1; }
+.nav-count[hidden] { display: none; }
 .nav-count { display: inline-block; min-width: 1.25rem; padding: 0 0.375rem; border-radius: 999px; background: #ff5a4e; color: #ffffff; font-size: 0.6875rem; font-weight: 700; text-align: center; line-height: 1.25rem; }
 .conn--ok .conn__dot { background: #2fa857; }
 .conn--warn .conn__dot { background: #e0a100; }

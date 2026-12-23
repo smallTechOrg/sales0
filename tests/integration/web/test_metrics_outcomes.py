@@ -131,3 +131,25 @@ def test_closed_list_shows_the_stage_each_company_is_at_now(client: TestClient) 
     closed = unescape(client.get("/metrics/outcomes/drill/outreach_closed", headers=HX).text)
     assert "Kestrel Systems" in closed and 'class="oc-stage-now">Prospect' in closed
     assert "Stage now" not in unescape(client.get("/metrics/outcomes/drill/converted_lead", headers=HX).text)
+
+
+def test_per_person_section_sma265(client: TestClient) -> None:
+    from sales0.db.models import Prospect, TeamMember
+
+    with session_scope() as db:
+        ann = TeamMember(name="Ann Person", email="ann.person@example.test")
+        bob = TeamMember(name="Bob Person", email="bob.person@example.test")
+        db.add_all([ann, bob])
+        db.flush()
+        cid = db.get(Prospect, prospects.create_manual(db, name="Owned Co").id).company_id
+        ids = ann.id, bob.id
+    # the owner form records who assigned it (the signed-in account; none here = recorded with no actor)
+    assert client.post(f"/companies/{cid}/owner", data={"owner_member_id": str(ids[1])}).status_code in (200, 303)
+    with session_scope() as db:
+        from sales0.services.crm import lifecycle
+
+        lifecycle.set_owner(db, cid, ids[0], actor=Actor("Bob Person", ids[1]))
+    page = unescape(client.get("/metrics/outcomes").text)
+    assert 'id="oc-people"' in page and f'id="oc-person-{ids[0]}"' in page
+    row = page.split(f'id="oc-person-{ids[0]}"')[1].split("</tr>")[0]
+    assert "Ann Person" in row and "Bob Person 1" in row
