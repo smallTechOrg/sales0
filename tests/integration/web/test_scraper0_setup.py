@@ -301,9 +301,9 @@ def test_check_paused_stores_the_pause_and_a_later_clear_check_clears_only_it(
 @pytest.mark.parametrize(
     ("runners", "state", "needle", "badge"),
     [
-        ([runner(status="offline")], "offline", "Runner 'Priya's Mac' offline - start `scraper0 agent run`", "badge--discard"),
+        ([runner(status="offline")], "offline", "Runner 'Priya's Mac' offline - open the scraper0 runner app", "badge--discard"),
         ([], "not_paired", "No scraper0 runner is paired for priya@acme.example", "badge--discard"),
-        ([runner("someone@else.example")], "not_paired", "run `scraper0 agent pair`", "badge--discard"),
+        ([runner("someone@else.example")], "not_paired", "pair the scraper0 runner app", "badge--discard"),
     ],
 )
 def test_check_offline_and_not_paired(
@@ -326,9 +326,9 @@ def test_check_signed_out_marks_not_connected_with_the_login_command(
     fake.runners = [runner(session="expired")]
     state, html = _check(app_client, account_id)
     assert state == "signed_out" and "badge--warn" in html
-    assert "LinkedIn signed out - run `uv run scraper0 agent login linkedin-com` on priya@acme.example's machine" in html
+    assert "LinkedIn signed out - press Sign in in the scraper0 runner app on priya@acme.example's machine" in html
     stored = _row(account_id)
-    assert stored.status == "not_connected" and "scraper0 agent login linkedin-com" in (stored.last_error or "")
+    assert stored.status == "not_connected" and "Sign in in the scraper0 runner app" in (stored.last_error or "")
 
 
 def test_check_unreachable_and_refused_key(app_client: TestClient, configured: None, fake: FakeRunners) -> None:

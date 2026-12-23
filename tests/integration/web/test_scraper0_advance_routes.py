@@ -128,7 +128,7 @@ def test_tick_runs_one_bounded_advance_and_reports_it(hosted_app: TestClient, mo
     calls = _stub_driver(monkeypatch, _Report(steps, 412))
     resp = hosted_app.post("/api/scraper0/tick", headers={"Authorization": f"Bearer {TICK}"})  # no session cookie
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"ok": True, "data": {"steps": 5, "claimed": 2, "runs": [7, 9], "tasks": [3], "elapsed_ms": 412}}
+    assert resp.json() == {"ok": True, "data": {"replies_checked": True, "steps": 5, "claimed": 2, "runs": [7, 9], "tasks": [3], "elapsed_ms": 412}}
     assert resp.headers["cache-control"] == "no-store"
     assert calls == [{"budget_s": get_settings().scraper0_step_budget_s}]
     assert SENTINEL_KEY not in resp.text and TICK not in resp.text
@@ -251,3 +251,82 @@ def test_hosted_watch_is_refused_for_a_browser_account_and_allowed_for_scraper0(
     assert scheduler.ran == ["profile_watch"]
     with session_scope() as db:
         assert db.get(LinkedInAccount, _default_id()).read_backend == "scraper0"
+
+
+# ---------------------------------------------------------------------- the header light and the reply check
+@pytest.fixture
+def _no_light_cache() -> Iterator[None]:
+    from sales0.services import scraper0_status
+
+    scraper0_status._light_cache.clear()
+    yield
+    scraper0_status._light_cache.clear()
+
+
+def _light(client: TestClient) -> str:
+    return unescape(client.get("/_shell/status-light", headers=HX).text)
+
+
+def test_the_header_shows_the_runner_not_the_laptop_worker(admin: TestClient, fake: FakeScraper0, _no_light_cache: None) -> None:
+    assert "Worker offline" in _light(admin)  # read with a browser: the laptop worker is what matters
+    _default_reads_through_scraper0()
+    fake.runners(FakeScraper0.runner(email=EMAIL))
+    before = len(fake.requests)
+    page = unescape(admin.get("/runs").text)
+    assert "Worker offline" not in page and "LinkedIn runner: checking" in page and ", load" in page
+    assert len(fake.requests) == before  # a page never waits for scraper0
+    light = _light(admin)
+    assert "LinkedIn runner online" in light and "status-light--connected" in light and "every 60s" in light
+    assert "LinkedIn runner online" in _light(admin) and len(fake.requests) == before + 1  # remembered for a while
+    assert "LinkedIn runner online" in admin.get("/runs").text
+
+
+@pytest.mark.parametrize(("runners", "label"), [
+    ([FakeScraper0.runner(email=EMAIL, status="offline")], "LinkedIn runner offline"),
+    ([FakeScraper0.runner(email=EMAIL, session="logged_out")], "LinkedIn runner signed out"),
+    ([], "No LinkedIn runner paired"),
+])
+def test_the_light_says_what_is_wrong(admin: TestClient, fake: FakeScraper0, _no_light_cache: None, runners: list, label: str) -> None:
+    _default_reads_through_scraper0()
+    fake.runners(*runners)
+    assert label in _light(admin)
+
+
+def test_setup_says_the_laptop_worker_is_not_needed(admin: TestClient, fake: FakeScraper0, _no_light_cache: None) -> None:
+    assert "worker-offline-hint" in admin.get("/setup/worker").text
+    _default_reads_through_scraper0()
+    card = admin.get("/setup/worker").text
+    assert "Not used" in card and "worker-not-needed" in card and "worker-offline-hint" not in card
+
+
+def test_the_tick_checks_replies_and_a_failure_does_not_fail_it(hosted_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sales0.services import replies
+
+    _stub_driver(monkeypatch, _Report(steps=[], elapsed_ms=10))
+    budgets: list[float | None] = []
+
+    def check(*, budget_s: float | None = None) -> dict:
+        budgets.append(budget_s)
+        return {"ran": True}
+
+    monkeypatch.setattr(replies, "check_from_worker", check)
+    tick = lambda: hosted_app.post("/api/scraper0/tick", headers={"Authorization": f"Bearer {TICK}"})  # noqa: E731
+    assert tick().json()["data"]["replies_checked"] is True and budgets == [15.0]
+
+    def broken(**_kw: object) -> dict:
+        raise RuntimeError("Gmail is down")
+
+    monkeypatch.setattr(replies, "check_from_worker", broken)
+    resp = tick()
+    assert resp.status_code == 200 and resp.json()["data"]["replies_checked"] is False
+    _stub_driver(monkeypatch, _Report(steps=[], elapsed_ms=21_000))  # LinkedIn used this minute
+    monkeypatch.setattr(replies, "check_from_worker", check)
+    assert tick().json()["data"]["replies_checked"] is False and len(budgets) == 1
+
+
+def test_the_header_no_longer_waits_for_the_worker_to_check_replies(hosted_app: TestClient) -> None:
+    from sales0.services import replies
+
+    with session_scope() as db:
+        health = replies.poller_health(db)
+    assert health.label == "Replies: check is late" and "worker" not in health.detail.lower()

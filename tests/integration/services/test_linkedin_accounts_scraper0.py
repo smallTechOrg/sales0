@@ -219,12 +219,12 @@ def test_messages_name_the_runner_login_for_a_scraper0_account(db_url: str, scra
         linkedin_accounts.set_read_backend(db, aid, "scraper0", None)
     with session_scope() as db:
         text = session_service.not_logged_in_message(db, aid)
-        assert "uv run scraper0 agent login linkedin-com" in text and "priya@team.example's machine" in text
+        assert "press Sign in in the scraper0 runner app" in text and "priya@team.example's machine" in text
         assert "Connect LinkedIn" not in text
         assert session_service.not_logged_in_message(db, browser) == session_service.NOT_LOGGED_IN_MESSAGE
         assert session_service.not_logged_in_message() == session_service.NOT_LOGGED_IN_MESSAGE  # old callers
         msg = session_service.mark_needs_attention(db, "checkpoint", "https://www.linkedin.com/checkpoint/x", account_id=aid)
-        assert "scraper0 agent login linkedin-com" in msg and "priya@team.example's machine" in msg
+        assert "Sign in in the scraper0 runner app" in msg and "priya@team.example's machine" in msg
         assert "Connect LinkedIn" not in msg
         row = linkedin_accounts.get_account(db, aid)
         assert (row.status, row.safety_state, row.last_error) == ("needs_attention", "checkpoint", msg)

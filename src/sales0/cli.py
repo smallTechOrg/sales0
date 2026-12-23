@@ -536,7 +536,7 @@ def _pull_data(out: str, server_url: str | None, token: str | None, tables: str 
 
 SCRAPER0_CHECK_MAX_POSTS = 10
 SCRAPER0_NO_ACCOUNT = object()  # ``resolve_target``'s answer for an unknown --account id (distinct from "no email")
-_SCRAPER0_LOGIN = "run `uv run scraper0 agent login linkedin-com` on that machine"
+_SCRAPER0_LOGIN = "press Sign in in the scraper0 runner app on that machine"
 
 
 def scraper0_runner_line(runner: object | None, *, now: datetime, tz: tzinfo) -> tuple[str, bool]:

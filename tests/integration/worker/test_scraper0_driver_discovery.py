@@ -375,7 +375,7 @@ def test_signed_out_runner_marks_the_account_not_connected_with_the_login_instru
     seed_keywords("hiring ai trainer")
     run_id = queue_run()
     assert rig.drive(run_id) == "failed"
-    assert "scraper0 agent login linkedin-com" in (run_info(run_id)["msg"] or "")
+    assert "Sign in in the scraper0 runner app" in (run_info(run_id)["msg"] or "")
     with session_scope() as db:
         assert linkedin_accounts.get_account(db, linkedin_accounts.default_account_id(db)).status == "not_connected"
 

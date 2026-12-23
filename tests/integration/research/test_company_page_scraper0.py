@@ -180,9 +180,9 @@ def test_not_logged_in_marks_the_account_not_connected_with_the_scraper0_login_i
     status(pid, t0 + timedelta(seconds=2))
     row = task(tid)
     assert (row.status, row.outcome) == ("failed", "session_missing")
-    assert "scraper0 agent login linkedin-com" in row.error and EMAIL in row.error
+    assert "Sign in in the scraper0 runner app" in row.error and EMAIL in row.error
     acc = account()
-    assert acc.status == "not_connected" and "scraper0 agent login linkedin-com" in (acc.last_error or "")
+    assert acc.status == "not_connected" and "Sign in in the scraper0 runner app" in (acc.last_error or "")
     assert fake.submitted_actions == ([] if where == "preflight" else ["company_page_text"])
     with session_scope() as db:
         assert runs.safety_cooldown_until(db, t0 + timedelta(seconds=3)) is None  # no cool-down for a login
@@ -520,7 +520,7 @@ def test_runner_needs_login_is_a_logout_stop_with_the_scraper0_login_fix(fake: F
     tid, _ = queue(pid, t0)
     status(pid, t0 + timedelta(seconds=2))
     row = task(tid)
-    fix = f"run `uv run scraper0 agent login linkedin-com` on {EMAIL}'s machine"
+    fix = f"press Sign in in the scraper0 runner app on {EMAIL}'s machine"
     assert (row.status, row.outcome) == ("failed", "safety_stop") and fix in row.error
     acc = account()
     assert acc.status == "needs_attention" and acc.safety_state == "logout"
@@ -706,7 +706,7 @@ def test_logged_out_at_submit_uses_the_scraper0_login_wording_and_claims_nothing
     fake.on_submit("company_page_text", fake.v2_error(503, code, safety={"kind": "logout", "url": LI} if code == "runner_needs_login" else None))
     tid, note = queue(make_prospect(website=None), utcnow())
     row = task(tid)
-    fix = f"run `uv run scraper0 agent login linkedin-com` on {EMAIL}'s machine"
+    fix = f"press Sign in in the scraper0 runner app on {EMAIL}'s machine"
     assert (row.status, row.outcome, row.claimed_at, row.page_loads) == ("failed", outcome, None, 0) and fix in row.error
     acc = account()
     assert acc.status == status and fix in (acc.last_error or "")
@@ -726,7 +726,7 @@ def test_a_scraper0_logout_report_without_a_message_still_names_the_scraper0_log
         row = db.get(WorkerTask, tid)
         linkedin_page._apply_result(db, row, p.TaskResultRequest(outcome=outcome, kind="logout"), utcnow(), page_loads=1)
     acc = account()
-    assert "scraper0 agent login linkedin-com" in (acc.last_error or "") and EMAIL in (acc.last_error or "")
+    assert "Sign in in the scraper0 runner app" in (acc.last_error or "") and EMAIL in (acc.last_error or "")
     assert "laptop" not in (acc.last_error or "") and "Connect" not in (acc.last_error or "")
 
 

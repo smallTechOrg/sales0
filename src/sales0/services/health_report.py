@@ -75,6 +75,8 @@ def _worker(db: Session) -> Check:
     w = worker_service.worker_status(db)
     if w.online:
         return Check("worker", "Laptop worker", "ok", f"Online: {w.name or 'worker'} {w.version or ''}, last seen {_ago(w.last_seen_at)}.")
+    if not w.needed:
+        return Check("worker", "Laptop worker", "off", "Not used: LinkedIn is read through the scraper0 runner app.")
     return Check("worker", "Laptop worker", "warn", f"Offline (last seen {_ago(w.last_seen_at)}); {w.queued_runs} run(s) waiting.",
                  w.offline_hint or "Start `sales0 worker` on the laptop.")
 

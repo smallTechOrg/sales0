@@ -1596,7 +1596,7 @@ def scraper0_account_ids(db) -> set[int]                                     # a
 - `runs.start_run` (and `tracked_profiles.start_watch_run`) queue text for a scraper0 account: "Queued — reading
   through scraper0" (hosted: the driver claims it; local: the JobRunner starts it as today).
 - `session.not_logged_in_message(db=None, account_id=None)` and `session.safety_message(kind, url, *, read_backend=
-  "browser")`: for a scraper0 account the fix reads "run `uv run scraper0 agent login linkedin-com` on <email>'s
+  "browser")`: for a scraper0 account the fix reads "press Sign in in the scraper0 runner app on <email>'s
   machine" instead of "press Connect LinkedIn in Setup"; `session.mark_needs_attention(...)` looks the backend up
   itself. Callers without the new arguments keep today's text.
 

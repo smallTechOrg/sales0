@@ -195,7 +195,7 @@ def test_a_safety_stop_saves_and_triages_the_partial_then_aborts_and_stores_the_
         stored = account.scraper0_cooldown_until
         assert stored is not None and stored.replace(tzinfo=UTC) == until
         assert account.status == "needs_attention"
-        assert "uv run scraper0 agent login linkedin-com" in (run.error_message or "")
+        assert "press Sign in in the scraper0 runner app" in (run.error_message or "")
         el = runs.run_eligibility(db, account_id=aid)
         assert el.reason_code == "safety_cooldown"
     assert fake.submitted_actions == ["search_posts"]
@@ -228,7 +228,7 @@ def test_runner_offline_at_preflight_fails_the_run_with_the_fix_and_skips_every_
     aid = to_scraper0()
     fake.runners(fake.runner(email=EMAIL, status="offline"))
     rid = run_job()
-    message = f"{EMAIL}'s scraper0 runner is offline — start `scraper0 agent run` on that machine"
+    message = f"{EMAIL}'s scraper0 runner is offline — open the scraper0 runner app on that machine"
     with session_scope() as db:
         run = db.get(ScrapeRun, rid)
         assert run.status == "failed" and run.error_message == message and run.abort_reason is None
@@ -266,7 +266,7 @@ def test_signed_out_runner_is_not_logged_in_with_the_runner_login_instruction(
     with session_scope() as db:
         run = db.get(ScrapeRun, rid)
         assert run.status == "failed" and run.abort_reason is None
-        assert "uv run scraper0 agent login linkedin-com" in run.error_message and EMAIL in run.error_message
+        assert "press Sign in in the scraper0 runner app" in run.error_message and EMAIL in run.error_message
         assert "Connect LinkedIn" not in run.error_message
         assert run.current_step == "Run failed — LinkedIn is not signed in on the scraper0 runner"
         assert db.get(LinkedInAccount, aid).status == "not_connected"

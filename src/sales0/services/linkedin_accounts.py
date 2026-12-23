@@ -242,6 +242,12 @@ def scraper0_run_as(db: Session, account_id: int | None) -> str | None:
     return _effective_run_as(row, _owner_emails(db, [row]))
 
 
+def any_reads_with_browser(db: Session) -> bool:
+    """Whether an enabled account reads with sales0's own browser (hosted: on the laptop worker), or none exists yet."""
+    rows = [r for r in db.scalars(select(LinkedInAccount)) if not r.disabled]
+    return not rows or any(r.read_backend != "scraper0" for r in rows)
+
+
 def set_read_backend(
     db: Session,
     account_id: int,

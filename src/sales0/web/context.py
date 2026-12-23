@@ -131,9 +131,21 @@ def hosted_worker(db: Session) -> Any:
     return worker_service.worker_status(db)
 
 
+def hosted_light(db: Session, session: SessionStatusView, worker: Any, *, fetch: bool = False) -> dict[str, Any]:
+    """The header light. Hosted with the default account on scraper0: that person's runner (the laptop worker takes no
+    part in its reads); a LinkedIn stop that needs attention still comes first. Otherwise ``status_light_view``."""
+    if worker is not None and session.status != "needs_attention":
+        from sales0.services import scraper0_status
+
+        light = scraper0_status.runner_light(db, fetch=fetch)
+        if light is not None:
+            return light
+    return status_light_view(session, worker)
+
+
 def banner_text(session: SessionStatusView, worker: Any = None) -> str | None:
     if worker is not None and session.status != "needs_attention":
-        if worker.queued_runs and not worker.online:
+        if worker.needed and worker.queued_runs and not worker.online:
             n = worker.queued_runs
             return f"{worker.offline_hint} {n} run{'s are' if n != 1 else ' is'} waiting for it."
         return None
@@ -202,7 +214,7 @@ def shell_context(request: Request, db: Session) -> dict[str, Any]:
         "ai": _ai_status(db),
         "ai_missed": _ai_missed(db),
         "mode": get_settings().linkedin_mode,
-        "light": status_light_view(session, worker),
+        "light": hosted_light(db, session, worker),
         "replies": replies_service.poller_health(db),
         "replies_unread": replies_service.unhandled_human_count(db, acting_member) if acting_member else 0,
         "offering_filter": _offering_filter(request, db),

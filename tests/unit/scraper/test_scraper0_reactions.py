@@ -290,12 +290,12 @@ def test_job_not_found_and_unknown_status_are_page_errors() -> None:
     ("reaction", "expected"),
     [
         (A.Reaction("unavailable", "runner_offline", "x"),
-         "asha@acme.example's scraper0 runner is offline — start `scraper0 agent run` on that machine"),
+         "asha@acme.example's scraper0 runner is offline — open the scraper0 runner app on that machine"),
         (A.Reaction("busy", "runner_busy", "x"), "another scraper0 call for asha@acme.example is still running"),
         (A.Reaction("unavailable", "runner_outdated", "x"),
-         "update the scraper0 checkout on asha@acme.example's machine and restart `scraper0 agent run`"),
+         "the scraper0 runner app on asha@acme.example's machine is too old for this: keep it open so it updates itself"),
         (A.Reaction("unavailable", "runner_not_found", "x"),
-         "no scraper0 runner is paired for asha@acme.example in this workspace — run `scraper0 agent pair`, "
+         "no scraper0 runner is paired for asha@acme.example in this workspace — pair the scraper0 runner app, "
          "or fix the scraper0 email in Setup"),
         (A.Reaction("unavailable", "action_not_available", "x"),
          "scraper0 has no locked version of search_posts — ask a scraper0 admin to lock it"),
@@ -312,7 +312,7 @@ def test_unavailable_message_wording(reaction: A.Reaction, expected: str) -> Non
 def test_login_wording_for_session_missing_and_logout() -> None:
     for r in (_job("job_failed_runner_session_missing", "as_recorded"), _job("job_failed_runner_needs_login", "null")):
         msg = A.unavailable_message(r, run_as=RUN_AS, action="search_posts")
-        assert "run `uv run scraper0 agent login linkedin-com` on asha@acme.example's machine" in msg
+        assert "press Sign in in the scraper0 runner app on asha@acme.example's machine" in msg
 
 
 def test_invalid_input_is_logged_at_error_with_the_field_name_only() -> None:
