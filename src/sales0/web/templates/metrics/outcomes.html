@@ -42,7 +42,8 @@
         <div><dt>Lead</dt><dd>They reply and show interest, get on a call, or start a chat.</dd></div>
         <div><dt>Closed</dt><dd>We stop pursuing it, for any reason. For leads this is Lost.</dd></div>
         <div><dt>Won</dt><dd>A lead that becomes a customer.</dd></div>
-        <div><dt>Counted once</dt><dd>Enquiries count companies; prospect outreach counts people. Each is counted once, however many stage moves, follow-ups or notes show it.</dd></div>
+        <div><dt>Counted once</dt><dd>Enquiries count companies; prospect outreach counts companies and people. Each is counted once, however many stage moves, follow-ups or notes show it.</dd></div>
+        <div><dt>Two sections</dt><dd>Enquiries are companies that came in through an enquiry; prospect outreach is companies we approached. Every count belongs to one of them: outreach never adds to the enquiry numbers. Conversions show how many came from each.</dd></div>
       </dl>
       {% for group in groups %}
       <h3 class="oc-group">{{ group }}</h3>
@@ -53,6 +54,7 @@
           {{ drill_link(t.key, t.events, t.label) }}
           <span class="oc-sub">{% if t.unit == "people" %}{{ "person" if t.events == 1 else "people" }} at {{ t.companies }} {{ "company" if t.companies == 1 else "companies" }}{% elif t.unit == "decks" %}{{ "deck" if t.events == 1 else "decks" }}{% else %}{{ "company" if t.events == 1 else "companies" }}{% endif %}{% if t.records != t.events %} · {{ t.records }} records{% endif %}</span>
           <span class="oc-delta oc-delta--{{ t.direction }}">{{ "%+d" % t.delta }} vs the period before ({{ t.prev_events }})</span>
+          {% if t.note %}<span class="oc-sub oc-split">{{ t.note }}</span>{% endif %}
           <span class="oc-src">From: {{ t.source }}</span>
         </div>
         {% endfor %}
@@ -191,6 +193,62 @@
       {% endfor %}
       </tbody></table>
       </div>
+    </div>
+  </section>
+
+  {% macro rate(v) %}{% if v is none %}<span class="muted">–</span>{% else %}{{ v }}%{% endif %}{% endmacro %}
+  <section class="card" id="oc-results" aria-labelledby="oc-results-title">
+    <div class="card__header"><h2 id="oc-results-title">Per person results</h2>
+      <form method="get" action="/metrics/outcomes#oc-results" class="row" id="oc-results-filter">
+        <input type="hidden" name="period" value="{{ o.period }}">
+        {% if o.period == custom %}<input type="hidden" name="start" value="{{ o.start_date.isoformat() }}"><input type="hidden" name="end" value="{{ o.end_date.isoformat() }}">{% endif %}
+        <label class="field__label" for="oc-results-channel">Channel</label>
+        <select class="select" id="oc-results-channel" name="pr_channel">
+          <option value="">All channels</option>
+          {% for key, label in result_channels.items() %}<option value="{{ key }}"{% if results.channel == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <button class="btn" type="submit">Show</button>
+      </form>
+    </div>
+    <div class="card__body stack">
+      <p class="hint">Whose outreach is working and whose leads convert, in {{ o.period_label }}. Credit is fixed when it happens, from what each person did; a later reassignment never moves it. <strong>Responded</strong> goes to whoever sent the last message before the reply; others who messaged the same company get an <strong>assist</strong>. A <strong>lead</strong> goes to the person who got that response, and <strong>won</strong> to the lead's person. Rates are compared within one offering only, and not under {{ min_contacted }} contacted.</p>
+      {% for off, rows in results.by_offering %}
+      <details class="oc-dim" id="oc-results-off-{{ loop.index }}"{% if loop.first %} open{% endif %}>
+        <summary>{{ off }}</summary>
+        <div class="table-wrap">
+        <table class="table"><thead><tr><th scope="col">Person</th><th scope="col" class="num">Contacted</th><th scope="col" class="num">Responded</th>
+          <th scope="col" class="num">Assists</th><th scope="col" class="num">Leads</th><th scope="col" class="num">Won</th>
+          <th scope="col" class="num">Response rate</th><th scope="col" class="num">Lead rate</th><th scope="col" class="num">Win rate</th></tr></thead>
+        <tbody>
+        {% for r in rows %}
+          <tr class="{{ '' if r.comparable else 'oc-low' }}"><td>{{ r.name }}{% if not r.comparable %} <span class="badge badge--medium" title="Under {{ min_contacted }} contacted: not compared">low n</span>{% endif %}</td>
+            <td class="num">{{ r.contacted|length }}</td><td class="num">{{ r.responded|length }}</td><td class="num">{{ r.assists|length }}</td>
+            <td class="num">{{ r.leads|length }}</td><td class="num">{{ r.won|length }}</td>
+            <td class="num">{{ rate(r.response_rate) }}</td><td class="num">{{ rate(r.lead_rate) }}</td><td class="num">{{ rate(r.win_rate) }}</td></tr>
+        {% endfor %}
+        </tbody></table>
+        </div>
+      </details>
+      {% else %}
+      <p class="muted" id="oc-results-empty">Nothing in this period{% if results.channel %} on {{ result_channels[results.channel] }}{% endif %}.</p>
+      {% endfor %}
+      {% if results.totals %}
+      <h3 class="oc-group">All offerings (counts only)</h3>
+      <div class="table-wrap">
+      <table class="table" id="oc-results-totals"><thead><tr><th scope="col">Person</th><th scope="col" class="num">Contacted</th><th scope="col" class="num">Responded</th>
+        <th scope="col" class="num">Assists</th><th scope="col" class="num">Leads</th><th scope="col" class="num">Won</th></tr></thead>
+      <tbody>
+      {% for r in results.totals %}<tr><td>{{ r.name }}</td><td class="num">{{ r.contacted|length }}</td><td class="num">{{ r.responded|length }}</td>
+        <td class="num">{{ r.assists|length }}</td><td class="num">{{ r.leads|length }}</td><td class="num">{{ r.won|length }}</td></tr>{% endfor %}
+      </tbody></table>
+      </div>
+      {% endif %}
+      {% if results.wins %}
+      <h3 class="oc-group">Won</h3>
+      <ul class="stack" id="oc-results-wins">
+        {% for w in results.wins %}<li><a href="/companies/{{ w.company_id }}">{{ w.company }}</a>: converted by {{ w.converted_by }}, sourced by {{ w.sourced_by }}</li>{% endfor %}
+      </ul>
+      {% endif %}
     </div>
   </section>
 

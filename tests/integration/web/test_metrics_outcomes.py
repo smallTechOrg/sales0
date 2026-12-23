@@ -42,8 +42,10 @@ def test_tiles_open_the_companies_behind_them(client: TestClient) -> None:
     # the numbers trace to named companies
     drill = unescape(client.get("/metrics/outcomes/drill/converted_lead", headers=HX).text)
     assert 'id="oc-drill-table"' in drill and "Northwind Learning" in drill and "Sai" in drill
-    pricing = unescape(client.get("/metrics/outcomes/drill/pricing", headers=HX).text)
+    # SMA-269: Northwind was added by hand (a company we approached): its pricing question is outreach, not enquiries
+    pricing = unescape(client.get("/metrics/outcomes/drill/outreach_pricing", headers=HX).text)
     assert "Northwind Learning" in pricing and "Pricing asked" in pricing
+    assert "Northwind Learning" not in unescape(client.get("/metrics/outcomes/drill/pricing", headers=HX).text)
     closed = unescape(client.get("/metrics/outcomes/drill/outreach_closed").text)  # no JS: a page of its own
     assert "Kestrel Systems" in closed and "No response after 3 touches" in closed and "← Metrics" in closed
     assert "No response" in page  # the closed reason category
@@ -56,7 +58,8 @@ def test_the_numbers_agree(client: TestClient) -> None:
         o = outcomes.build(db)
         tiles = {t.key: t for t in o.tiles}
         assert tiles["converted_lead"].events == 1 and tiles["converted_lead"].companies == 1
-        assert tiles["outreach_started"].events >= 1 and tiles["pricing"].events == 1
+        assert tiles["outreach_started"].events >= 1 and tiles["outreach_pricing"].events == 1 and tiles["pricing"].events == 0
+        assert tiles["outreach_companies"].events >= 1  # SMA-269: companies contacted, next to people contacted
         assert tiles["meetings"].events == 0  # SMA-100: a call in a note is not a logged meeting
         assert tiles["outreach_closed"].events == 1
         assert [t.events for t in o.tiles] == [len(o.drill(t.key)) for t in o.tiles]
@@ -153,3 +156,26 @@ def test_per_person_section_sma265(client: TestClient) -> None:
     assert 'id="oc-people"' in page and f'id="oc-person-{ids[0]}"' in page
     row = page.split(f'id="oc-person-{ids[0]}"')[1].split("</tr>")[0]
     assert "Ann Person" in row and "Bob Person 1" in row
+
+
+def test_enquiry_and_outreach_are_counted_apart_sma269(client: TestClient) -> None:
+    from sales0.db.models import Company, Prospect
+
+    eid = make_enquiry("P9", **{**triaged("genuine", "Buyer", summary="Need a workshop"), "review_status": "accepted", "company": "Inbound Ltd"})
+    with session_scope() as db:
+        inbound = db.get(Prospect, prospects.ensure_for_enquiry(db, eid).id).company_id
+        loose = Company(name="Loose Co", name_key="loose co")  # never in the pipeline, no enquiry: a company we approached
+        db.add(loose)
+        db.flush()
+        ctx = outcomes._Ctx(db)  # noqa: SLF001
+        assert ctx.outreach(None, loose.id) is True
+        assert ctx.outreach(None, inbound) is False
+        assert ctx.outreach(None, None) is False  # an enquiry with no company stays an enquiry
+    page = unescape(client.get("/metrics/outcomes").text)
+    for key in ("outreach_companies", "outreach_started", "outreach_meetings", "outreach_pricing"):
+        assert f'id="oc-tile-{key}"' in page
+    assert "Companies contacted" in page and "People contacted" in page and "Two sections" in page
+    # the per-person results section, with its channel filter
+    assert 'id="oc-results"' in page and 'name="pr_channel"' in page
+    assert client.get("/metrics/outcomes?pr_channel=linkedin").status_code == 200
+    assert client.get("/metrics/outcomes?pr_channel=bogus").status_code == 200

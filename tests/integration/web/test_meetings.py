@@ -75,11 +75,12 @@ def test_metrics_counts_logged_meetings_only(client: TestClient) -> None:
         followup_log.add_note(db, None, pid, "Proposed a meeting next Tuesday", how="email")
         followup_log.add_note(db, None, pid, "Had a call with Priya, she is keen", how="call")
         notes.read_pending(db, llm=None)
-        assert {t.key: t for t in outcomes.build(db).tiles}["meetings"].events == 0
+        assert {t.key: t for t in outcomes.build(db).tiles}["outreach_meetings"].events == 0
     client.post(f"/companies/{cid}/meetings", headers=HX, data={"title": "Pricing discussion", "held_at": _when()})
     with session_scope() as db:
         o = outcomes.build(db)
-        assert {t.key: t for t in o.tiles}["meetings"].events == 1
-        assert [f.why for f in o.drill("meetings")] == ["Pricing discussion"]
+        # SMA-269: Northwind was added by hand (a company we approached), so its meeting is prospect outreach
+        assert {t.key: t for t in o.tiles}["outreach_meetings"].events == 1 and {t.key: t for t in o.tiles}["meetings"].events == 0
+        assert [f.why for f in o.drill("outreach_meetings")] == ["Pricing discussion"]
         assert lifecycle.life_view(db, cid).stage == db.get(Company, cid).stage
         assert db.get(Prospect, pid).stage in ("new", "contacted")  # no board move from logging
