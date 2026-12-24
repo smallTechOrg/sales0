@@ -1,5 +1,5 @@
 """``sales0 pull-data`` end to end, in-process: a seeded hosted-mode app (SQLite here; PostgreSQL when
-SALES0_TEST_POSTGRES_URL is set) -> ``/api/worker/export/*`` -> the real ``pull`` into a fresh local SQLite file."""
+SALES0_TEST_POSTGRES_URL is set) -> ``/api/data/export/*`` -> the real ``pull`` into a fresh local SQLite file."""
 
 from __future__ import annotations
 
@@ -15,10 +15,10 @@ from sales0.db.engine import build_engine, session_scope
 from sales0.db.migrate_check import head_revision
 from sales0.services import data_export
 from sales0.services import data_import as plan
-from sales0.worker import pull_data
-from sales0.worker.client import WorkerApiError, WorkerAuthError, WorkerClient
-from sales0.worker.pull_data import ADMIN_EMAIL, PullError, pull
-from tests.integration.worker.conftest import BASE, TOKEN
+from sales0.datacopy import pull_data
+from sales0.datacopy.client import DataApiError, DataAuthError, DataClient
+from sales0.datacopy.pull_data import ADMIN_EMAIL, PullError, pull
+from tests.integration.hosted.conftest import BASE, TOKEN
 
 T = Base.metadata.tables
 WHEN = datetime(2026, 10, 1, 9, 30, tzinfo=UTC)
@@ -67,10 +67,10 @@ def local_rows(path: Path, sql: str) -> list[tuple]:
         engine.dispose()
 
 
-def test_pull_copies_everything_but_secrets(seeded: TestClient, worker_client: WorkerClient, tmp_path: Path) -> None:
+def test_pull_copies_everything_but_secrets(seeded: TestClient, data_client: DataClient, tmp_path: Path) -> None:
     out = tmp_path / "pulled" / "sales0.db"
     lines: list[str] = []
-    result = pull(worker_client, out, out=lines.append)
+    result = pull(data_client, out, out=lines.append)
     assert result.ok and out.is_file()
     text_out = "\n".join(lines)
     for private in ("Real Person", "real.person@example", "Acme", "raw post text", "HOSTED-SECRET"):
@@ -111,9 +111,9 @@ def test_pull_copies_everything_but_secrets(seeded: TestClient, worker_client: W
     assert local_rows(out, "SELECT version_num FROM alembic_version") == [(head_revision(),)]
 
 
-def test_run_script_is_safe_and_ready(seeded: TestClient, worker_client: WorkerClient, tmp_path: Path) -> None:
+def test_run_script_is_safe_and_ready(seeded: TestClient, data_client: DataClient, tmp_path: Path) -> None:
     out = tmp_path / "pulled" / "sales0.db"
-    result = pull(worker_client, out, out=lambda _l: None)
+    result = pull(data_client, out, out=lambda _l: None)
     assert result.run_script is not None and result.run_script.name == "run.sh"
     body = result.run_script.read_text()
     assert result.run_script.stat().st_mode & 0o100
@@ -126,20 +126,20 @@ def test_run_script_is_safe_and_ready(seeded: TestClient, worker_client: WorkerC
     assert "HOSTED-SECRET" not in body and TOKEN not in body
 
 
-def test_the_pulled_file_boots_the_app_without_outbound_ability(seeded: TestClient, worker_client: WorkerClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_pulled_file_boots_the_app_without_outbound_ability(seeded: TestClient, data_client: DataClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from sales0.config import reset_settings
     from sales0.db.engine import reset_engine
     from sales0.web.app import create_app
 
     out = tmp_path / "pulled" / "sales0.db"
-    pull(worker_client, out, out=lambda _l: None)
+    pull(data_client, out, out=lambda _l: None)
     for key, value in {
-        "SALES0_MODE": "local", "SALES0_WORKER_TOKEN": "", "SALES0_PUBLIC_URL": "", "SALES0_DATABASE_URL": f"sqlite:///{out}",
+        "SALES0_MODE": "local", "SALES0_DATA_TOKEN": "", "SALES0_PUBLIC_URL": "", "SALES0_DATABASE_URL": f"sqlite:///{out}",
         "SALES0_DATA_DIR": str(out.parent), "SALES0_SCHEDULER_ENABLED": "false", "SALES0_LINKEDIN_MODE": "fixture", "SALES0_GMAIL_DAILY_SEND_CAP": "0",
         "SALES0_REPLY_POLL_MINUTES": "0", "SALES0_SHEET_SYNC_MINUTES": "0",
     }.items():
         monkeypatch.setenv(key, value)
-    monkeypatch.delenv("SALES0_WORKER_TOKEN")
+    monkeypatch.delenv("SALES0_DATA_TOKEN")
     monkeypatch.delenv("SALES0_PUBLIC_URL")
     for key in ("SALES0_ZER0_ISSUER", "SALES0_ZER0_TENANT", "SALES0_ZER0_CLIENT_ID", "SALES0_ZER0_CLIENT_SECRET"):
         monkeypatch.delenv(key, raising=False)
@@ -155,37 +155,37 @@ def test_the_pulled_file_boots_the_app_without_outbound_ability(seeded: TestClie
     reset_engine()
 
 
-def test_refuses_to_overwrite_without_force_and_replaces_with_it(seeded: TestClient, worker_client: WorkerClient, tmp_path: Path) -> None:
+def test_refuses_to_overwrite_without_force_and_replaces_with_it(seeded: TestClient, data_client: DataClient, tmp_path: Path) -> None:
     out = tmp_path / "s.db"
     out.write_text("precious")
     with pytest.raises(PullError, match="--force"):
-        pull(worker_client, out, out=lambda _l: None)
+        pull(data_client, out, out=lambda _l: None)
     assert out.read_text() == "precious"
-    assert pull(worker_client, out, force=True, out=lambda _l: None).ok
+    assert pull(data_client, out, force=True, out=lambda _l: None).ok
     assert local_rows(out, "SELECT count(*) FROM keywords") == [(1,)]
     assert not list(tmp_path.glob("*.partial*"))
 
 
-def test_table_subset(seeded: TestClient, worker_client: WorkerClient, tmp_path: Path) -> None:
+def test_table_subset(seeded: TestClient, data_client: DataClient, tmp_path: Path) -> None:
     out = tmp_path / "s.db"
-    assert pull(worker_client, out, tables=["keywords"], out=lambda _l: None).ok
+    assert pull(data_client, out, tables=["keywords"], out=lambda _l: None).ok
     assert local_rows(out, "SELECT count(*) FROM keywords") == [(1,)]
     assert local_rows(out, "SELECT count(*) FROM seen_posts") == [(0,)]
     with pytest.raises(PullError, match="not exportable"):
-        pull(worker_client, tmp_path / "t.db", tables=["team_members"], out=lambda _l: None)
+        pull(data_client, tmp_path / "t.db", tables=["team_members"], out=lambda _l: None)
 
 
-def test_head_mismatch_is_refused_before_anything_is_written(seeded: TestClient, worker_client: WorkerClient, tmp_path: Path) -> None:
+def test_head_mismatch_is_refused_before_anything_is_written(seeded: TestClient, data_client: DataClient, tmp_path: Path) -> None:
     with session_scope() as db:
         db.execute(text("UPDATE alembic_version SET version_num = 'p9_originuq_b7f2d9a1'"))
     out = tmp_path / "s.db"
     with pytest.raises(PullError, match="schema mismatch"):
-        pull(worker_client, out, out=lambda _l: None)
+        pull(data_client, out, out=lambda _l: None)
     assert not out.exists() and not list(tmp_path.glob("*.partial*"))
 
 
-def test_manifest_lists_fk_safe_tables_and_never_the_secret_ones(seeded: TestClient, worker_client: WorkerClient) -> None:
-    manifest = worker_client.export_manifest()
+def test_manifest_lists_fk_safe_tables_and_never_the_secret_ones(seeded: TestClient, data_client: DataClient) -> None:
+    manifest = data_client.export_manifest()
     names = [t.name for t in manifest.tables]
     assert names.index("companies") < names.index("prospects") and names.index("linkedin_profiles") < names.index("seen_posts")
     assert not set(names) & set(plan.SKIP) and set(manifest.excluded) == set(plan.SKIP)
@@ -193,21 +193,21 @@ def test_manifest_lists_fk_safe_tables_and_never_the_secret_ones(seeded: TestCli
     assert {t.name: t.rows for t in manifest.tables}["seen_posts"] == 1
 
 
-def test_keyset_pagination_visits_every_row_once(seeded: TestClient, worker_client: WorkerClient) -> None:
+def test_keyset_pagination_visits_every_row_once(seeded: TestClient, data_client: DataClient) -> None:
     with session_scope() as db:
         db.execute(insert(T["keywords"]), [{"id": 200 + i, "text": f"k{i}", "text_key": f"k{i}"} for i in range(25)])
     seen: list[int] = []
     after = None
     pages = 0
     while True:
-        page = worker_client.export_batch("keywords", after, 10)
+        page = data_client.export_batch("keywords", after, 10)
         seen += [r["id"] for r in page.rows]
         pages += 1
         if page.next is None:
             break
         after = page.next
     assert seen == sorted(seen) and len(seen) == len(set(seen)) == 26 and pages == 3
-    composite = worker_client.export_batch("contact_tags", None, 5)
+    composite = data_client.export_batch("contact_tags", None, 5)
     assert composite.rows == [] and composite.next is None
 
 
@@ -233,39 +233,39 @@ def test_byte_cap_splits_pages_and_trims_only_an_oversized_raw_row(seeded: TestC
 
 
 def test_export_requires_the_token_and_hosted_mode(seeded: TestClient) -> None:
-    for path in ("/api/worker/export/manifest", "/api/worker/export/batch?table=keywords"):
+    for path in ("/api/data/export/manifest", "/api/data/export/batch?table=keywords"):
         assert seeded.get(path).status_code == 401
         assert seeded.get(path, headers={"Authorization": "Bearer wrong"}).status_code == 401
         assert seeded.get(path, headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 200
     for table in ("team_members", "member_sessions", "gmail_connections", "linkedin_accounts", "app_meta", "nope"):
-        r = seeded.get(f"/api/worker/export/batch?table={table}", headers={"Authorization": f"Bearer {TOKEN}"})
+        r = seeded.get(f"/api/data/export/batch?table={table}", headers={"Authorization": f"Bearer {TOKEN}"})
         assert r.status_code == 422 and r.json()["error"]["code"] == "table_not_allowed", table
-    bad = seeded.get("/api/worker/export/batch?table=keywords&after=%5B1,2%5D", headers={"Authorization": f"Bearer {TOKEN}"})
+    bad = seeded.get("/api/data/export/batch?table=keywords&after=%5B1,2%5D", headers={"Authorization": f"Bearer {TOKEN}"})
     assert bad.status_code == 422
-    assert seeded.get("/api/worker/export/batch?table=keywords&limit=99999", headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 422
-    with pytest.raises(WorkerAuthError):
-        WorkerClient(BASE, "wrong", http=seeded, sleep=lambda _s: None).export_manifest()
+    assert seeded.get("/api/data/export/batch?table=keywords&limit=99999", headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 422
+    with pytest.raises(DataAuthError):
+        DataClient(BASE, "wrong", http=seeded, sleep=lambda _s: None).export_manifest()
 
 
 def test_local_mode_has_no_export_endpoint(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     from sales0.config import reset_settings
     from sales0.web.app import create_app
 
-    monkeypatch.setenv("SALES0_WORKER_TOKEN", "t" * 40)
+    monkeypatch.setenv("SALES0_DATA_TOKEN", "t" * 40)
     reset_settings()
     with TestClient(create_app(), base_url=BASE) as client:
-        for path in ("/api/worker/export/manifest", "/api/worker/export/batch?table=keywords"):
+        for path in ("/api/data/export/manifest", "/api/data/export/batch?table=keywords"):
             assert client.get(path, headers={"Authorization": f"Bearer {'t' * 40}"}).status_code == 404
-        assert client.get("/api/worker/export/manifest").status_code == 401  # token still checked first
+        assert client.get("/api/data/export/manifest").status_code == 401  # token still checked first
 
 
-def test_a_failed_pull_leaves_no_file(seeded: TestClient, worker_client: WorkerClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_failed_pull_leaves_no_file(seeded: TestClient, data_client: DataClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(*a, **k):  # noqa: ANN002, ANN003
-        raise WorkerApiError(500, "boom", "x")
+        raise DataApiError(500, "boom", "x")
 
-    monkeypatch.setattr(WorkerClient, "export_batch", boom)
+    monkeypatch.setattr(DataClient, "export_batch", boom)
     out = tmp_path / "s.db"
-    with pytest.raises(WorkerApiError):
-        pull(worker_client, out, out=lambda _l: None)
+    with pytest.raises(DataApiError):
+        pull(data_client, out, out=lambda _l: None)
     assert not out.exists() and not list(tmp_path.glob("*.partial*"))
     assert pull_data.PORT == 8780

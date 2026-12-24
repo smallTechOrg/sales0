@@ -15,10 +15,10 @@ from sales0.db.base import Base
 from sales0.db.engine import build_engine, session_scope
 from sales0.db.migrate_check import alembic_config
 from sales0.db.models import Keyword, LinkedinProfile, SeenPost, TeamMember
-from sales0.worker import protocol as p
-from sales0.worker.client import WorkerApiError, WorkerClient
-from sales0.worker.push_data import push
-from tests.integration.worker.conftest import BASE, TOKEN
+from sales0.datacopy import protocol as p
+from sales0.datacopy.client import DataApiError, DataClient
+from sales0.datacopy.push_data import push
+from tests.integration.hosted.conftest import BASE, TOKEN
 
 T = Base.metadata.tables
 WHEN = datetime(2026, 10, 1, 9, 30, tzinfo=UTC)
@@ -65,7 +65,7 @@ def hosted_counts() -> dict[str, int]:
         return {n: db.execute(select(func.count()).select_from(T[n])).scalar_one() for n in ("seen_posts", "enquiries", "contacts", "llm_calls", "keywords")}
 
 
-def test_pushes_everything_in_fk_order_and_is_idempotent(source: Path, hosted: TestClient, worker_client: WorkerClient) -> None:
+def test_pushes_everything_in_fk_order_and_is_idempotent(source: Path, hosted: TestClient, data_client: DataClient) -> None:
     before = source.read_bytes()
     with session_scope() as db:
         db.add(TeamMember(name="Ops H", email="ops@example.test", role="member"))
@@ -73,7 +73,7 @@ def test_pushes_everything_in_fk_order_and_is_idempotent(source: Path, hosted: T
         hosted_ops = db.execute(select(TeamMember.id).where(TeamMember.email == "ops@example.test")).scalar_one()
     lines: list[str] = []
 
-    assert push(source, worker_client, out=lines.append) is True
+    assert push(source, data_client, out=lines.append) is True
     assert "All tables match." in lines
 
     with session_scope() as db:
@@ -95,7 +95,7 @@ def test_pushes_everything_in_fk_order_and_is_idempotent(source: Path, hosted: T
         assert db.execute(select(T["team_members"].c.zer0_sub).where(T["team_members"].c.email == "ops@example.test")).scalar_one() != "LOCAL-SUB"
 
     first = hosted_counts()
-    assert push(source, worker_client, out=lambda _l: None) is True  # second run: an upsert, no duplicates
+    assert push(source, data_client, out=lambda _l: None) is True  # second run: an upsert, no duplicates
     assert hosted_counts() == first
     assert source.read_bytes() == before  # the source file is never written
 
@@ -113,34 +113,34 @@ def test_dry_run_sends_nothing(source: Path) -> None:
     assert "Dry run: nothing was sent." in lines
 
 
-def test_a_source_on_an_older_schema_is_upgraded_on_its_copy(tmp_path: Path, hosted: TestClient, worker_client: WorkerClient) -> None:
+def test_a_source_on_an_older_schema_is_upgraded_on_its_copy(tmp_path: Path, hosted: TestClient, data_client: DataClient) -> None:
     path = tmp_path / "old.db"
     build_source(path)
     command.downgrade(alembic_config(f"sqlite:///{path}"), "-1")
-    assert push(path, worker_client, out=lambda _l: None) is True
+    assert push(path, data_client, out=lambda _l: None) is True
 
 
-def test_rejects_tables_that_must_never_be_imported(hosted: TestClient, worker_client: WorkerClient) -> None:
+def test_rejects_tables_that_must_never_be_imported(hosted: TestClient, data_client: DataClient) -> None:
     for table in ("team_members", "gmail_connections", "linkedin_session", "alembic_version", "nope"):
-        with pytest.raises(WorkerApiError) as err:
-            worker_client.import_batch(p.ImportBatchRequest(table=table, rows=[{"id": 1}]))
+        with pytest.raises(DataApiError) as err:
+            data_client.import_batch(p.ImportBatchRequest(table=table, rows=[{"id": 1}]))
         assert err.value.status == 422 and err.value.code == "table_not_allowed"
 
 
 def test_requires_the_worker_token_and_hosted_mode(hosted: TestClient) -> None:
     body = {"table": "keywords", "rows": []}
-    assert hosted.post("/api/worker/import/batch", json=body).status_code == 401
-    assert hosted.post("/api/worker/import/batch", json=body, headers={"Authorization": "Bearer wrong"}).status_code == 401
-    ok = hosted.post("/api/worker/import/batch", json=body, headers={"Authorization": f"Bearer {TOKEN}"})
+    assert hosted.post("/api/data/import/batch", json=body).status_code == 401
+    assert hosted.post("/api/data/import/batch", json=body, headers={"Authorization": "Bearer wrong"}).status_code == 401
+    ok = hosted.post("/api/data/import/batch", json=body, headers={"Authorization": f"Bearer {TOKEN}"})
     assert ok.status_code == 200
 
 
-def test_a_bad_row_is_a_clean_422_not_a_crash(hosted: TestClient, worker_client: WorkerClient) -> None:
-    with pytest.raises(WorkerApiError) as err:
-        worker_client.import_batch(p.ImportBatchRequest(table="keywords", rows=[{"id": 1, "bogus": 1}]))
+def test_a_bad_row_is_a_clean_422_not_a_crash(hosted: TestClient, data_client: DataClient) -> None:
+    with pytest.raises(DataApiError) as err:
+        data_client.import_batch(p.ImportBatchRequest(table="keywords", rows=[{"id": 1, "bogus": 1}]))
     assert err.value.code == "bad_row"
-    with pytest.raises(WorkerApiError) as err:  # FK to a row that was never sent
-        worker_client.import_batch(p.ImportBatchRequest(table="seen_posts", rows=[
+    with pytest.raises(DataApiError) as err:  # FK to a row that was never sent
+        data_client.import_batch(p.ImportBatchRequest(table="seen_posts", rows=[
             {"id": 1, "fingerprint": "x", "content_hash": "x", "keyword_text": "k", "profile_id": 999},
         ]))
     assert err.value.code == "import_conflict"
@@ -151,15 +151,15 @@ def test_local_mode_has_no_import_endpoint(db_url: str, monkeypatch: pytest.Monk
     from sales0.config import reset_settings
     from sales0.web.app import create_app
 
-    monkeypatch.setenv("SALES0_WORKER_TOKEN", "t" * 40)
+    monkeypatch.setenv("SALES0_DATA_TOKEN", "t" * 40)
     reset_settings()
     with TestClient(create_app(), base_url=BASE) as client:
-        r = client.post("/api/worker/import/batch", json={"table": "keywords", "rows": []}, headers={"Authorization": f"Bearer {'t' * 40}"})
+        r = client.post("/api/data/import/batch", json={"table": "keywords", "rows": []}, headers={"Authorization": f"Bearer {'t' * 40}"})
         assert r.status_code == 404
 
 
 
-def test_imported_raw_text_follows_the_hosted_retention(source: Path, hosted: TestClient, worker_client: WorkerClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_imported_raw_text_follows_the_hosted_retention(source: Path, hosted: TestClient, data_client: DataClient, monkeypatch: pytest.MonkeyPatch) -> None:
     from sales0.config import reset_settings
 
     monkeypatch.setenv("SALES0_SEEN_RAW_RETENTION_DAYS", "36500")
@@ -168,6 +168,6 @@ def test_imported_raw_text_follows_the_hosted_retention(source: Path, hosted: Te
     with engine.begin() as c:
         c.execute(T["seen_posts"].update().where(T["seen_posts"].c.id == 70).values(raw_purge_after=WHEN))
     engine.dispose()
-    assert push(source, worker_client, out=lambda _l: None) is True
+    assert push(source, data_client, out=lambda _l: None) is True
     with session_scope() as db:
         assert db.get(SeenPost, 70).raw_purge_after.year > 2100

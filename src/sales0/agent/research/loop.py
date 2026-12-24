@@ -98,7 +98,7 @@ def user_content(text: str, *, cache: bool) -> str | list[dict[str, Any]]:
 
 @dataclass(frozen=True)
 class ExtraSource:
-    """Text the research agent did not fetch itself: the LinkedIn company page (laptop worker) or web search
+    """Text the research agent did not fetch itself: the LinkedIn company page (read through scraper0) or web search
     findings. Always untrusted DATA. ``url`` may be cited as a source."""
 
     kind: str  # linkedin_page | web_search

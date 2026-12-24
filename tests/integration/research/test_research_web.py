@@ -25,7 +25,7 @@ def test_prospect_page_shows_the_research_and_summary_cards_empty(web: TestClien
     for hook in ('id="research-card"', 'id="summary-card"', 'id="btn-research"', 'id="btn-summary"',
                  'id="research-empty"', 'id="summary-empty"', 'id="linkedin-page-status"', 'hx-indicator="#research-run-indicator"'):
         assert hook in html, hook
-    assert 'data-state="unavailable"' in html  # no SALES0_WORKER_TOKEN here: says the worker is needed
+    assert 'data-state="unavailable"' in html  # the account does not read through scraper0 here: says so
     assert 'id="notes-card"' not in html  # "Our notes" was dropped from the company page
     assert 'id="ed-notes"' not in html  # the old single notes field is gone from Edit details
 
@@ -146,12 +146,3 @@ def test_without_web_search_the_card_says_so_and_research_still_runs(
     assert not any(r.server_tools for r in llm.requests)
     reset_settings()
     reset_llm_client()
-
-
-def test_the_info_tip_names_the_laptop_worker_for_a_browser_account(web: TestClient) -> None:
-    """A browser account's company page is fetched by the laptop worker (a scraper0 account's tip names scraper0:
-    ``test_company_page_scraper0``)."""
-    pid = make_prospect()
-    page = web.get(f"/pipeline/prospects/{pid}").text
-    assert "the LinkedIn company page once the laptop worker has fetched it." in page
-    assert "scraper0 has read it" not in page

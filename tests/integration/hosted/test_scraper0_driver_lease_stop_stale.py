@@ -17,8 +17,8 @@ from sqlalchemy import select, update
 
 from sales0.db.engine import get_sessionmaker, session_scope
 from sales0.db.models import ScrapeRun, ScrapeRunKeyword, Scraper0RunState
-from sales0.services import scraper0_driver, worker_service
-from tests.integration.worker.test_scraper0_driver_discovery import (  # noqa: F401
+from sales0.services import scraper0_driver, hosted_runs
+from tests.integration.hosted.test_scraper0_driver_discovery import (  # noqa: F401
     Rig,
     counters,
     fake_scraper0,
@@ -88,10 +88,10 @@ def test_claim_run_is_race_safe_the_loser_gets_none(rig: Rig) -> None:
     seed_keywords("hiring ai trainer")
     run_id = queue_run()
     with session_scope() as db:
-        won = worker_service.claim_run(db, run_id, worker_name="scraper0", now=rig.now)
+        won = hosted_runs.claim_run(db, run_id, worker_name="scraper0", now=rig.now)
         assert won is not None and won.status == "running"
     with session_scope() as db:
-        assert worker_service.claim_run(db, run_id, worker_name="scraper0", now=rig.now) is None
+        assert hosted_runs.claim_run(db, run_id, worker_name="scraper0", now=rig.now) is None
         assert db.scalar(select(ScrapeRunKeyword.id).where(ScrapeRunKeyword.run_id == run_id)) is not None
         rows = db.scalars(select(ScrapeRunKeyword).where(ScrapeRunKeyword.run_id == run_id)).all()
         assert len(rows) == 1  # planned once
@@ -126,7 +126,7 @@ def test_stop_with_a_job_in_flight_sends_exactly_one_cancel_keeps_the_partial_an
     f = rig.fake
     f.on_cancel(job, f.cancelled(partial=f.feed(posts=[f.post(7)])))
     with session_scope() as db:
-        assert "Stop requested" in worker_service.cancel_run(db, run_id)
+        assert "Stop requested" in hosted_runs.cancel_run(db, run_id)
     assert rig.drive(run_id) == "aborted"
     assert f.cancels == [job]  # once, for the run's own job, and no other cancel
     info = run_info(run_id)
@@ -150,7 +150,7 @@ def test_stop_between_calls_ends_the_run_without_any_cancel(rig: Rig) -> None:
         if done == "done":
             break
     with session_scope() as db:
-        worker_service.cancel_run(db, run_id)
+        hosted_runs.cancel_run(db, run_id)
     assert rig.drive(run_id) == "aborted"
     assert f.cancels == []
     assert run_info(run_id)["msg"] == "Stopped by an admin."
@@ -163,16 +163,14 @@ def test_a_run_nobody_steps_for_the_stale_window_is_ended_lost_without_a_cancel(
     from sales0.config import get_settings
 
     settings = get_settings()
-    # the laptop rule (SALES0_WORKER_STALE_S) never applies to a driver-owned run
-    assert settings.worker_stale_s < settings.scraper0_stale_s
     with session_scope() as db:
-        assert worker_service.reap_stale(db, rig.now + timedelta(seconds=settings.worker_stale_s + 5)) == 0
+        assert hosted_runs.reap_stale(db, rig.now + timedelta(seconds=settings.scraper0_stale_s - 5)) == 0
     assert run_status(run_id) == "running"
     later = rig.now + timedelta(seconds=settings.scraper0_stale_s + 5)
     with session_scope() as db:
-        assert worker_service.reap_stale(db, later) == 1
+        assert hosted_runs.reap_stale(db, later) == 1
     info = run_info(run_id)
-    assert info["status"] == "aborted" and info["msg"] == worker_service.SCRAPER0_LOST_MESSAGE
+    assert info["status"] == "aborted" and info["msg"] == hosted_runs.LOST_MESSAGE
     assert info["abort_reason"] is None
     with session_scope() as db:
         rows = db.scalars(select(ScrapeRunKeyword).where(ScrapeRunKeyword.run_id == run_id)).all()

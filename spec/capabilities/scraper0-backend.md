@@ -12,10 +12,11 @@ through scraper0", so keyword discovery, prospect watch and the company page for
 scraper0 local runner, while sales0 keeps everything that is data (pass planning, dedupe, AI triage, caps, cool-downs).
 
 ## Why
-sales0 drives its own Chrome (in-process locally, or the laptop `sales0 worker` when hosted). scraper0 now runs the same
+sales0 drives its own Chrome in local mode; the hosted app has none (its first reader, the laptop `sales0 worker`, is
+gone). scraper0 now runs the same
 locked, paced, safety-checked LinkedIn reads on the person's machine and serves them over HTTP. Making it a second
-backend, selected per account, lets the team move off the laptop worker one account at a time; later the old worker is
-deprecated and switching is only a Setup change, never a rewrite.
+backend, selected per account, let the team move off the laptop worker one account at a time. Hosted, it is now the only
+backend; locally it stays a choice per account.
 
 ## Inputs
 | Input | Type | Source | Required |
@@ -85,7 +86,7 @@ may add a write action, a post, a connect or a message.
 
 ### Company page for research (`company_page_text`)
 - **Research** on a prospect whose company has a LinkedIn page queues the one `company_page` task as today; when the
-  account reads through scraper0 the call is submitted at once (not handed to the laptop worker). The prospect page's
+  account reads through scraper0 the call is submitted at once. The prospect page's
   "LinkedIn page:" line shows "being read through scraper0", and each view of the page (and the tick) follows the job;
   the fetched text is used on the next **Research** / **Refresh summary** press, as today.
 - Hand-out gates are today's (no run in progress on the account, not disabled, no cool-down, daily page-load cap,
@@ -97,7 +98,7 @@ may add a write action, a post, a connect or a message.
   and is submitted on a later step. A step that dies holding the slot frees it when its lease ends.
   The run claim uses the SAME clause (`linkedin_page.in_flight_clause(account_id, now)`; read with
   `linkedin_page.scraper0_call_in_flight(db, account_id, now)`): a run of the account is not claimed while a task is
-  `claimed` or holds the slot under a live lease. The slot, the laptop's claim and the driver's claim all take one
+  `claimed` or holds the slot under a live lease. The slot and the driver's claim both take one
   global claim lock first (PostgreSQL `pg_advisory_xact_lock`; SQLite serialises writers).
 - **Steps.** Each step is bounded by a deadline (default now + `SALES0_SCRAPER0_STEP_BUDGET_S`, 20 s); every scraper0
   request of it (`GET /v1/runners`, the submit, `GET /v1/jobs/{id}`) carries that deadline, so the client's per-request
@@ -118,7 +119,7 @@ may add a write action, a post, a connect or a message.
   refused by the cool-down gate before any request.
 - **Logged out.** `runner_session_missing` (pre-flight session not `ok`, a 503 at submit, or a polled job) marks the
   account `not_connected` and `runner_needs_login` is a `logout` safety stop; both messages name the scraper0 fix
-  ("press Sign in in the scraper0 runner app on <email>'s machine"), never the laptop's Connect LinkedIn.
+  ("press Sign in in the scraper0 runner app on <email>'s machine"), never Connect LinkedIn.
 
 > **Assumed:** the 2 s minimum left before a request and the lease formula above (the spec names only the 20 s step
 > budget); the run driver's lease uses the same 10 s slack.
@@ -131,8 +132,8 @@ may add a write action, a post, a connect or a message.
   `SALES0_SCRAPER0_STEP_BUDGET_S`, 20 s) and keeps its state in the database, so any instance or request can continue
   it. Steps are triggered by the Runs page while it is open (every `SALES0_SCRAPER0_POLL_S`) and by an authenticated
   tick endpoint an external scheduler can call (configuring that scheduler is infra work and out of scope).
-- The laptop worker never claims a run, watch run or company-page task of a scraper0 account; its own path is
-  unchanged.
+- Hosted, an account that is not on scraper0 cannot start a run or queue a company page: 409 `scraper0_required`, "LinkedIn
+  is read through the scraper0 runner app: choose it for this account in Setup -> LinkedIn accounts."
 
 ## Errors and how sales0 reacts
 
@@ -231,16 +232,14 @@ row; not `online` → `runner_offline` row; `sessions.linkedin-com.state` not `o
 > **Assumed:** permalink menu operations per keyword stay capped by `SALES0_SCRAPE_PERMALINK_MAX_PER_KEYWORD` across
 > all its passes (each pass gets what earlier passes left).
 > **Assumed:** a hosted scraper0 run advances only while someone has the Runs page open or a scheduler calls the tick
-> endpoint; a run with no step for `SALES0_SCRAPER0_STALE_S` (30 min) is ended "nobody kept it going" (no cool-down),
-> like a lost laptop worker. The in-flight scraper0 job is left to finish on its own (it is not a user Stop).
+> endpoint; a run with no step for `SALES0_SCRAPER0_STALE_S` (30 min) is ended "nobody kept it going" (no cool-down).
+> The in-flight scraper0 job is left to finish on its own (it is not a user Stop).
 > **Assumed:** no new local Stop: local runs still have none; the hosted **Stop** cancels the in-flight scraper0 job.
-> **Assumed:** the header status light and the hosted laptop-worker card are unchanged in this phase (they describe
-> the laptop worker); the Setup row and the Runs panel say when scraper0 is used.
+> The header light, Setup, Runs and Health show the runner of the default account's person.
 
 ## Edge Cases
 - Account switched to scraper0 while a browser run is running: the running run finishes on the browser; the next run
   uses scraper0 (the backend is read when a run starts).
-- The default account is scraper0 and a laptop worker is also online: the worker never sees its runs or tasks.
 - Two browser tabs / instances stepping the same hosted run at once: only one gets the step (lease); the other sees
   "busy" and returns.
 - The hosted app is redeployed mid-call: the next step polls the same job id and carries on.
@@ -273,13 +272,13 @@ row; not `online` → `runner_offline` row; `sessions.linkedin-com.state` not `o
 - [ ] A `deadline` stop reason is stored as `max_scrolls`.
 - [ ] An `lnkd.in` `raw_card.copied_url` of a post triaged genuine is resolved (injected resolver) and attached as the
       post's permalink; a non-genuine post's short link is never resolved.
-- [ ] A hosted discovery run on a scraper0 account completes end to end through `advance` steps only (no thread, no
-      laptop worker), each step returning in under `SALES0_SCRAPER0_STEP_BUDGET_S` with the fake's latencies, with the
+- [ ] A hosted discovery run on a scraper0 account completes end to end through `advance` steps only (no thread),
+      each step returning in under `SALES0_SCRAPER0_STEP_BUDGET_S` with the fake's latencies, with the
       same final counters as the local run over the same fake answers.
 - [ ] A hosted watch run on a scraper0 account completes through steps, publishing the same hits as the local watch.
 - [ ] Hosted **Stop** during an in-flight call sends exactly one `POST /v1/jobs/{id}/cancel` for that job id and no
       other cancel is ever sent in the whole suite.
-- [ ] The laptop worker's claim never returns a run, watch run or task of a scraper0 account.
+- [x] A hosted run of an account that is not on scraper0 is refused with the fix, and never blocks the queue.
 - [ ] Research on a scraper0 account stores the company page text from `company_page_text` and counts its page loads.
 - [ ] `SALES0_SCRAPER0_API_KEY` never appears in any log line, rendered page or error body during the suite (asserted
       on captured logs and responses with a sentinel key).
@@ -302,7 +301,7 @@ All tests use a fake scraper0 built on an in-memory HTTP transport with recorded
 - **Local jobs:** discovery and watch runs on a scraper0 account (fake LLM oracle), partial posts on a stop, the
   breaker, the page budget, `BackendUnavailable` endings.
 - **Hosted driver:** a full discovery and a full watch run through steps, lease contention, a redeploy (a new process
-  continues from the state row), Stop with an in-flight job, stale end, the laptop claim filter.
+  continues from the state row), Stop with an in-flight job, stale end, one owner per run.
 - **Research:** a company-page task through scraper0 (done, safety stop, not logged in, offline, page error).
 - **Web:** the Setup row (backend select, email, Check scraper0 states), the Runs panel poller, `POST /scraper0/advance`
   and `POST /api/scraper0/tick` auth (bearer, 404 when unset).

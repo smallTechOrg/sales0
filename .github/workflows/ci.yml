@@ -62,7 +62,7 @@ jobs:
           - name: crm-outreach-research
             paths: "tests/integration/crm tests/integration/outreach tests/integration/research tests/integration/pipeline tests/integration/importer tests/integration/sheetsync"
           - name: scraper-jobs-web
-            paths: "tests/integration/scraper tests/integration/jobs tests/integration/web tests/integration/watch tests/integration/worker"
+            paths: "tests/integration/scraper tests/integration/jobs tests/integration/web tests/integration/watch tests/integration/hosted"
           - name: rest
             paths: "REST"
     name: integration-sqlite (${{ matrix.shard.name }})
@@ -83,7 +83,7 @@ jobs:
         run: |
           if [ "$SHARD_PATHS" = "REST" ]; then
             ignores=""
-            for d in db services crm outreach research pipeline importer sheetsync scraper jobs web watch worker; do
+            for d in db services crm outreach research pipeline importer sheetsync scraper jobs web watch hosted; do
               ignores="$ignores --ignore=tests/integration/$d"
             done
             uv run pytest tests/integration $ignores -q -n auto

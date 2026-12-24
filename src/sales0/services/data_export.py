@@ -1,10 +1,10 @@
-"""Read-only export of the hosted database (``/api/worker/export/*`` <- ``sales0 pull-data``).
+"""Read-only export of the hosted database (``/api/data/export/*`` <- ``sales0 pull-data``).
 
 The reverse of ``data_import``: the hosted database is private-IP only, so a developer's laptop pulls rows THROUGH the
 hosted app to build a local SQLite copy. It shares the importer's table plan, so the two cannot drift:
 
 * the exported tables are exactly ``data_import.importable_tables()`` - the ``SKIP`` set (team members and passwords,
-  login sessions, one-time tokens, Gmail tokens, LinkedIn account/session state, workers, app_meta, sheet sources and
+  login sessions, one-time tokens, Gmail tokens, LinkedIn account/session state, app_meta, sheet sources and
   sync state, ...) is NEVER exported;
 * rows are paged by primary key (keyset, never OFFSET), each page capped at ``MAX_BATCH_BYTES`` of JSON;
 * values are JSON-safe: datetimes/dates as ISO strings, Decimal as a string, bytes as base64, JSON columns as JSON;

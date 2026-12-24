@@ -1,8 +1,8 @@
 """The ONE place a read path learns which backend reads LinkedIn for an account (SMA-187 Phase 4).
 
 architecture.md -> "## scraper0 backend (SMA-187 Phase 4)" -> "The backend selection seam". ``browser`` (the
-default) keeps sales0's own ``LinkedInSearcher``; ``scraper0`` reads through the person's scraper0 runner. The laptop
-worker (``worker/runner.py``) keeps its own ``LinkedInSearcher`` factory and never reads through scraper0.
+default, local mode only) keeps sales0's own ``LinkedInSearcher``; ``scraper0`` reads through the person's scraper0
+runner (the only backend of the hosted app, which has no browser).
 Deprecating the browser later = changing ``open_searcher``'s default and the Setup default, nothing else.
 """
 

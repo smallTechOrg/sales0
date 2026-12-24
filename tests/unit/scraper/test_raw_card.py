@@ -8,8 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from sales0.scraper.parsing import parse_count, post_from_raw, raw_card_of
-from sales0.worker import protocol as p
-from sales0.worker.runner import post_payload
+from sales0.services import run_reports as p
 
 BASE = "https://www.linkedin.com"
 RAW = {
@@ -59,10 +58,10 @@ def test_card_text_and_html_are_capped() -> None:
     assert card is not None and len(card["inner_text"]) == 20_000 and "outer_html" not in card and card["outer_html_len"] == 20_001
 
 
-def test_the_wire_payload_carries_raw_card_and_stays_optional_for_older_workers() -> None:
+def test_the_stored_post_carries_raw_card_which_stays_optional() -> None:
     post = post_from_raw(RAW, BASE, date(2026, 10, 29))
-    assert post_payload(post).raw_card == post.raw_card
-    older = p.PostPayload(source_ref="urn:li:activity:1", text="hello")  # no raw_card: an older worker
+    assert p.PostPayload(source_ref=post.source_ref, text=post.text, raw_card=post.raw_card).raw_card == post.raw_card
+    older = p.PostPayload(source_ref="urn:li:activity:1", text="hello")
     assert older.raw_card is None
     with pytest.raises(ValidationError):
         p.PostPayload(source_ref="urn:li:activity:1", text="hello", raw_card={"inner_text": "x" * (p.MAX_RAW_CARD_BYTES + 1)})

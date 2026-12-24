@@ -30,6 +30,9 @@ PUBLIC_URL="${PUBLIC_URL:-https://sales0.smalltech.in}"   # the public domain; t
 # API key / tick token from Secret Manager only once those secrets hold a version (until then scraper0 stays off).
 SCRAPER0_BASE_URL="${SCRAPER0_BASE_URL:-https://scraper0.smalltech.in}"
 TICK_JOB="${TICK_JOB:-sales0-scraper0-tick}"
+# The Google identity the hourly reply check signs its calls with (Cloud Scheduler job sales0-replies-tick; the account and
+# the job are in the infra repo). Not a secret.
+SCHEDULER_ACCOUNT="${SCHEDULER_ACCOUNT:-sales0-scheduler@$PROJECT.iam.gserviceaccount.com}"
 # The deployed commit, reported by GET /health as "version" (SALES0_VERSION). Default: the checked-out commit.
 VERSION="${VERSION:-$(git -C "$(dirname "$0")/.." rev-parse --short=7 HEAD 2>/dev/null || echo dev)}"
 GOOGLE_CLIENT_SECRET_FILE="${GOOGLE_CLIENT_SECRET_FILE:-data/google_client_secret.json}"
@@ -84,7 +87,7 @@ step_secrets() {
   note "step: secrets (create-if-missing; values never printed)"
   secret_from_cmd sales0-db-password   "printf '%s-Aa1' \"\$(openssl rand -base64 24 | tr -d '/+=\\n')\""
   secret_from_cmd sales0-secret-key    "openssl rand -base64 48 | tr -d '\\n'"
-  secret_from_cmd sales0-worker-token  "openssl rand -base64 36 | tr -d '\\n'"
+  secret_from_cmd sales0-worker-token  "openssl rand -base64 36 | tr -d '\\n'"  # SALES0_DATA_TOKEN: pull-data / push-data (older name kept)
   secret_from_cmd sales0-mcp-token     "openssl rand -base64 36 | tr -d '\\n'"  # bearer token for POST /mcp (Zer0)
   # bearer for POST /api/scraper0/tick (the Cloud Scheduler job); the secret container and sales0-run's access to it
   # are in the infra repo, so this only adds the first version if the secret has none.
@@ -139,6 +142,8 @@ step_deploy() {
   local s0_tick="\$(gcloud secrets versions describe latest --secret sales0-scraper0-tick-token --project $PROJECT --format='value(state)' 2>/dev/null | grep -qx ENABLED && echo ,SALES0_SCRAPER0_TICK_TOKEN=sales0-scraper0-tick-token:latest)"
   local s0_env=",SALES0_SCRAPER0_BASE_URL=$SCRAPER0_BASE_URL"
   note "scraper0 at $SCRAPER0_BASE_URL; SALES0_SCRAPER0_API_KEY / SALES0_SCRAPER0_TICK_TOKEN mounted only if their secrets have a version"
+  # The hourly reply check: the Cloud Scheduler job sales0-replies-tick (infra repo) signs its calls as this account.
+  local replies_env=",SALES0_SCHEDULER_ACCOUNT=$SCHEDULER_ACCOUNT"
   local llm_env=",SALES0_LLM_BASE_URL=$LLM_BASE_URL"
   note "AI provider: router0 at $LLM_BASE_URL, key from $LLM_SECRET (no Anthropic key in the hosted service)"
   note "Zer0 sign-in (issuer $ZER0_ISSUER, tenant $ZER0_TENANT, client $ZER0_CLIENT_ID); $PUBLIC_URL/auth/zer0/callback must be registered in Zer0"
@@ -150,8 +155,8 @@ step_deploy() {
     --allow-unauthenticated --no-default-url --port 8080 \\
     --min-instances 0 --max-instances 1 --timeout 900 --concurrency 10 --cpu 1 --memory 1Gi --cpu-boost \\
     --network default --subnet default --vpc-egress private-ranges-only \\
-    --set-env-vars SALES0_MODE=hosted,SALES0_DB_HOST=$DB_HOST,SALES0_DB_NAME=$DB_NAME,SALES0_DB_USER=$DB_USER,SALES0_DB_SSLMODE=require,SALES0_PUBLIC_URL=$PUBLIC_URL,SALES0_VERSION=$VERSION,SALES0_ALLOWED_HOSTS=sales0.smalltech.in,SALES0_GOOGLE_CLIENT_SECRET_PATH=/secrets/google/google_client_secret.json,SALES0_ATTACHMENTS_BUCKET=$BUCKET,SALES0_SHEET_CLIENT_SOURCING_ID=1xUdfMXUKFRNd3RXTq-PAynlbFqyI5sfWUtEHDtlw3ag$zer0_env$llm_env$s0_env \\
-    --set-secrets SALES0_DB_PASSWORD=sales0-db-password:latest,SALES0_SECRET_KEY=sales0-secret-key:latest,SALES0_WORKER_TOKEN=sales0-worker-token:latest,SALES0_MCP_TOKEN=sales0-mcp-token:latest,/secrets/google/google_client_secret.json=sales0-google-client-secret:latest$zer0_secret$prev_secret$llm_secret$s0_key$s0_tick"
+    --set-env-vars SALES0_MODE=hosted,SALES0_DB_HOST=$DB_HOST,SALES0_DB_NAME=$DB_NAME,SALES0_DB_USER=$DB_USER,SALES0_DB_SSLMODE=require,SALES0_PUBLIC_URL=$PUBLIC_URL,SALES0_VERSION=$VERSION,SALES0_ALLOWED_HOSTS=sales0.smalltech.in,SALES0_GOOGLE_CLIENT_SECRET_PATH=/secrets/google/google_client_secret.json,SALES0_ATTACHMENTS_BUCKET=$BUCKET,SALES0_SHEET_CLIENT_SOURCING_ID=1xUdfMXUKFRNd3RXTq-PAynlbFqyI5sfWUtEHDtlw3ag$zer0_env$llm_env$s0_env$replies_env \\
+    --set-secrets SALES0_DB_PASSWORD=sales0-db-password:latest,SALES0_SECRET_KEY=sales0-secret-key:latest,SALES0_DATA_TOKEN=sales0-worker-token:latest,SALES0_MCP_TOKEN=sales0-mcp-token:latest,/secrets/google/google_client_secret.json=sales0-google-client-secret:latest$zer0_secret$prev_secret$llm_secret$s0_key$s0_tick"
 }
 
 step_scheduler() {
@@ -166,7 +171,7 @@ step_verify() {
   run "curl -fsS $PUBLIC_URL/health"
   note "register $PUBLIC_URL/oauth/google/callback as an authorised redirect URI on the Google OAuth web client"
   note "sign in: $PUBLIC_URL/login -> Sign in with Google (via Zer0); roles follow Zer0"
-  note "laptop worker: SALES0_WORKER_SERVER_URL=$PUBLIC_URL SALES0_WORKER_TOKEN=\$(gcloud secrets versions access latest --secret sales0-worker-token --project $PROJECT) uv run sales0 worker"
+  note "copy the data to work on it locally: SALES0_DATA_SERVER_URL=$PUBLIC_URL SALES0_DATA_TOKEN=\$(gcloud secrets versions access latest --secret sales0-worker-token --project $PROJECT) uv run sales0 pull-data"
 }
 
 step_rollback() {

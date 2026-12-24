@@ -21,9 +21,9 @@ from sales0.db.migrate_check import alembic_config
 from sales0.db.models import Deck
 from sales0.services import data_import
 from sales0.services.outreach import storage
-from sales0.worker import protocol as p
-from sales0.worker.client import WorkerApiError, WorkerClient
-from sales0.worker.push_data import push
+from sales0.datacopy import protocol as p
+from sales0.datacopy.client import DataApiError, DataClient
+from sales0.datacopy.push_data import push
 from tests.support.fake_gcs import FakeGcsClient
 
 T = Base.metadata.tables
@@ -66,19 +66,19 @@ def source(tmp_path: Path) -> Path:
 
 
 def test_deck_files_go_to_the_hosted_bucket_in_pieces_and_rerun_skips(
-    gcs: FakeGcsClient, source: Path, hosted: TestClient, worker_client: WorkerClient, monkeypatch: pytest.MonkeyPatch
+    gcs: FakeGcsClient, source: Path, hosted: TestClient, data_client: DataClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(data_import, "DECK_CHUNK_BYTES", 4096)
     calls: list[p.ImportDeckChunkRequest] = []
-    real = worker_client.import_deck_chunk
+    real = data_client.import_deck_chunk
 
     def spy(req: p.ImportDeckChunkRequest) -> p.ImportDeckChunkResponse:
         calls.append(req)
         return real(req)
 
-    monkeypatch.setattr(worker_client, "import_deck_chunk", spy)
+    monkeypatch.setattr(data_client, "import_deck_chunk", spy)
     lines: list[str] = []
-    assert push(source, worker_client, out=lines.append) is True
+    assert push(source, data_client, out=lines.append) is True
     assert [c.deck_id for c in calls] == [1, 1, 1, 2]  # one deck at a time; 10 KB in 4 KB pieces
     assert all(len(c.data_b64) < 8 * 1024 * 1024 for c in calls)
     assert any("'Gone.pdf' has no file locally" in line for line in lines)
@@ -94,35 +94,35 @@ def test_deck_files_go_to_the_hosted_bucket_in_pieces_and_rerun_skips(
 
     calls.clear()
     lines.clear()
-    assert push(source, worker_client, out=lines.append) is True
+    assert push(source, data_client, out=lines.append) is True
     assert [c.deck_id for c in calls] == [1, 2] and any("'Big.pdf' (10 KB) already there" in line for line in lines)
     with session_scope() as db:  # the row upsert did not reset the server-owned columns
         assert (db.get(Deck, 1).storage, db.get(Deck, 1).content_missing) == ("gcs", False)
 
 
-def test_pieces_are_checked(gcs: FakeGcsClient, source: Path, hosted: TestClient, worker_client: WorkerClient) -> None:
-    assert push(source, worker_client, out=lambda _l: None) is True
+def test_pieces_are_checked(gcs: FakeGcsClient, source: Path, hosted: TestClient, data_client: DataClient) -> None:
+    assert push(source, data_client, out=lambda _l: None) is True
 
     def req(**kw: object) -> p.ImportDeckChunkRequest:
         base = {"deck_id": 3, "sha256": sha(GONE), "offset": 0, "total": len(GONE), "data_b64": base64.b64encode(GONE).decode()}
         return p.ImportDeckChunkRequest(**{**base, **kw})
 
-    with pytest.raises(WorkerApiError) as exc:
-        worker_client.import_deck_chunk(req(sha256=sha(BIG)))
+    with pytest.raises(DataApiError) as exc:
+        data_client.import_deck_chunk(req(sha256=sha(BIG)))
     assert exc.value.code == "deck_hash_mismatch"
-    with pytest.raises(WorkerApiError) as exc:
-        worker_client.import_deck_chunk(req(offset=5, data_b64=base64.b64encode(GONE[5:]).decode()))
+    with pytest.raises(DataApiError) as exc:
+        data_client.import_deck_chunk(req(offset=5, data_b64=base64.b64encode(GONE[5:]).decode()))
     assert exc.value.code == "deck_chunk_order"
-    ok = worker_client.import_deck_chunk(req())
+    ok = data_client.import_deck_chunk(req())
     assert ok.complete and not ok.skipped
     with session_scope() as db:
         assert db.get(Deck, 3).content_missing is False and gcs.buckets[BUCKET].objects[f"decks/{sha(GONE)}.pdf"] == GONE
 
 
-def test_hosted_without_a_bucket_refuses_deck_files(source: Path, hosted: TestClient, worker_client: WorkerClient) -> None:
+def test_hosted_without_a_bucket_refuses_deck_files(source: Path, hosted: TestClient, data_client: DataClient) -> None:
     lines: list[str] = []
-    with pytest.raises(WorkerApiError) as exc:
-        push(source, worker_client, out=lines.append)
+    with pytest.raises(DataApiError) as exc:
+        push(source, data_client, out=lines.append)
     assert exc.value.code == "attachments_not_configured"
 
 

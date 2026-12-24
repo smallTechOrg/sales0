@@ -13,14 +13,14 @@ NOT_FOUND_MESSAGE = "That item no longer exists — refresh the page."
 
 
 def require_local_browser(action: str) -> None:
-    """Hosted mode has no browser: LinkedIn work is done by the laptop worker. Refuse anything that would open one."""
+    """Hosted mode has no browser: LinkedIn is read through scraper0 runners. Refuse anything that would open one."""
     from sales0.config import get_settings
 
     if get_settings().is_hosted:
         raise DomainError(
             "hosted_mode",
-            f"{action} is not available on the hosted app - LinkedIn runs on the laptop worker. "
-            "Start `sales0 worker` there (and `sales0 worker --connect` to log in to LinkedIn).",
+            f"{action} is not available here - LinkedIn is read through the scraper0 runner app. "
+            "Choose it for the account in Setup -> LinkedIn accounts.",
             409,
         )
 

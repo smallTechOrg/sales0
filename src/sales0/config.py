@@ -30,7 +30,7 @@ ScrapeSort = Literal["latest", "relevance"]
 DATE_FILTER_VALUES: tuple[str, ...] = ("past-24h", "past-week", "past-month")
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-MIN_WORKER_TOKEN_CHARS = 32
+MIN_TOKEN_CHARS = 32
 ROUTER0_BASE_URL = "https://api.router0.smalltech.in/v1"  # our OpenAI-compatible LLM gateway
 MIN_SECRET_KEY_CHARS = 16  # a Fernet key is 44 chars, so "16+ chars or a Fernet key" is just this floor
 
@@ -68,11 +68,13 @@ class Settings(BaseSettings):
 
     # --- Deployment mode ---
     # local  = today's single-machine app (scheduler thread, local Chrome runs, SQLite by default).
-    # hosted = Cloud Run + PostgreSQL: no scheduler / poller thread, no local-browser runs (a laptop
-    #          `sales0 worker` scrapes), every manual action does its work inside the request.
+    # hosted = Cloud Run + PostgreSQL: no scheduler / poller thread, no browser (LinkedIn is read through each person's
+    #          scraper0 runner), every manual action does its work inside the request.
     mode: AppMode = "local"
-    # Bearer token the laptop worker presents to /api/worker/*. >= 32 chars (openssl rand -base64 36).
-    worker_token: SecretStr | None = None
+    # `sales0 pull-data` / `push-data`: the bearer token of /api/data/* (>= 32 chars, openssl rand -base64 36; unset on
+    # the server = 404) and, on the machine that runs the command, the hosted app's base URL.
+    data_token: SecretStr | None = None
+    data_server_url: str | None = None
     # Bearer token(s) Zer0 presents to POST /mcp (comma-separated for rotation). Unset/empty = endpoint disabled (401).
     mcp_token: SecretStr | None = None
     # Run pending Alembic migrations (and create the database if it is missing) at boot, under a PostgreSQL
@@ -81,21 +83,12 @@ class Settings(BaseSettings):
     # Hosted: a manual action stops starting new work after this many seconds and says "more remaining, click
     # again" (Cloud Run only gives CPU during the request; the request timeout is 900 s).
     hosted_action_budget_s: int = Field(240, ge=10, le=840)
-    # Worker API: a run claimed by a worker that has not sent a heartbeat for this long is considered lost.
-    worker_stale_s: int = Field(180, ge=30)
+    # Hosted replies: Cloud Run has no timer of its own (reply_poll_minutes is forced to 0), so the Cloud Scheduler job
+    # `sales0-replies-tick` calls POST /api/replies/tick with a Google-signed token of this service account (unset = 404).
+    scheduler_account: str | None = None
+    reply_tick_minutes: int = Field(60, ge=0, le=1440)  # that check runs at most this often; 0 = off
 
-    # --- Laptop worker (`sales0 worker`) ---
-    worker_server_url: str | None = None  # https://<cloud-run-url>; the worker polls <url>/api/worker/*
-    worker_poll_s: float = Field(15.0, gt=0)  # idle poll interval
-    # q24: hosted replies. Cloud Run has no background timer (reply_poll_minutes is forced to 0), so the laptop worker
-    # asks the hosted app to check every member's Gmail for replies every this many minutes (0 = off). Same value on
-    # both sides: the worker's cadence and the hosted app's throttle.
-    worker_reply_check_minutes: int = Field(60, ge=0, le=1440)
-    worker_heartbeat_s: float = Field(30.0, gt=0)
-    worker_upload_batch: int = Field(25, ge=1, le=200)  # raw posts per upload request
-    worker_name: str | None = None  # label shown in the hosted UI (default: this machine's host name)
-
-    # --- scraper0 (second LinkedIn read backend, SMA-187 Phase 4) ---
+    # --- scraper0 (LinkedIn read backend, SMA-187 Phase 4; the only one when hosted) ---
     # Optional: an account switched to "scraper0 runner" in Setup reads LinkedIn through the person's own scraper0
     # runner (https; http only for a loopback host). The key (s0k_...) is sent as X-API-Key and never logged.
     scraper0_base_url: str | None = None
@@ -202,9 +195,9 @@ class Settings(BaseSettings):
     # web_search_20250305 = the basic tool (Haiku); the _20260209 dynamic-filtering variant needs Opus/Sonnet.
     research_web_search_tool: str = "web_search_20250305"
     llm_price_web_search_usd_per_1k: float = Field(10.0, ge=0)  # USD per 1,000 web searches
-    # The laptop worker's LinkedIn company-page visits per account per local day (also counted as page loads).
+    # LinkedIn company-page visits per account per local day (also counted as page loads).
     company_page_max_per_day: int = Field(10, ge=0)
-    # A claimed company-page task with no result after this many seconds is marked failed (worker lost).
+    # A claimed company-page task with no result after this many seconds is marked failed.
     company_page_stale_s: int = Field(600, ge=60)
 
     # --- Time ---
@@ -464,19 +457,19 @@ class Settings(BaseSettings):
         value = _clean_enum_value(value)
         return value.lower() if isinstance(value, str) else value
 
-    @field_validator("worker_token", "scraper0_tick_token", mode="before")
+    @field_validator("data_token", "scraper0_tick_token", mode="before")
     @classmethod
-    def _worker_token_strong(cls, value: Any, info: ValidationInfo) -> Any:
+    def _token_strong(cls, value: Any, info: ValidationInfo) -> Any:
         raw = value.get_secret_value() if isinstance(value, SecretStr) else value
         if not isinstance(raw, str):
             return value
         raw = raw.strip()
         if not raw:
             return None
-        if len(raw) < MIN_WORKER_TOKEN_CHARS:
-            name = f"SALES0_{(info.field_name or 'worker_token').upper()}"
+        if len(raw) < MIN_TOKEN_CHARS:
+            name = f"SALES0_{(info.field_name or 'data_token').upper()}"
             raise ValueError(
-                f"{name} must be at least {MIN_WORKER_TOKEN_CHARS} characters; generate one with: openssl rand -base64 36"
+                f"{name} must be at least {MIN_TOKEN_CHARS} characters; generate one with: openssl rand -base64 36"
             )
         return raw
 
@@ -513,7 +506,7 @@ class Settings(BaseSettings):
             raise ValueError(f"{hint}; the API key would travel in clear to {host}")
         return raw
 
-    @field_validator("data_dir", "database_url", "test_database_url", "log_file", "db_host", "worker_server_url", "worker_name", "attachments_bucket", mode="before")
+    @field_validator("data_dir", "database_url", "test_database_url", "log_file", "db_host", "data_server_url", "scheduler_account", "attachments_bucket", mode="before")
     @classmethod
     def _strip_whitespace(cls, value: Any) -> Any:
         # No comment stripping here: URLs and paths may legitimately contain '#'.
@@ -679,8 +672,8 @@ class Settings(BaseSettings):
         return [t.strip() for t in raw.split(",") if t.strip()]
 
     @property
-    def worker_token_value(self) -> str | None:
-        return self.worker_token.get_secret_value() if self.worker_token else None
+    def data_token_value(self) -> str | None:
+        return self.data_token.get_secret_value() if self.data_token else None
 
     @property
     def scraper0_configured(self) -> bool:
@@ -787,8 +780,6 @@ def _check_hosted(settings: Settings) -> None:
         problems.append("SALES0_SECRET_KEY is required (there is no persistent data dir to generate one into)")
     if not (settings.public_url or "").lower().startswith("https://"):
         problems.append("SALES0_PUBLIC_URL must be the https Cloud Run URL (Gmail OAuth redirect URI, secure cookies)")
-    if settings.worker_token is None:
-        problems.append("SALES0_WORKER_TOKEN is required (the laptop worker authenticates with it)")
     missing = _missing_zer0(settings)
     if missing:
         problems.append("Sign in with Google via Zer0 is the only login: set " + ", ".join(missing))

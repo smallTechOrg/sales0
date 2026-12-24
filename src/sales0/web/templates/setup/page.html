@@ -4,23 +4,15 @@
   <div class="page__header">
     <div>
       <h1>Setup</h1>
-      <p>{% if worker %}Check the laptop worker, choose{% else %}Connect LinkedIn once, choose{% endif %} the safety limits. Offerings, keywords and the triage criteria are in the tabs below.</p>
+      <p>{% if hosted %}Choose who reads LinkedIn{% else %}Connect LinkedIn once{% endif %}, choose the safety limits. Offerings, keywords and the triage criteria are in the tabs below.</p>
     </div>
   </div>
 {% endblock %}
 {% block content %}
   <div class="stack">
     {% include "setup/_tabs.html" %}
-    {% if worker %}
-      {% include "setup/_worker_card.html" %}
-      {# SMA-187: hosted accounts can read through a scraper0 runner instead of the laptop worker #}
-      {% if scraper0_configured or accounts | selectattr("read_backend", "equalto", "scraper0") | list %}
-      {% include "setup/_linkedin_accounts.html" %}
-      {% endif %}
-    {% else %}
-    {% include "setup/_linkedin_card.html" %}
+    {% if not hosted %}{% include "setup/_linkedin_card.html" %}{% endif %}
     {% include "setup/_linkedin_accounts.html" %}
-    {% endif %}
 
     <section class="card" aria-labelledby="caps-title">
       <div class="card__header">

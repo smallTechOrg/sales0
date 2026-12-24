@@ -32,7 +32,7 @@ READ_ACTIONS = {"search_posts", "recent_activity", "company_page_text"}
 
 @pytest.fixture(params=["local", "hosted"])
 def mode(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
-    """Both modes run the same task path (no thread, no laptop worker): the page view / tick follow the job."""
+    """Both modes run the same task path (no thread): the page view / tick follow the job."""
     if request.param == "hosted":
         monkeypatch.setenv("SALES0_MODE", "hosted")
         monkeypatch.setenv("SALES0_SECRET_KEY", "s" * 32)
@@ -312,17 +312,6 @@ def test_an_unreachable_scraper0_while_following_a_job_keeps_the_task_for_the_ne
     assert fake.polls[-1] == job
 
 
-def test_the_laptop_worker_never_claims_a_scraper0_task(fake: FakeScraper0) -> None:
-    fake.queue_job("company_page_text", fake.running())
-    pid = make_prospect(website=None)
-    tid, _ = queue(pid, utcnow())
-    with session_scope() as db:
-        db.get(WorkerTask, tid).status = "queued"  # even a still-queued one
-    with session_scope() as db:
-        assert linkedin_page.claim_next(db, "laptop") is None
-    assert task(tid).status == "queued"
-
-
 def test_a_stale_scraper0_task_is_ended_with_scraper0_wording(fake: FakeScraper0) -> None:
     t0 = utcnow()
     fake.queue_job("company_page_text", fake.running())
@@ -368,16 +357,12 @@ def test_no_scraper0_email_fails_the_task_before_any_request(fake: FakeScraper0)
     assert fake.requests == []
 
 
-def test_a_browser_account_never_touches_scraper0(db_url: str, fake_scraper0: FakeScraper0, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    monkeypatch.setenv("SALES0_WORKER_TOKEN", "t" * 40)
-    reset_settings()
+def test_an_account_that_does_not_read_through_scraper0_queues_nothing(db_url: str, fake_scraper0: FakeScraper0) -> None:  # noqa: F811
     pid = make_prospect(website=None)
     tid, note = queue(pid, utcnow())
-    row = task(tid)
-    assert (row.status, row.read_backend) == ("queued", None) and "laptop worker" in note
-    assert status(pid, utcnow()).detail.startswith("pending - the laptop worker")
-    with session_scope() as db:
-        assert linkedin_page.pending_scraper0_tasks(db) == []
+    assert tid is None and "choose it for the LinkedIn account in Setup" in note
+    seen = status(pid, utcnow())
+    assert seen.state == "unavailable" and "scraper0 runner app" in seen.detail
     assert fake_scraper0.requests == []
 
 
@@ -718,7 +703,7 @@ def test_logged_out_at_submit_uses_the_scraper0_login_wording_and_claims_nothing
 
 @pytest.mark.parametrize("outcome", ["session_missing", "safety_stop"])
 def test_a_scraper0_logout_report_without_a_message_still_names_the_scraper0_login(fake: FakeScraper0, outcome: str) -> None:
-    from sales0.worker import protocol as p
+    from sales0.services import run_reports as p
 
     fake.queue_job("company_page_text", fake.running())
     tid, _ = queue(make_prospect(website=None), utcnow())

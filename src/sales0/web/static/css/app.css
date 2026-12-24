@@ -148,6 +148,7 @@ a:hover { color: var(--color-primary-hover); }
   white-space: nowrap;
 }
 .status-light:hover { color: #ffffff; background: rgba(255, 255, 255, 0.14); }
+.card .status-light, .card .status-light:hover { color: inherit; } /* made for the dark header; on a card it must be readable */
 .status-light__dot {
   width: 0.65rem; height: 0.65rem; border-radius: 50%;
   background: #8b95a1; flex: none;

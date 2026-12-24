@@ -300,7 +300,7 @@ def company_posts(request: Request, slug: str) -> Response:
 
 @router.get("/company/{slug}/", name="fixture_company_page")
 def company_page(request: Request, slug: str) -> Response:
-    """A fake company page (about + recent posts) for the laptop worker's company-page task."""
+    """A fake company page (about + recent posts)."""
     if not _logged_in(request):
         return _to(request, "fixture_authwall")
     from sales0.linkedin_fixture import watch

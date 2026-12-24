@@ -175,8 +175,6 @@ def test_hosted_start_run_queues_without_submitting(db_url: str, submitted: list
     assert submitted == []
     with session_scope() as db:
         assert db.get(ScrapeRun, view.id).current_step == "Queued — reading through scraper0"
-        linkedin_accounts.set_read_backend(db, aid, "browser", None)
-        assert runs.queued_step(db, aid, hosted=True) == "Queued — waiting for the laptop worker (`sales0 worker`)"
 
 
 def test_start_run_refused_during_scraper0_pause_creates_no_run(db_url: str, submitted: list[str]) -> None:

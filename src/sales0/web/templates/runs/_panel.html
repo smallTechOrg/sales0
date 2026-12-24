@@ -13,7 +13,7 @@
     {% if active %}
       <div class="stack stack--tight">
         <label class="field__label" for="run-progress">
-          {% if run.status == "queued" %}{{ "Waiting for scraper0…" if scraper0_run else ("Waiting for the laptop worker…" if hosted else "Starting…") }}{% else %}<span class="run-keyword-index">Keyword {{ [run.keywords_done + 1, run.keywords_planned] | min }}/{{ run.keywords_planned }}</span>{% if run.current_keyword %} · {{ run.current_keyword }}{% endif %}{% endif %}
+          {% if run.status == "queued" %}{{ "Waiting for scraper0…" if hosted else "Starting…" }}{% else %}<span class="run-keyword-index">Keyword {{ [run.keywords_done + 1, run.keywords_planned] | min }}/{{ run.keywords_planned }}</span>{% if run.current_keyword %} · {{ run.current_keyword }}{% endif %}{% endif %}
         </label>
         <progress id="run-progress" class="progress" max="{{ [run.keywords_planned, 1] | max }}" value="{{ run.keywords_done }}">
           {{ run.keywords_done }}/{{ run.keywords_planned }}
@@ -32,7 +32,7 @@
         <p class="muted" id="scraper0-run-note">Reading through scraper0 for {{ scraper0_run.email or "this account" }}. This page keeps the run going while it is open.</p>
         <div id="scraper0-advance" hidden hx-preserve="true" hx-post="/scraper0/advance" hx-trigger="every {{ scraper0_run.poll_s }}s" hx-swap="none"></div>
         {% endif %}
-        {% elif worker and worker.offline_hint %}<p class="outcome outcome--warn" id="worker-offline-hint">{{ worker.offline_hint }}</p>{% endif %}
+        {% endif %}
         <form method="post" action="/runs/{{ run.id }}/cancel" hx-post="/runs/{{ run.id }}/cancel" hx-target="#run-panel">
           <button id="stop-run" class="btn btn--sm" type="submit" hx-disabled-elt="this">{{ "Cancel queued run" if run.status == "queued" else "Stop run" }}</button>
         </form>
@@ -63,10 +63,7 @@
       </div>
       {% if hosted and idle_scraper0 %}
         <p class="muted" id="scraper0-idle-note">Queue a run and your scraper0 runner{% if idle_scraper0.email %} (for {{ idle_scraper0.email }}){% endif %} searches LinkedIn in its own Chrome and sends the posts here for AI triage. You can close this tab; progress is kept.</p>
-      {% elif hosted %}
-        <p class="muted">Queue a run and the laptop worker (<code>sales0 worker</code>) picks it up, searches LinkedIn with its own Chrome and uploads the posts here for AI triage. You can close this tab; progress is kept.</p>
-        {% if worker and worker.offline_hint %}<p class="outcome outcome--warn" id="worker-offline-hint">{{ worker.offline_hint }}</p>{% endif %}
-      {% else %}
+      {% elif not hosted %}
       <p class="muted">Run now starts a long background run — you can close this tab; progress is kept.</p>
       {% endif %}
       <p class="muted">Today: {{ eligibility.runs_today }}/{{ eligibility.runs_cap }} runs · {{ eligibility.posts_today }}/{{ eligibility.posts_cap }} posts scanned · max {{ caps.max_keywords }} keywords × {{ caps.max_posts }} posts per run</p>

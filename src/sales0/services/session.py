@@ -44,20 +44,6 @@ def _path(url: str | None) -> str:
     return parts.path or url
 
 
-HOSTED_FIX = "run `sales0 worker --connect` on the laptop"
-
-
-def hosted_wording(message: str) -> str:
-    """Hosted mode: LinkedIn is connected on the laptop worker, not from this page."""
-    return (
-        message.replace("press Connect LinkedIn and resolve it in the sales0 Chrome window", f"{HOSTED_FIX} and resolve it in the Chrome window")
-        .replace("press Connect LinkedIn and solve it in the sales0 Chrome window", f"{HOSTED_FIX} and solve it in the Chrome window")
-        .replace("press Connect LinkedIn to log in again", f"{HOSTED_FIX} to log in again")
-        .replace("then Re-check", "then start the worker again")
-        .replace("press Connect LinkedIn in Setup", HOSTED_FIX)
-    )
-
-
 # SMA-187 Phase 4: an account that reads through scraper0 is fixed on the person's own machine (their runner), never
 # from Setup's Connect LinkedIn; the same wording locally and hosted.
 SCRAPER0_LOGIN_FIX = "press Sign in in the scraper0 runner app"
@@ -95,7 +81,7 @@ def not_logged_in_message(db: Session | None = None, account_id: int | None = No
     backend, email = _backend_and_email(db, account_id)
     if backend == "scraper0":
         return scraper0_not_logged_in_message(email)
-    return hosted_wording(NOT_LOGGED_IN_MESSAGE) if get_settings().is_hosted else NOT_LOGGED_IN_MESSAGE
+    return NOT_LOGGED_IN_MESSAGE
 
 
 def safety_message(kind: str, url: str | None, *, read_backend: str = "browser", email: str | None = None) -> str:
@@ -107,8 +93,6 @@ def safety_message(kind: str, url: str | None, *, read_backend: str = "browser",
         return clip(message, 300) or ""
     template = _SAFETY_TEMPLATES.get(kind, "LinkedIn stopped the session ({kind}) at {path}")
     message = template.format(path=_path(url), kind=kind)
-    if get_settings().is_hosted:
-        message = hosted_wording(message)
     return clip(message, 300) or ""
 
 
@@ -152,8 +136,8 @@ def browser_info() -> tuple[str, str | None, str | None]:
 
     Called through the module attribute so tests can stub ``resolve_browser``.
     """
-    if get_settings().is_hosted:  # no browser in the hosted image; the laptop worker owns it
-        return "Laptop worker", None, None
+    if get_settings().is_hosted:  # no browser in the hosted image: the scraper0 runner app has its own
+        return "scraper0 runner", None, None
     from sales0.scraper import browser as browser_mod
     from sales0.scraper.errors import BrowserUnavailable
 

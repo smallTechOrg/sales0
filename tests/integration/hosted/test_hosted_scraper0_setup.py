@@ -1,5 +1,5 @@
-"""Hosted Setup: the LinkedIn accounts card appears beside the laptop worker card once scraper0 is configured, so an
-admin can switch an account to its scraper0 runner (SMA-187). The in-process browser actions stay hidden when hosted.
+"""Hosted Setup: each LinkedIn account is read through a person's scraper0 runner (SMA-187). The hosted app has no browser,
+so there is no other choice, and the in-process browser actions are not shown.
 No network: scraper0 is an in-memory httpx.MockTransport behind read_backend._transport."""
 
 from __future__ import annotations
@@ -47,22 +47,25 @@ def _account_id() -> int:
         return accounts[0].id
 
 
-def test_hosted_without_scraper0_shows_only_the_worker_card(hosted: TestClient) -> None:
+def _admin(hosted: TestClient) -> TestClient:
     sign_in(hosted, hosted.zer0, get_settings().admin_email, role="admin")
-    html = hosted.get("/setup").text
-    assert 'id="worker-card"' in html
-    assert 'id="linkedin-accounts"' not in html
+    return hosted
 
 
-def test_hosted_with_scraper0_switches_an_account_and_checks_it(scraper0_on: None, hosted: TestClient) -> None:
-    sign_in(hosted, hosted.zer0, get_settings().admin_email, role="admin")
-    html = hosted.get("/setup").text
-    assert 'id="worker-card"' in html and 'id="linkedin-accounts"' in html
-    assert "Reads through" in html and ">Laptop worker</option>" in html
-    # browser-only actions are not offered when hosted
-    assert 'id="paste-cookie"' not in html and "Add a LinkedIn account" not in html
+def test_hosted_without_scraper0_says_what_is_missing(hosted: TestClient) -> None:
+    html = _admin(hosted).get("/setup").text
+    assert 'id="linkedin-accounts"' in html and "no scraper0 runner chosen" in html
+    assert 'id="linkedin-card"' not in html and "laptop worker" not in html.lower()
+
+
+def test_hosted_moves_an_account_to_scraper0_and_checks_it(scraper0_on: None, hosted: TestClient) -> None:
+    html = _admin(hosted).get("/setup").text
     card = html[html.index('id="linkedin-accounts"'):]
     card = card[: card.index("</section>")]
+    assert "https://scraper0.example.test/app/runners" in card  # where to install the runner app
+    assert "Read through scraper0" in card and "<select" not in card  # no backend to choose between
+    # browser-only actions are not offered when hosted
+    assert 'id="paste-cookie"' not in html and "Add a LinkedIn account" not in html
     assert not re.search(r">Re-check |>Connect ", card)
     assert KEY not in html
 
@@ -70,30 +73,31 @@ def test_hosted_with_scraper0_switches_an_account_and_checks_it(scraper0_on: Non
     resp = hosted.post(f"/setup/linkedin/accounts/{account_id}/reads",
                        data={"read_backend": "scraper0", "scraper0_run_as": EMAIL}, headers=HX)
     assert resp.status_code == 200, resp.text
-    assert f"scraper0 runner of {EMAIL}" in resp.text
+    assert f"scraper0 runner of {EMAIL}" in resp.text and "Switch back" not in resp.text
     assert f'id="scraper0-check-{account_id}"' in resp.text
 
     check = hosted.post(f"/setup/linkedin/accounts/{account_id}/scraper0-check", headers=HX)
     assert check.status_code == 200, check.text
     assert 'data-state="ok"' in check.text
 
-    back = hosted.post(f"/setup/linkedin/accounts/{account_id}/reads", data={"read_backend": "browser"}, headers=HX)
-    assert back.status_code == 200 and "reads LinkedIn with this app's browser again" in back.text.replace("&#39;", "'")
 
-
-def test_hosted_runs_idle_copy_follows_the_default_accounts_backend(scraper0_on: None, hosted: TestClient) -> None:
-    """Idle Runs panel: the laptop worker copy (and its offline hint) while the default account reads through the
-    worker; the scraper0 runner copy once it reads through scraper0."""
-    sign_in(hosted, hosted.zer0, get_settings().admin_email, role="admin")
-    before = hosted.get("/runs").text
-    assert "the laptop worker (<code>sales0 worker</code>)" in before
-    assert 'id="scraper0-idle-note"' not in before
-
+def test_hosted_refuses_to_move_an_account_to_a_browser_it_does_not_have(scraper0_on: None, hosted: TestClient) -> None:
+    _admin(hosted)
     account_id = _account_id()
-    resp = hosted.post(f"/setup/linkedin/accounts/{account_id}/reads",
-                       data={"read_backend": "scraper0", "scraper0_run_as": EMAIL}, headers=HX)
-    assert resp.status_code == 200, resp.text
+    with session_scope() as db:
+        linkedin_accounts.set_read_backend(db, account_id, "scraper0", EMAIL)
+    back = hosted.post(f"/setup/linkedin/accounts/{account_id}/reads", data={"read_backend": "browser"},
+                       headers={"Accept": "application/json"})
+    assert back.status_code == 409, back.text
+    with session_scope() as db:
+        assert linkedin_accounts.read_backend_of(db, account_id) == "scraper0"
+
+
+def test_hosted_runs_says_whose_runner_reads_or_what_is_missing(scraper0_on: None, hosted: TestClient) -> None:
+    before = _admin(hosted).get("/runs").text
+    assert 'id="scraper0-idle-note"' not in before and "laptop worker" not in before.lower()
+    account_id = _account_id()
+    with session_scope() as db:
+        linkedin_accounts.set_read_backend(db, account_id, "scraper0", EMAIL)
     after = hosted.get("/runs").text
     assert 'id="scraper0-idle-note"' in after and f"(for {EMAIL})" in after
-    assert "laptop worker (<code>sales0 worker</code>)" not in after
-    assert 'id="worker-offline-hint"' not in after

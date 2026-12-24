@@ -27,7 +27,8 @@ Detects replies to emails sent from sales0, records them on the timeline, and ma
 - [ ] An "Automatic reply" subject does not set responded.
 
 ## As built (Phase 5D, CRM-independent)
-- `jobs/reply_poller.py` (thread, `SALES0_REPLY_POLL_MINUTES`, default 10, 0 = off, non-overlapping) ->
+- Hosted: `POST /api/replies/tick`, every hour from Cloud Scheduler ([auto-status-q24.md](auto-status-q24.md), "Replies on Cloud Run").
+- Local: `jobs/reply_poller.py` (thread, `SALES0_REPLY_POLL_MINUTES`, default 10, 0 = off, non-overlapping) ->
   `services/replies.poll_all`: per member, for SENT `outreach_messages` (<= `SALES0_REPLY_LOOKBACK_DAYS`)
   fetch the thread in THAT member's own mailbox. Read-only: no label/read/archive/send calls.
 - Inbound = not from the member, their connection address, `SALES0_REPLY_OWN_ALIASES` or ANY team member;

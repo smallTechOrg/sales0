@@ -30,6 +30,17 @@ INLINE_FKS = {
 }
 
 
+# Tables a retired feature left in the database (no model any more, rows kept): ``workers`` = the laptop worker.
+RETIRED_TABLES = {"workers"}
+
+
+def _is_retired(diff: Any) -> bool:
+    if not isinstance(diff, tuple) or diff[0] not in ("remove_table", "remove_index", "remove_constraint"):
+        return False
+    table = diff[1] if diff[0] == "remove_table" else diff[1].table
+    return table is not None and table.name in RETIRED_TABLES
+
+
 def _is_inline_fk_noise(diff: Any) -> bool:
     if not isinstance(diff, tuple) or diff[0] not in ("add_fk", "remove_fk"):
         return False
@@ -45,7 +56,7 @@ def drift(engine: sa.Engine) -> list[Any]:
         diffs = compare_metadata(
             MigrationContext.configure(conn, opts={"compare_type": True}), metadata
         )
-    return [d for d in diffs if not _is_inline_fk_noise(d)]
+    return [d for d in diffs if not _is_inline_fk_noise(d) and not _is_retired(d)]
 
 
 def assert_inline_fks_cascade(engine: sa.Engine) -> None:

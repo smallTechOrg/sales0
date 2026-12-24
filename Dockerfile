@@ -1,4 +1,4 @@
-# sales0 hosted image (Cloud Run). No Playwright package, no Chrome: scraping runs on the laptop (`sales0 worker`).
+# sales0 hosted image (Cloud Run). No Playwright package, no Chrome: LinkedIn is read through each person's scraper0 runner app.
 FROM python:3.12-slim AS build
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 COPY --from=ghcr.io/astral-sh/uv:0.9.7 /uv /bin/uv

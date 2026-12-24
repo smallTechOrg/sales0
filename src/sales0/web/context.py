@@ -122,47 +122,29 @@ def due_count(db: Session) -> int:
         return 0
 
 
-def hosted_worker(db: Session) -> Any:
-    """The laptop worker's status in hosted mode, else None (every header/banner helper then behaves as before)."""
-    if not get_settings().is_hosted:
-        return None
-    from sales0.services import worker_service
+def hosted_light(db: Session, session: SessionStatusView, *, fetch: bool = False) -> dict[str, Any]:
+    """The hosted header light: the scraper0 runner of the default account's person; a LinkedIn stop that needs attention
+    comes first."""
+    from sales0.services import scraper0_status
 
-    return worker_service.worker_status(db)
-
-
-def hosted_light(db: Session, session: SessionStatusView, worker: Any, *, fetch: bool = False) -> dict[str, Any]:
-    """The header light. Hosted with the default account on scraper0: that person's runner (the laptop worker takes no
-    part in its reads); a LinkedIn stop that needs attention still comes first. Otherwise ``status_light_view``."""
-    if worker is not None and session.status != "needs_attention":
-        from sales0.services import scraper0_status
-
-        light = scraper0_status.runner_light(db, fetch=fetch)
-        if light is not None:
-            return light
-    return status_light_view(session, worker)
+    light = None if session.status == "needs_attention" else scraper0_status.runner_light(db, fetch=fetch)
+    if light is not None:
+        return light
+    if session.status == "needs_attention":
+        return status_light_view(session)
+    return {"modifier": "not-connected", "label": "LinkedIn runner not set up", "busy": False,
+            "title": "Choose the scraper0 runner for the account in Setup -> LinkedIn accounts"}
 
 
-def banner_text(session: SessionStatusView, worker: Any = None) -> str | None:
-    if worker is not None and session.status != "needs_attention":
-        if worker.needed and worker.queued_runs and not worker.online:
-            n = worker.queued_runs
-            return f"{worker.offline_hint} {n} run{'s are' if n != 1 else ' is'} waiting for it."
-        return None
+def banner_text(session: SessionStatusView) -> str | None:
     if session.status != "needs_attention":
         return None
     reason = (session.last_error or "the last LinkedIn check found a problem").rstrip(". ")
     return f"LinkedIn needs attention — {reason}. Runs are paused to protect your account."
 
 
-def status_light_view(session: SessionStatusView, worker: Any = None) -> dict[str, Any]:
-    """Modifier class + one-line label for the header light. Hosted: the light shows the laptop worker."""
-    if worker is not None:
-        if worker.online:
-            return {"modifier": "connected", "label": f"Worker online · v{worker.version or '?'}", "busy": False}
-        if session.status == "needs_attention":
-            return {"modifier": "needs-attention", "label": "LinkedIn needs attention", "busy": False}
-        return {"modifier": "not-connected", "label": "Worker offline", "busy": False}
+def status_light_view(session: SessionStatusView) -> dict[str, Any]:
+    """Modifier class + one-line label for the header light of an account read with sales0's own browser."""
     if session.status == "busy":
         label = {"connect": "Connecting…", "check": "Checking…", "run": "Run in progress"}.get(
             session.busy_action or "", "Working…"
@@ -194,10 +176,9 @@ def shell_context(request: Request, db: Session) -> dict[str, Any]:
     from sales0.services import home
 
     due = home.attention_count(db, member=acting_member)  # SMA-97: the Inbox badge is about you
-    worker = hosted_worker(db)
+    hosted = get_settings().is_hosted
     return {
-        "hosted": worker is not None,
-        "worker": worker,
+        "hosted": hosted,
         "login_member": login_member,
         "is_admin": is_admin,
         "open_mode": not bool(getattr(request.state, "auth_enabled", False)),
@@ -209,12 +190,12 @@ def shell_context(request: Request, db: Session) -> dict[str, Any]:
         "cost": costs_service.cost_summary(db),
         "active_run": runs_service.active_run(db),
         "nav": nav_items(request.url.path, due, admin=is_admin),
-        "banner": banner_text(session, worker),
+        "banner": banner_text(session),
         "spend_cap": costs_report.spend_cap_status(db),
         "ai": _ai_status(db),
         "ai_missed": _ai_missed(db),
         "mode": get_settings().linkedin_mode,
-        "light": hosted_light(db, session, worker),
+        "light": hosted_light(db, session) if hosted else status_light_view(session),
         "replies": replies_service.poller_health(db),
         "replies_unread": replies_service.unhandled_human_count(db, acting_member) if acting_member else 0,
         "offering_filter": _offering_filter(request, db),

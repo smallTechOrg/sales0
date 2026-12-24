@@ -1,4 +1,4 @@
-"""``sales0 push-data``: copy a local SQLite database into the hosted one through ``/api/worker/import/*``.
+"""``sales0 push-data``: copy a local SQLite database into the hosted one through ``/api/data/import/*``.
 
 The source file is never written: it (and its ``-wal`` / ``-shm``) is copied to a temp directory first, and that copy
 is brought to the current schema before reading. Rows go parent-first in batches; tables with a foreign-key cycle get a
@@ -23,10 +23,10 @@ from sales0.db.engine import build_engine
 from sales0.db.migrate_check import alembic_config, current_revision, head_revision
 from sales0.logging import get_logger
 from sales0.services import data_import as plan
-from sales0.worker import protocol as p
-from sales0.worker.client import WorkerClient
+from sales0.datacopy import protocol as p
+from sales0.datacopy.client import DataClient
 
-log = get_logger("sales0.worker.push_data")
+log = get_logger("sales0.datacopy.push_data")
 
 BATCH_ROWS = 500
 BATCH_BYTES = 3 * 1024 * 1024  # the server accepts 8 MB; stay well inside it
@@ -73,7 +73,7 @@ def _read(conn: Any, table: Table, columns: list[str] | None = None) -> Iterator
 
 def push(
     source: Path,
-    client: WorkerClient | None,
+    client: DataClient | None,
     *,
     dry_run: bool = False,
     out: Callable[[str], None] = print,
@@ -120,7 +120,7 @@ def deck_bytes(conn: Any, legacy_dirs: list[Path]) -> Iterator[tuple[int, str, s
         yield int(deck_id), str(filename), str(sha), data
 
 
-def push_decks(conn: Any, client: WorkerClient, out: Callable[[str], None], legacy_dirs: list[Path]) -> int:
+def push_decks(conn: Any, client: DataClient, out: Callable[[str], None], legacy_dirs: list[Path]) -> int:
     """Send every deck's PDF in ``DECK_CHUNK_BYTES`` pieces (the rows went first). Returns how many are on the server."""
     done = 0
     for deck_id, filename, sha, data in deck_bytes(conn, legacy_dirs):
@@ -143,7 +143,7 @@ def push_decks(conn: Any, client: WorkerClient, out: Callable[[str], None], lega
 
 
 def _push_engine(
-    engine: Any, client: WorkerClient | None, dry_run: bool, out: Callable[[str], None], legacy_dirs: list[Path] | None = None
+    engine: Any, client: DataClient | None, dry_run: bool, out: Callable[[str], None], legacy_dirs: list[Path] | None = None
 ) -> bool:
     counts: dict[str, int] = {}
     with engine.connect() as conn:

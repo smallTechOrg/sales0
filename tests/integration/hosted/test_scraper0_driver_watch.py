@@ -15,11 +15,11 @@ import pytest
 from sqlalchemy import select
 
 from sales0.db.engine import session_scope
-from sales0.db.models import LinkedinProfile, ScrapeRun, ScrapeRunKeyword, WatchRun
+from sales0.db.models import LinkedInAccount, LinkedinProfile, ScrapeRun, ScrapeRunKeyword, WatchRun
 from sales0.errors import DomainError
 from sales0.services import events, linkedin_accounts, tracked_profiles
 from tests.integration.watch.helpers import add_profile
-from tests.integration.worker.test_scraper0_driver_discovery import (  # noqa: F401
+from tests.integration.hosted.test_scraper0_driver_discovery import (  # noqa: F401
     EMAIL,
     Rig,
     assert_steps_within_budget,
@@ -131,7 +131,8 @@ def _queue_watch_row(db) -> int:  # noqa: ANN001
 def test_a_hosted_browser_account_watch_stays_refused(rig: Rig) -> None:
     add_profile(SLUG_A)
     with session_scope() as db:
-        linkedin_accounts.set_read_backend(db, linkedin_accounts.default_account_id(db), "browser", None)
+        db.get(LinkedInAccount, linkedin_accounts.default_account_id(db)).read_backend = "browser"
+        db.flush()
         with pytest.raises(DomainError) as exc:
             tracked_profiles.start_watch_run(db)
     assert exc.value.code == "hosted_mode"

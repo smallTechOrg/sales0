@@ -3,7 +3,7 @@
 Sources, all optional except the company name:
 1. the company website (the existing bounded ReAct loop over the SSRF-guarded ``SafeFetcher``);
 2. our own data (``context.build``: enquiries / posts, headlines, contacts, sheet rows, our notes);
-3. the LinkedIn company page text the laptop worker uploaded earlier (the press also queues a fresh visit);
+3. the LinkedIn company page text scraper0 read earlier (the press also queues a fresh visit);
 4. web search findings (Anthropic's server-side web search, one extra request, ``SALES0_RESEARCH_WEB_SEARCH``).
 
 Everything runs inside the request (hosted mode has no background worker for AI): the website loop is capped at

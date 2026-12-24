@@ -3,7 +3,7 @@
 Read this first, then `README.md`, `spec/capabilities/domain-model.md` (the vocabulary), `NOTES.md` (decisions, `Assumed:` lines) and `tests/README.md`.
 
 ## What it is
-AI sales agent for smallTech. LinkedIn post scraping (laptop worker) -> Haiku triage -> Inbox -> CRM -> Gmail outreach with human approval before every send. Haiku only (`claude-haiku-5-5`).
+AI sales agent for smallTech. LinkedIn post scraping (each person's scraper0 runner app) -> Haiku triage -> Inbox -> CRM -> Gmail outreach with human approval before every send. Haiku only (`claude-haiku-5-5`).
 
 ## The model (agreed with the owner, do not re-litigate)
 - **Company** is the main record. **Prospect / Lead / Client are stages of one company**, not separate records. Prospect sub-status: new, contacted, follow_up_1, follow_up_2, final_follow_up. Lead: meeting_scheduled, proposal_sent. Client: active. Off-ramps: not_interested, dormant, do_not_contact (blocks all outreach; admin reopens), lost_client.
@@ -20,7 +20,7 @@ AI sales agent for smallTech. LinkedIn post scraping (laptop worker) -> Haiku tr
 - **Deploy:** GitHub Actions `.github/workflows/deploy.yml` (auto after CI is green on main; or any branch: `gh workflow run deploy.yml --ref <branch>`, `-f dry_run=true` to preview; keyless WIF, see docs/deploy.md 6a). Local equivalent: `bash deploy/deploy.sh --apply --step deploy` (needs gcloud). `--set-env-vars` REPLACES all env vars, so new env vars must be added in `deploy/deploy.sh`. Migrations run on boot. Take a Cloud SQL backup first for risky migrations: `gcloud sql backups create --instance=ai-agent-db --project=ai-agent-boilerplate0`.
 - **Alembic head:** `q34_zer0_identity_6a2c9e14` (single linear chain).
 - **Zer0 identity (built, off until `ZER0_ISSUER` is set in `deploy/deploy.sh`):** "Sign in with Google" via Zer0 for the web app and `X-Zer0-Identity` checks on `/mcp`. See `docs/zer0-identity.md`.
-- **Scraping:** laptop only, `uv run sales0 worker` (needs `SALES0_WORKER_SERVER_URL` + `SALES0_WORKER_TOKEN`, logged-in Chrome profile). Never start it without asking the owner (LinkedIn account safety). `SALES0_SCRAPE_PACE_SCALE` is a test-only knob (rejected below 1.0 outside fixture mode).
+- **Scraping:** hosted, only through scraper0 (`docs/scraper0.md`): the person's runner app reads LinkedIn with their own login. Never start a run without asking the owner (LinkedIn account safety). `SALES0_SCRAPE_PACE_SCALE` is a test-only knob (rejected below 1.0 outside fixture mode).
 - **Local UI work on real data:** `uv run sales0 pull-data --force` (read-only copy of the hosted DB into `data/pulled/sales0.db`, git-ignored, contains personal data), then `bash data/pulled/run.sh` -> http://127.0.0.1:8780, login `admin@local.test` (password printed once by pull-data). Scheduler, email and LinkedIn are off in that run.
 
 ## Tests and CI
@@ -35,7 +35,7 @@ AI sales agent for smallTech. LinkedIn post scraping (laptop worker) -> Haiku tr
 4. (done) Deploy via GitHub Actions.
 
 ## Not verified against the real thing
-Real upload to the GCS bucket, the LinkedIn company-page reader (worker task), Gmail threading of follow-up drafts, quality of AI category / follow-up draft prompts, migration q17 on the full hosted dataset beyond the live check that all pages load (a backup `1793299032366` exists from just before q17).
+Real upload to the GCS bucket, the LinkedIn company-page reader, Gmail threading of follow-up drafts, quality of AI category / follow-up draft prompts, migration q17 on the full hosted dataset beyond the live check that all pages load (a backup `1793299032366` exists from just before q17).
 
 ## Rules the owner set
 - Ask before creating cloud resources; reuse project `ai-agent-boilerplate0`. Human approves before every email. Keep LinkedIn account safe. Keep costs very low. No WhatsApp automation, no Chrome extension.

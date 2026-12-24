@@ -59,7 +59,6 @@ def test_every_account_reads_with_the_browser_by_default(db_url: str) -> None:
         assert all(v.scraper0_run_as is None and v.scraper0_cooldown_until is None for v in views)
         assert linkedin_accounts.read_backend_of(db, None) == "browser"
         assert linkedin_accounts.read_backend_of(db, aid) == "browser"
-        assert linkedin_accounts.scraper0_account_ids(db) == set()
 
 
 # ------------------------------------------------------------------ switching
@@ -73,14 +72,12 @@ def test_switch_to_scraper0_with_the_owner_email_and_back_erases_nothing(db_url:
         assert (view.read_backend, view.scraper0_run_as, view.scraper0_email) == ("scraper0", None, "priya@team.example")
         assert linkedin_accounts.read_backend_of(db, aid) == "scraper0"
         assert linkedin_accounts.scraper0_run_as(db, aid) == "priya@team.example"
-        assert linkedin_accounts.scraper0_account_ids(db) == {aid}
     with session_scope() as db:  # survives a new session (stored, not cached)
         assert linkedin_accounts.account_view(db, aid).read_backend == "scraper0"
         view = linkedin_accounts.set_read_backend(db, aid, "browser", None, now=T0 + timedelta(minutes=1))
         assert view.read_backend == "browser"
         row = linkedin_accounts.get_account(db, aid)
         assert (row.profile_dirname, row.session_state, row.backend, row.status) == before
-        assert linkedin_accounts.scraper0_account_ids(db) == set()
         history = db.scalars(
             select(StatusHistory).where(
                 StatusHistory.entity_type == "linkedin_session",

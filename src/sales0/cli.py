@@ -442,58 +442,32 @@ def _rotate_secret_key() -> int:
     return 0
 
 
-def _worker(connect: bool) -> int:
-    """``sales0 worker``: poll the hosted app for queued runs; ``--connect``: log in to LinkedIn on this laptop."""
-    from pydantic import ValidationError
-
-    from sales0.config import get_settings
-
-    try:
-        settings = get_settings()
-    except ValidationError as exc:
-        print(f"sales0 worker: invalid configuration: {exc.error_count()} error(s) - see .env.example", file=sys.stderr)
-        return 2
-    from sales0.logging import configure_logging
-
-    configure_logging(settings, stream=sys.stderr)
-    if connect:
-        from sales0.scraper.connect import connect_interactive
-
-        print("A Chrome window opens on LinkedIn: log in and finish 2FA. It closes by itself afterwards.")
-        result = connect_interactive(settings, lambda _elapsed: None, lambda: False)
-        print("LinkedIn connected on this laptop." if result.connected else f"Not connected: {result.detail or result.reason}")
-        return 0 if result.connected else 1
-    from sales0.worker.runner import run_worker
-
-    return run_worker(settings)
-
-
 def _push_data(source: str, dry_run: bool) -> int:
-    """``sales0 push-data``: copy a local SQLite database into the hosted app through the worker API (idempotent)."""
+    """``sales0 push-data``: copy a local SQLite database into the hosted app through ``/api/data/*`` (idempotent)."""
     from pathlib import Path
     from urllib.parse import urlsplit
 
     from sales0.config import get_settings
-    from sales0.worker.client import WorkerApiError
+    from sales0.datacopy.client import DataApiError
 
     settings = get_settings()
     client = None
     if not dry_run:
-        if not settings.worker_server_url or settings.worker_token is None:
-            print("sales0 push-data: set SALES0_WORKER_SERVER_URL and SALES0_WORKER_TOKEN (see docs/deploy.md), or use --dry-run.", file=sys.stderr)
+        if not settings.data_server_url or settings.data_token is None:
+            print("sales0 push-data: set SALES0_DATA_SERVER_URL and SALES0_DATA_TOKEN (see docs/deploy.md), or use --dry-run.", file=sys.stderr)
             return 2
-        parts = urlsplit(settings.worker_server_url)
+        parts = urlsplit(settings.data_server_url)
         if parts.scheme != "https" and (parts.hostname or "") not in ("127.0.0.1", "localhost", "::1"):
-            print("sales0 push-data: SALES0_WORKER_SERVER_URL must be https:// (the bearer token would travel in clear text).", file=sys.stderr)
+            print("sales0 push-data: SALES0_DATA_SERVER_URL must be https:// (the bearer token would travel in clear text).", file=sys.stderr)
             return 2
-        from sales0.worker.client import WorkerClient
+        from sales0.datacopy.client import DataClient
 
-        client = WorkerClient(settings.worker_server_url, settings.worker_token_value or "")
-    from sales0.worker.push_data import push
+        client = DataClient(settings.data_server_url, settings.data_token_value or "")
+    from sales0.datacopy.push_data import push
 
     try:
         return 0 if push(Path(source).expanduser(), client, dry_run=dry_run) else 1
-    except (FileNotFoundError, WorkerApiError) as exc:
+    except (FileNotFoundError, DataApiError) as exc:
         print(f"sales0 push-data: {exc}", file=sys.stderr)
         return 1
 
@@ -504,24 +478,24 @@ def _pull_data(out: str, server_url: str | None, token: str | None, tables: str 
     from urllib.parse import urlsplit
 
     from sales0.config import get_settings
-    from sales0.worker.client import ServerUnavailable, WorkerApiError, WorkerClient
-    from sales0.worker.pull_data import ADMIN_EMAIL, PORT, PullError, pull
+    from sales0.datacopy.client import ServerUnavailable, DataApiError, DataClient
+    from sales0.datacopy.pull_data import ADMIN_EMAIL, PORT, PullError, pull
 
     settings = get_settings()
-    url = server_url or settings.worker_server_url
-    secret = token or settings.worker_token_value
+    url = server_url or settings.data_server_url
+    secret = token or settings.data_token_value
     if not url or not secret:
-        print("sales0 pull-data: set SALES0_WORKER_SERVER_URL and SALES0_WORKER_TOKEN (or --server-url / --token), see docs/deploy.md.", file=sys.stderr)
+        print("sales0 pull-data: set SALES0_DATA_SERVER_URL and SALES0_DATA_TOKEN (or --server-url / --token), see docs/deploy.md.", file=sys.stderr)
         return 2
     parts = urlsplit(url)
     if parts.scheme != "https" and (parts.hostname or "") not in ("127.0.0.1", "localhost", "::1"):
         print("sales0 pull-data: the server URL must be https:// (the bearer token would travel in clear text).", file=sys.stderr)
         return 2
     wanted = [t.strip() for t in tables.split(",") if t.strip()] if tables else None
-    client = WorkerClient(url, secret, outage_budget_s=300.0)
+    client = DataClient(url, secret, outage_budget_s=300.0)
     try:
         result = pull(client, Path(out), tables=wanted, force=force)
-    except (PullError, WorkerApiError, ServerUnavailable) as exc:
+    except (PullError, DataApiError, ServerUnavailable) as exc:
         print(f"sales0 pull-data: {exc}", file=sys.stderr)
         return 1
     finally:
@@ -771,15 +745,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "eval-triage",
         help="Run the real triage over the team's real Google Sheets (fetched at runtime) and print precision/recall",
     )
-    wk = sub.add_parser("worker", help="Hosted mode: run the laptop worker that scrapes LinkedIn for the hosted app")
-    wk.add_argument("--connect", action="store_true", help="log in to LinkedIn in this laptop's sales0 Chrome profile, then exit")
     pd = sub.add_parser("push-data", help="Hosted mode: copy a local SQLite database (read-only) into the hosted app's database")
     pd.add_argument("--source", required=True, metavar="SQLITE_FILE", help="e.g. data/sales0.db (copied first; never modified)")
     pd.add_argument("--dry-run", action="store_true", help="print the per-table row counts and send nothing")
     pl = sub.add_parser("pull-data", help="Copy the hosted database (read-only, no secrets) into a fresh LOCAL SQLite file to work on real data")
     pl.add_argument("--out", default="data/pulled/sales0.db", metavar="SQLITE_FILE", help="new file to create (default data/pulled/sales0.db)")
-    pl.add_argument("--server-url", default=None, help="default: SALES0_WORKER_SERVER_URL")
-    pl.add_argument("--token", default=None, help="default: SALES0_WORKER_TOKEN (prefer the env var; flags land in shell history)")
+    pl.add_argument("--server-url", default=None, help="default: SALES0_DATA_SERVER_URL")
+    pl.add_argument("--token", default=None, help="default: SALES0_DATA_TOKEN (prefer the env var; flags land in shell history)")
     pl.add_argument("--tables", default=None, help="comma-separated subset of tables (default: all exportable tables)")
     pl.add_argument("--force", action="store_true", help="replace an existing --out file")
     ed = sub.add_parser("env-docs", help="Print the Markdown table of every SALES0_* setting (or check/rewrite a README block)")
@@ -807,8 +779,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _scraper0_check(args.account, args.keyword, args.profile, args.company, args.max_posts)
     if args.command == "rotate-secret-key":
         return _rotate_secret_key()
-    if args.command == "worker":
-        return _worker(args.connect)
     if args.command == "push-data":
         return _push_data(args.source, args.dry_run)
     if args.command == "pull-data":

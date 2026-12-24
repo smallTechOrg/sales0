@@ -1,5 +1,5 @@
 # Capability: Offerings, Keywords and Criteria (Setup tabs) and AI Keyword Ideas
-**Setup > Offerings & keywords (`/keywords`).** Setup has three tabs: General (`/setup`: LinkedIn / worker, safety limits),
+**Setup > Offerings & keywords (`/keywords`).** Setup has three tabs: General (`/setup`: LinkedIn, safety limits),
 **Offerings & keywords** (`/keywords`) and **Criteria** (`/criteria`); the main nav shows only Setup for all three.
 
 **Offering-first (default view).** One card per offering (catalogue order, offerings without keywords included): its

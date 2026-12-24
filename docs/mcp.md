@@ -12,7 +12,7 @@ person confirms in Slack, make a few small changes (SMA-105). Code: `src/sales0/
   `notifications/initialized` (202, no body), `ping`, `tools/list`, `tools/call`. No batches. `GET /mcp` answers 405.
 - `Authorization: Bearer <token>`, compared in constant time with `SALES0_MCP_TOKEN` (comma-separated to rotate).
   **Unset or empty = the endpoint is disabled and always answers 401**; it is never open. 401 carries a JSON-RPC error body.
-- The route is exempt from the login/session middleware (like `/api/worker/*`) but never from the bearer check. The Host
+- The route is exempt from the login/session middleware (like `/api/data/*`) but never from the bearer check. The Host
   allow-list still applies (use the public host). Deploy: secret `sales0-mcp-token` (created by `deploy/deploy.sh --step secrets`,
   mounted as `SALES0_MCP_TOKEN`); give the same value to Zer0 as this agent's token.
 - Tool failures (bad arguments, unknown tool) are `isError: true` results, not JSON-RPC errors. Results carry

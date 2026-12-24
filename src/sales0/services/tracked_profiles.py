@@ -320,7 +320,7 @@ def start_watch_run(
     account_id = linkedin_accounts.default_account_id(db) if linkedin_account_id is None else linkedin_account_id
     scraper0 = read_backend.backend_of(db, account_id) == "scraper0"
     if not scraper0:
-        require_local_browser("A prospect-watch run")  # a browser watch run has no laptop-worker protocol
+        require_local_browser("A prospect-watch run")  # the hosted app has no browser
     now = utcnow()
     error, _ = watch_eligibility(db, now, account_id)
     if error is not None:

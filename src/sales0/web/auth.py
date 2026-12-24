@@ -30,10 +30,10 @@ log = get_logger("sales0.auth")
 
 COOKIE = "sales0_session"
 SESSION_PURPOSE = "session"
-OPEN_PATHS = ("/login", "/logout", "/health", "/api/health", "/static/", "/api/worker/", "/api/scraper0/", "/mcp",
+OPEN_PATHS = ("/login", "/logout", "/health", "/api/health", "/static/", "/api/data/", "/api/scraper0/", "/api/replies/", "/mcp",
               "/auth/zer0/start", "/auth/zer0/callback")  # /mcp: bearer-authenticated in routes/mcp.py; plus "/__fixtures/" in fixture mode
-# /api/worker/ and /api/scraper0/ are bearer-authenticated by their own routes (routes/worker_api.py require_worker,
-# routes/scraper0.py require_tick_token: 404 when the token is unset, 401 on a wrong one), never by a session.
+# /api/data/, /api/scraper0/ and /api/replies/ authenticate a bearer token in their own routes (data_api.require_token,
+# scraper0.require_tick_token, replies_tick.require_scheduler: 404 when unset, 401 on a wrong one), never a session.
 # SMA-8 public front page (routes/public.py). Matched EXACTLY, never as prefixes ("/" would otherwise open everything).
 # "/" itself only renders the landing for an anonymous visitor; the team is still sent on to the gated /inbox.
 PUBLIC_PATHS = frozenset({"/", "/sales-agent", "/robots.txt", "/sitemap.xml"})

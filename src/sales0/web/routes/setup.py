@@ -21,7 +21,7 @@ from sales0.services.views import OfferingInput, OfferingView, SessionStatusView
 from sales0.web import cookies
 from sales0.web.acting import clear_flash, get_acting_member_optional, pop_flash, require_admin
 from sales0.web.context import PathId
-from sales0.web.context import flash_redirect, hosted_worker, is_htmx, redirect, render_html, render_page, toast_html
+from sales0.web.context import flash_redirect, is_htmx, redirect, render_html, render_page, toast_html
 from sales0.web.envelope import ok, wants_json
 from sales0.web.offering_filter import COOKIE_MAX_AGE as OFFERING_COOKIE_MAX_AGE
 from sales0.web.offering_filter import COOKIE_NAME as OFFERING_COOKIE_NAME
@@ -106,9 +106,8 @@ def _accounts_ctx(db: Session, *, notice: str | None = None, error: str | None =
         "accounts_error": error,
         "fixture_mode": get_settings().linkedin_mode == "fixture",
         "scraper0_configured": get_settings().scraper0_configured,  # SMA-187 P4: offer "Reads through" scraper0
-        # Hosted: the card is shown next to the laptop worker card only for switching accounts to / from scraper0;
-        # the in-process browser actions (Connect, Re-check, paste cookie) are hidden there.
-        "hosted": get_settings().is_hosted,
+        "scraper0_url": (get_settings().scraper0_base_url or "").rstrip("/"),
+        "hosted": get_settings().is_hosted,  # no browser there: scraper0 only, no Connect / Re-check / paste cookie
     }
 
 
@@ -181,8 +180,6 @@ def setup_page(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
         {
             "session": session,
             "default_scraper0": _default_scraper0(db),
-            "worker": hosted_worker(db),
-            "public_url": get_settings().public_url,
             **_accounts_ctx(db),
             **_keywords_ctx(db),
             "caps": _safety_caps(session),
@@ -487,18 +484,6 @@ def check_linkedin(request: Request, db: Session = Depends(get_db)) -> Response:
     if not is_htmx(request):
         return redirect("/setup")
     return _linkedin_card(request, db, session, changed=True)
-
-
-@router.get("/setup/worker", response_class=HTMLResponse)
-def worker_card(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
-    """Hosted: the laptop-worker card (polled so 'online' / 'last seen' stay current)."""
-    worker = hosted_worker(db)
-    if worker is None:
-        raise DomainError("not_found", "That item no longer exists - refresh the page.", 404)
-    session = session_service.session_status(db)
-    return HTMLResponse(
-        render_html(request, "setup/_worker_card.html", {"worker": worker, "session": session, "public_url": get_settings().public_url})
-    )
 
 
 @router.get("/setup/linkedin/status", response_class=HTMLResponse)

@@ -1,7 +1,7 @@
 """Hosted scraper0 step driver, discovery runs (SMA-187 Phase 4; architecture.md -> Hosted step driver).
 
 A hosted discovery run on a scraper0 account is driven ONLY by ``scraper0_driver.advance_due`` steps (no thread, no
-laptop worker) against the in-memory fake scraper0, with a fake clock for ``now`` and a fake monotonic clock that the
+tests of ``hosted_runs``) against the in-memory fake scraper0, with a fake clock for ``now`` and a fake monotonic clock that the
 fake's requests advance (latency). Dedupe and triage are the production path (FakeLLM behind ``discovery_job._Run``).
 The same fake answers read by the LOCAL path (``discovery_job.execute`` with a ``Scraper0Searcher``) store the same
 counters. No test touches the network, LinkedIn, ``lnkd.in`` (the resolver is injected) or a real scraper0.
@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sales0.clock import ensure_utc, utcnow
 from sales0.config import get_settings
 from sales0.db.engine import session_scope
-from sales0.db.models import Enquiry, ScrapeRun, ScrapeRunKeyword, Scraper0RunState, SeenPost
+from sales0.db.models import Enquiry, LinkedInAccount, ScrapeRun, ScrapeRunKeyword, Scraper0RunState, SeenPost
 from sales0.services import events, keywords, linkedin_accounts, runs, scraper0_driver
 from tests.support.fake_llm import FakeLLMClient, enquiry_text_from_request, triage_answer
 from tests.support.fake_scraper0 import SENTINEL_KEY, FakeScraper0, fake_scraper0  # noqa: F401
@@ -410,14 +410,13 @@ def test_local_mode_advances_nothing(db_url: str, fake_scraper0: FakeScraper0) -
     assert report.steps == [] and fake_scraper0.requests == []
 
 
-def test_only_queued_runs_of_scraper0_accounts_are_claimed(rig: Rig) -> None:
+def test_a_run_queued_before_its_account_left_scraper0_is_ended_with_the_reason(rig: Rig) -> None:
     seed_keywords("hiring ai trainer")
-    with session_scope() as db:
-        account = linkedin_accounts.default_account_id(db)
-        linkedin_accounts.set_read_backend(db, account, "browser", None)
     run_id = queue_run()
-    report = rig.advance()
-    assert report.steps == [] and run_status(run_id) == "queued"
+    with session_scope() as db:
+        db.get(LinkedInAccount, linkedin_accounts.default_account_id(db)).read_backend = "browser"  # as after a restore
+    rig.advance()
+    assert run_status(run_id) == "aborted"
+    with session_scope() as db:
+        assert db.get(ScrapeRun, run_id).error_message == linkedin_accounts.SCRAPER0_REQUIRED
     assert rig.fake.requests == []
-
-

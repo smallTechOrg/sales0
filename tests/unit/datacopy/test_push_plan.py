@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from sales0.db.base import Base
 from sales0.services import data_import as plan
-from sales0.worker.push_data import batches
+from sales0.datacopy.push_data import batches
 
 SECRET_TABLES = {"member_sessions", "linkedin_session", "team_members"}
 

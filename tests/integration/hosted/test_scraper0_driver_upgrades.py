@@ -18,8 +18,8 @@ from sqlalchemy import select
 
 from sales0.db.engine import session_scope
 from sales0.db.models import Enquiry, EnquirySource, ScrapeRun, ScrapeRunKeyword, Scraper0RunState, SeenPost
-from sales0.services import worker_service
-from tests.integration.worker.test_scraper0_driver_discovery import (  # noqa: F401
+from sales0.services import hosted_runs
+from tests.integration.hosted.test_scraper0_driver_discovery import (  # noqa: F401
     PERMALINK,
     Rig,
     fake_scraper0,
@@ -200,7 +200,7 @@ def test_a_crash_inside_the_upgrade_upload_keeps_the_queue_and_the_retry_counts_
     f = rig.fake
     f.queue_job("search_posts", f.succeeded(f.feed(posts=[_card(rig, 1, urn=False)])))
     f.queue_job("search_posts", f.succeeded(f.feed(posts=[_card(rig, 1, urn=True)])))
-    original = worker_service.upload_links
+    original = hosted_runs.upload_links
     crashed: list[bool] = []
 
     def crash_once(db, run_id, row_id, req, *, on_applied=None, count=True, **kw):  # noqa: ANN001, ANN003, ANN202
@@ -215,7 +215,7 @@ def test_a_crash_inside_the_upgrade_upload_keeps_the_queue_and_the_retry_counts_
 
         return original(db, run_id, row_id, req, on_applied=applied_then_crash, count=count, **kw)
 
-    monkeypatch.setattr(worker_service, "upload_links", crash_once)
+    monkeypatch.setattr(hosted_runs, "upload_links", crash_once)
     run_id = queue_run()
     for _ in range(40):
         report = rig.advance()

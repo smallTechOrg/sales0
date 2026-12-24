@@ -1,4 +1,4 @@
-"""The Health page: one row per moving part (replies, laptop worker, LinkedIn session, AI, sheet sync, runs, database), each with a state (ok | warn | off | error), a one-line summary and what to do about it.
+"""The Health page: one row per moving part (replies, LinkedIn runner, LinkedIn session, AI, sheet sync, runs, database), each with a state (ok | warn | off | error), a one-line summary and what to do about it.
 
 Read-only; never raises for one broken part (that row says what failed instead)."""
 
@@ -42,12 +42,10 @@ def _replies(db: Session) -> Check:
     state = {"ok": "ok", "idle": "warn", "warn": "warn", "off": "off"}.get(h.level, "warn")
     fix = ""
     if h.level == "off" and s.is_hosted:
-        fix = ("Cloud Run has no background timer, so replies are checked by the laptop worker. Set SALES0_WORKER_TOKEN on "
-               "the hosted app and run `sales0 worker` on the laptop (SALES0_WORKER_REPLY_CHECK_MINUTES, default 60).")
+        fix = ("Set SALES0_SCHEDULER_ACCOUNT on the server (the service account of the Cloud Scheduler job sales0-replies-tick), "
+               "or press Check now on the Replies page.")
     elif h.level == "off":
         fix = "Set SALES0_REPLY_POLL_MINUTES (e.g. 10) and restart, or press Check now on the Replies page."
-    elif "worker" in h.label:
-        fix = "Start the laptop worker (`sales0 worker`) - it asks for a reply check every few minutes - or press Check now on Replies."
     details: list[str] = []
     senders = set(db.scalars(select(OutreachMessage.member_id).where(OutreachMessage.state == "sent").distinct()))
     states = {r.member_id: r for r in db.scalars(select(ReplyPollState))}
@@ -66,19 +64,18 @@ def _replies(db: Session) -> Check:
     return Check("replies", "Replies (Gmail)", state, f"{h.label}. {h.detail}", fix, details)
 
 
-def _worker(db: Session) -> Check:
-    s = get_settings()
-    if not s.is_hosted:
-        return Check("worker", "Laptop worker", "off", "Not used: this server runs LinkedIn in its own browser (local mode).")
-    from sales0.services import worker_service
+def _runner(db: Session) -> Check:
+    from sales0.services import scraper0_status
 
-    w = worker_service.worker_status(db)
-    if w.online:
-        return Check("worker", "Laptop worker", "ok", f"Online: {w.name or 'worker'} {w.version or ''}, last seen {_ago(w.last_seen_at)}.")
-    if not w.needed:
-        return Check("worker", "Laptop worker", "off", "Not used: LinkedIn is read through the scraper0 runner app.")
-    return Check("worker", "Laptop worker", "warn", f"Offline (last seen {_ago(w.last_seen_at)}); {w.queued_runs} run(s) waiting.",
-                 w.offline_hint or "Start `sales0 worker` on the laptop.")
+    light = scraper0_status.runner_light(db, fetch=True)
+    if light is None:
+        if not get_settings().is_hosted:
+            return Check("runner", "LinkedIn runner", "off", "Not used: this server reads LinkedIn in its own browser (local mode).")
+        return Check("runner", "LinkedIn runner", "error", "Not set up: the default LinkedIn account does not read through scraper0.",
+                     "Setup -> LinkedIn accounts: choose the scraper0 runner.")
+    state = {"connected": "ok", "needs-attention": "error"}.get(light["modifier"], "warn")
+    return Check("runner", "LinkedIn runner", state, f"{light['title']}.".replace("..", "."),
+                 "" if state == "ok" else "Open the scraper0 runner app on that person's machine; Setup -> Check scraper0 says more.")
 
 
 def _linkedin(db: Session) -> Check:
@@ -86,8 +83,9 @@ def _linkedin(db: Session) -> Check:
 
     st = session_service.session_status(db)
     label = getattr(st, "label", None) or st.status.replace("_", " ")
+    fix = "Press Sign in in the scraper0 runner app." if get_settings().is_hosted else "Setup -> LinkedIn: connect again."
     state = "ok" if st.status in ("connected", "ok", "logged_in") else ("error" if st.status == "needs_attention" else "warn")
-    return Check("linkedin", "LinkedIn session", state, f"{label}.", "" if state == "ok" else "Setup -> LinkedIn: log in again on the laptop.")
+    return Check("linkedin", "LinkedIn session", state, f"{label}.", "" if state == "ok" else fix)
 
 
 def _ai(db: Session) -> Check:
@@ -159,7 +157,7 @@ def _database(db: Session) -> Check:
 def report(db: Session, now: datetime | None = None) -> list[Check]:
     stamp = now or datetime.now(UTC)
     out: list[Check] = []
-    for key, title, fn in (("replies", "Replies (Gmail)", lambda: _replies(db)), ("worker", "Laptop worker", lambda: _worker(db)),
+    for key, title, fn in (("replies", "Replies (Gmail)", lambda: _replies(db)), ("runner", "LinkedIn runner", lambda: _runner(db)),
                            ("linkedin", "LinkedIn session", lambda: _linkedin(db)), ("ai", "AI", lambda: _ai(db)),
                            ("runs", "LinkedIn search runs", lambda: _runs(db, stamp)), ("sheet", "Google Sheet sync", lambda: _sheet(db)),
                            ("database", "Database", lambda: _database(db))):

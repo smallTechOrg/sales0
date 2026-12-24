@@ -191,9 +191,8 @@ sales0 only uses your own logged-in session and searches gently. You can change 
 - **Error breaker:** `SALES0_SCRAPE_MAX_CONSECUTIVE_ERRORS` (5) page errors in a row (timeouts, failed
   loads) are treated as a rate limit: the run stops and the cool-down starts.
 - **Chrome closing under a run** (for example when it restarts to install an update) is not a
-  rate limit and starts no cool-down. The laptop worker waits 30 s, reopens Chrome and carries on
-  with the keywords it had not finished (at most twice per run). If Chrome keeps closing, the run
-  fails with "Chrome closed during the run" and can be started again at once.
+  rate limit and starts no cool-down: the run fails with "Chrome closed during the run" and can be
+  started again at once.
 - **Pacing:** random 3–9 s delays between page actions and 20–60 s pauses between keywords.
 - **Safety stops:** if LinkedIn logs the session out, or shows a checkpoint, captcha or rate
   limit (including a throttled background request), the run **stops at once** and the
@@ -412,19 +411,15 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_LLM_MAX_RETRIES` | int | `3` | Retries on transient LLM errors. |
 | `SALES0_LLM_PRICE_INPUT_USD_PER_MTOK` | float | `0.1` | Input price (USD per 1M tokens) used for the spend estimate. |
 | `SALES0_LLM_PRICE_OUTPUT_USD_PER_MTOK` | float | `0.5` | Output price (USD per 1M tokens) used for the spend estimate. |
-| `SALES0_MODE` | local \| hosted | `local` | `local` (default): today's single-machine app. `hosted`: Cloud Run + PostgreSQL; no scheduler/poller threads, no local-browser runs (a laptop `sales0 worker` scrapes), manual actions run inside the request. Refuses to boot without PostgreSQL, a secret key, an https public base URL, a worker token and a login (see docs/deploy.md). |
-| `SALES0_WORKER_TOKEN` | secret | (secret) | Bearer token shared by the hosted app and the laptop worker (>= 32 chars; `openssl rand -base64 36`). Required in hosted mode and for `sales0 worker`; compared in constant time. |
+| `SALES0_MODE` | local \| hosted | `local` | `local` (default): today's single-machine app. `hosted`: Cloud Run + PostgreSQL; no scheduler/poller threads, no browser (LinkedIn is read through each person's scraper0 runner app), manual actions run inside the request. Refuses to boot without PostgreSQL, a secret key, an https public base URL and a login (see docs/deploy.md). |
+| `SALES0_DATA_TOKEN` | secret | (secret) | Bearer token of `/api/data/*`, used by `sales0 pull-data` / `push-data` (>= 32 chars; `openssl rand -base64 36`); compared in constant time. Unset on the server = those routes answer 404. |
+| `SALES0_DATA_SERVER_URL` | str | unset | `sales0 pull-data` / `push-data` only: the hosted app's base URL (e.g. `https://sales0.smalltech.in`). |
 | `SALES0_MCP_TOKEN` | secret | (secret) | Bearer token(s) the Zer0 master agent presents to the read-only MCP endpoint `POST /mcp` (comma-separated to rotate; `openssl rand -base64 36`). Unset or empty = the endpoint is disabled and always answers 401. See docs/mcp.md. |
 | `SALES0_AUTO_MIGRATE` | bool | `False` | Create the database if it is missing and run `alembic upgrade head` at boot, under a PostgreSQL advisory lock. For the single hosted instance; leave off locally. |
 | `SALES0_HOSTED_ACTION_BUDGET_S` | int | `240` | Hosted: a manual action stops starting new work after this many seconds and shows 'more remaining, click again' (the Cloud Run request timeout is 900 s). |
-| `SALES0_WORKER_STALE_S` | int | `180` | A run claimed by a worker that has sent no heartbeat for this many seconds is marked lost and can be re-queued. |
-| `SALES0_WORKER_SERVER_URL` | str | unset | `sales0 worker` only: the hosted app's base URL (e.g. `https://sales0.smalltech.in`). |
-| `SALES0_WORKER_POLL_S` | float | `15.0` | `sales0 worker` only: seconds between polls while idle. |
-| `SALES0_WORKER_REPLY_CHECK_MINUTES` | int | `60` | Hosted replies: Cloud Run has no background timer, so the laptop worker asks the hosted app to check every member's Gmail for replies this often (minutes; the hosted app throttles to the same interval). `0` = off (use Replies -> Check now). |
-| `SALES0_WORKER_HEARTBEAT_S` | float | `30.0` | `sales0 worker` only: seconds between heartbeats while a run is in progress. |
-| `SALES0_WORKER_UPLOAD_BATCH` | int | `25` | `sales0 worker` only: raw posts per upload request. |
-| `SALES0_WORKER_NAME` | str | unset | `sales0 worker` only: label shown on the hosted Setup page (default: this machine's host name). |
-| `SALES0_SCRAPER0_BASE_URL` | str | unset | scraper0's origin (e.g. `http://127.0.0.1:5001`, `https://scraper0.smalltech.in`): with `SALES0_SCRAPER0_API_KEY`, Setup offers "Reads through: scraper0 runner" per LinkedIn account, whose reads then run on the person's own scraper0 runner (docs/scraper0.md). `https://`, or `http://` only for a loopback host; trailing `/` removed. Unset = scraper0 is not offered; every account reads with the browser. |
+| `SALES0_SCHEDULER_ACCOUNT` | str | unset | Hosted: the service account whose Google-signed token `POST /api/replies/tick` accepts (the Cloud Scheduler job `sales0-replies-tick`, which checks Gmail for replies). Unset = the route answers 404 and replies are only checked with Check now. |
+| `SALES0_REPLY_TICK_MINUTES` | int | `60` | Hosted: the scheduled reply check runs at most this often (minutes). `0` = off (use Replies -> Check now). |
+| `SALES0_SCRAPER0_BASE_URL` | str | unset | scraper0's origin (e.g. `http://127.0.0.1:5001`, `https://scraper0.smalltech.in`): with `SALES0_SCRAPER0_API_KEY`, Setup offers "Reads through: scraper0 runner" per LinkedIn account, whose reads then run on the person's own scraper0 runner (docs/scraper0.md). `https://`, or `http://` only for a loopback host; trailing `/` removed. Unset = scraper0 is not offered: local accounts read with the browser, and the hosted app cannot read LinkedIn. |
 | `SALES0_SCRAPER0_API_KEY` | secret | (secret) | The scraper0 tenant API key (`s0k_...`, scraper0 dashboard -> API keys), sent as `X-API-Key`. Secret: never logged, shown or returned (hosted: Secret Manager). |
 | `SALES0_SCRAPER0_TIMEOUT_S` | float | `15.0` | Per-request read / write timeout of a scraper0 call, in seconds (max 60). |
 | `SALES0_SCRAPER0_CONNECT_TIMEOUT_S` | float | `5.0` | Connect timeout of a scraper0 call, in seconds (max 30). |
@@ -485,8 +480,8 @@ drifts; to refresh it run `uv run python -m sales0.cli env-docs --write README.m
 | `SALES0_BACKGROUND_NOTE_READING` | bool | `True` | Follow-ups, notes and form notes are read into structured activity (channel, direction, what happened) in the background for Metrics and the Digest: at startup, when Metrics opens and nightly. The AI reads them in batches (a fraction of a cent per note); without the AI the rules read them. `false` = only the nightly pass. |
 | `SALES0_RESEARCH_WEB_SEARCH_TOOL` | str | `web_search_20250305` | Anthropic web search tool type sent with the research call (`web_search_20250305` works on Haiku). |
 | `SALES0_LLM_PRICE_WEB_SEARCH_USD_PER_1K` | float | `10.0` | Web search price (USD per 1,000 searches) used for the spend estimate. |
-| `SALES0_COMPANY_PAGE_MAX_PER_DAY` | int | `10` | LinkedIn company-page visits the laptop worker may make per LinkedIn account per day (prospect research; each also counts as a page load). `0` = never queue them. |
-| `SALES0_COMPANY_PAGE_STALE_S` | int | `600` | A claimed company-page task with no result after this many seconds is marked failed (worker lost). |
+| `SALES0_COMPANY_PAGE_MAX_PER_DAY` | int | `10` | LinkedIn company-page visits per LinkedIn account per day (prospect research, read through scraper0; each also counts as a page load). `0` = never queue them. |
+| `SALES0_COMPANY_PAGE_STALE_S` | int | `600` | A claimed company-page task with no result after this many seconds is marked failed. |
 | `SALES0_TIMEZONE` | str | `Asia/Kolkata` | IANA timezone for the scheduler, digest and daily caps. |
 | `SALES0_LOG_LEVEL` | DEBUG \| INFO \| WARNING \| ERROR \| CRITICAL | `INFO` | Log level. |
 | `SALES0_LOG_FORMAT` | json \| console | `json` | `json` or `console`. |
@@ -783,32 +778,31 @@ LinkedIn is the fragile part of a hosted setup:
 - A streamed **remote-browser login** (log in through a browser window shown inside sales0) is *future
   work*, not built.
 
-## Hosted (Cloud Run + Cloud SQL, scraping on a laptop)
+## Hosted (Cloud Run + Cloud SQL, LinkedIn through scraper0)
 
 Besides the single-machine setup above, sales0 can run as a shared team app on **Google Cloud Run** with its data in
-**PostgreSQL** (a database on an existing Cloud SQL instance), while LinkedIn is still searched from a **laptop** with its own
-logged-in Chrome. Set `SALES0_MODE=hosted` (the container image does). Full runbook: [docs/deploy.md](docs/deploy.md).
+**PostgreSQL** (a database on an existing Cloud SQL instance), while LinkedIn is read on each person's own
+computer by the **scraper0 runner app** ([docs/scraper0.md](docs/scraper0.md)). Set `SALES0_MODE=hosted` (the container image does). Full runbook: [docs/deploy.md](docs/deploy.md).
 The service runs as its own service account `sales0-run@ai-agent-boilerplate0.iam.gserviceaccount.com` (read access to
 the `sales0-*` secrets and object access to the bucket `sales0-files`, nothing else), not the default compute account.
 
 | | Local mode (default) | Hosted mode |
 |---|---|---|
 | Database | SQLite file | PostgreSQL (`SALES0_DB_*` parts or `SALES0_DATABASE_URL`) |
-| Scheduler / reply-poll threads | on (opt-in jobs) | **never started**; every job is a manual **Run now** that works inside the request (the page waits) |
-| LinkedIn discovery | in-process Chrome job | **Queue a run**; `sales0 worker` on the laptop claims it, scrapes, uploads raw posts; the hosted app dedupes, triages with Haiku and keeps the counters |
-| LinkedIn cookies / Chrome profile | on the server's disk | never leave the laptop |
+| Scheduler / reply-poll threads | on (opt-in jobs) | **never started**; every job is a manual **Run now** that works inside the request (the page waits). Cloud Scheduler calls two routes: LinkedIn runs in progress (every minute) and the reply check (every hour) |
+| LinkedIn discovery | in-process Chrome job | **Queue a run**; sales0 asks scraper0 for each search in short steps, and the person's scraper0 runner reads LinkedIn; the hosted app dedupes, triages with Haiku and keeps the counters |
+| LinkedIn cookies / Chrome profile | on the server's disk | stay in the scraper0 runner app on the person's computer |
 | Login | Sign in with Google via Zer0, or open mode on loopback without the `SALES0_ZER0_*` settings | Sign in with Google via Zer0 **required**; the app refuses to boot without the four `SALES0_ZER0_*` settings |
 | Instances | one process per data dir | Cloud Run min 0 / max 1, request timeout 15 min |
 
-The worker talks to `/api/worker/*` with a bearer token (`SALES0_WORKER_TOKEN`). It survives hosted downtime (retry with
-backoff; a restarted worker resumes its run). Hosted mode has **no** Connect/Re-check buttons, cookie paste or prospect-watch
-runs: those need a browser and stay on the laptop (`sales0 worker --connect`). A manual action that could outlive a request
+Hosted mode has **no** browser, so no Connect/Re-check buttons or cookie paste: people sign in to LinkedIn in the scraper0
+runner app. A manual action that could outlive a request
 (reply check) stops after `SALES0_HOSTED_ACTION_BUDGET_S` seconds and says "more remaining, click again".
 
 **Single source of truth.** Once hosted, the Cloud SQL database is the one source of truth for the team: the dashboard at
-https://sales0.smalltech.in reads and writes it, and the laptop only scrapes. SQLite is for local
-development and the automated tests. There is **no scheduler**: sheet sync, reply checks, the digest and the rest are buttons
-on the page, and scraping runs when someone queues a run and `sales0 worker` is running on the laptop.
+https://sales0.smalltech.in reads and writes it, and the scraper0 runners only read LinkedIn. SQLite is for local
+development and the automated tests. There is **no in-app scheduler**: sheet sync, the digest and the rest are buttons on the
+page. Replies are checked every hour (`sales0-replies-tick`), and LinkedIn is read when someone queues a run.
 
 **Gmail on the hosted app** needs a **Web application** OAuth client with the redirect URI
 `https://sales0.smalltech.in/oauth/google/callback` (a Desktop client cannot be used there). The JSON is
@@ -817,28 +811,24 @@ instance picks it up.
 
 Deploy: `deploy/deploy.sh` prints the `gcloud` commands (dry run); `deploy/deploy.sh --apply` runs them.
 
-### Run a scraper worker (any teammate's laptop)
+### Read LinkedIn (any teammate's computer, Windows or Mac)
 
-```bash
-# clone the sales0 repository, then in its folder:
-uv sync                                   # needs Python 3.12, uv and Google Chrome
-export SALES0_WORKER_SERVER_URL=https://sales0.smalltech.in
-export SALES0_WORKER_TOKEN=...            # an admin reads it from Secret Manager (sales0-worker-token) and shares it securely
-# optional: SALES0_DATA_DIR=<folder for this laptop's LinkedIn Chrome profile>; SALES0_WORKER_NAME=<your name>
-uv run sales0 worker --connect            # once: Chrome opens on LinkedIn; log in and finish 2FA (your everyday Chrome is untouched)
-uv run sales0 worker                      # leave running; then Runs -> Queue a run in the hosted app
-```
+1. In scraper0, open **Local runners** (https://scraper0.smalltech.in/app/runners), download the runner app and pair it.
+2. Press **Sign in** in the app and log in to LinkedIn once. The login never leaves that computer.
+3. In sales0, **Setup → LinkedIn accounts**: enter the person's scraper0 email, press **Read through scraper0**, then
+   **Check scraper0**. The light in the header shows whether the runner is online.
 
-Run **one worker at a time per LinkedIn account**: two laptops on the same account double its page loads. The usual
-account-safety caps (runs, posts and page loads per day, cool-downs after a warning) are enforced by the hosted app, so the
-whole team shares them. The token and the LinkedIn session stay on that laptop; keep them in a local `.env`, not a shared shell.
+The account-safety caps (runs, posts and page loads per day, cool-downs after a warning) are enforced by the hosted app for
+the whole team, and scraper0 has its own cap per person.
 
 ### Work on the UI against real data (`pull-data`)
 
 The hosted database is unreachable from laptops, so `pull-data` copies it THROUGH the hosted app (read-only,
-`/api/worker/export/*`, same worker token) into a fresh local SQLite file you can run the app on:
+`/api/data/export/*`, bearer token `SALES0_DATA_TOKEN`) into a fresh local SQLite file you can run the app on:
 
 ```bash
+export SALES0_DATA_SERVER_URL=https://sales0.smalltech.in
+export SALES0_DATA_TOKEN=...                                # an admin reads it from Secret Manager (sales0-worker-token)
 uv run sales0 pull-data --out data/pulled/sales0.db        # add --force to replace, --tables a,b for a subset
 data/pulled/run.sh                                          # http://127.0.0.1:8780, open mode (no login)
 ```
@@ -854,7 +844,7 @@ contains **personal data** (git-ignored under `data/`): keep it on your laptop. 
 Not supported today (do not rely on these):
 
 - **PostgreSQL for the local single-machine mode.** Local mode is SQLite. PostgreSQL is supported for the hosted deployment
-  (see [Hosted](#hosted-cloud-run--cloud-sql-scraping-on-a-laptop)); the local job runner is written for SQLite.
+  (see [Hosted](#hosted-cloud-run--cloud-sql-linkedin-through-scraper0)); the local job runner is written for SQLite.
 - **More than one process / worker** on the same data directory (refused at boot by a lock file).
 - **Multi-tenant (several companies in one install).** Planned, none of it exists yet:
   a tenant/workspace id on every table (a cheap migration: the names are already tenant-neutral and data goes
