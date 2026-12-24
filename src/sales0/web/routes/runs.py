@@ -16,7 +16,7 @@ from sales0.services import runs as runs_service
 from sales0.services.views import RunView
 from sales0.web.acting import get_acting_member_optional, require_admin
 from sales0.web.context import PathId
-from sales0.web.context import cooldown_clock, cost_badge_oob, hosted_worker, is_htmx, redirect, render_html, render_page
+from sales0.web.context import cooldown_clock, cost_badge_oob, is_htmx, redirect, render_html, render_page
 from sales0.web.envelope import ok
 
 router = APIRouter()
@@ -112,7 +112,7 @@ def _scraper0_run(db: Session, run: RunView | None, active: bool) -> dict | None
 
 def _idle_scraper0(db: Session, active: bool) -> dict | None:
     """Hosted and idle, when the default account (the one "Queue a run" uses) reads through scraper0: the panel says
-    the person's scraper0 runner does the run, not the laptop worker. ``email`` is shown, never logged."""
+    whose scraper0 runner does the run. ``email`` is shown, never logged."""
     if active or not get_settings().is_hosted:
         return None
     from sales0.services import linkedin_accounts, read_backend
@@ -150,7 +150,6 @@ def _panel_ctx(db: Session, run: RunView | None, last_run: RunView | None = None
         "eligibility": eligibility,
         "caps": _caps(),
         "hosted": get_settings().is_hosted,
-        "worker": hosted_worker(db),
         "scraper0_run": _scraper0_run(db, run, active),
         "idle_scraper0": _idle_scraper0(db, active),
     }
@@ -161,11 +160,11 @@ def _history_html(request: Request, db: Session, *, oob: bool = False) -> str:
 
 
 def _reap_if_hosted(db: Session) -> None:
-    """Hosted: a claimed run whose worker went silent is ended when someone looks (no timer thread exists)."""
+    """Hosted: a run nobody has stepped for a long time is ended when someone looks."""
     if get_settings().is_hosted:
-        from sales0.services import worker_service
+        from sales0.services import hosted_runs
 
-        worker_service.reap_stale(db)
+        hosted_runs.reap_stale(db)
 
 
 @router.get("/runs", response_class=HTMLResponse)
@@ -193,10 +192,10 @@ def run_now(
 def cancel_run(
     request: Request, run_id: PathId, db: Session = Depends(get_db), member: TeamMember | None = Depends(get_acting_member_optional)
 ) -> Response:
-    """Hosted: drop a queued run, or ask the worker to stop a claimed one at its next heartbeat."""
-    from sales0.services import worker_service
+    """Hosted: drop a queued run, or ask a running one to stop at its next step."""
+    from sales0.services import hosted_runs
 
-    message = worker_service.cancel_run(db, run_id, actor_user_id=member.id if member else None)
+    message = hosted_runs.cancel_run(db, run_id, actor_user_id=member.id if member else None)
     if not is_htmx(request):
         return redirect("/runs")
     run = runs_service.get_run(db, run_id).run

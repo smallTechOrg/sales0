@@ -732,4 +732,5 @@ your real LinkedIn account. Reads only; each keyword pass is one LinkedIn page l
 
 Labelled limits (not stubs): a hosted scraper0 run advances only while a page is open or something calls
 `POST /api/scraper0/tick` (configuring a scheduler for it is infra work, out of scope); the header status light still
-describes the laptop worker.
+describes the laptop worker. (Both since resolved: Cloud Scheduler calls the tick every minute, the light shows the runner,
+and the laptop worker, its API and its settings are removed; see `capabilities/hosted-deployment.md`.)

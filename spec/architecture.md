@@ -827,7 +827,7 @@ counts. Which containers: the raw cards that missed a watched field, kept while 
 end-of-results screen with no cards (run 19: a 2 KB sample of nothing); only when no card was kept, the page's own
 cards (winning strategy's cards, else SDUI list items, else `<main>`'s children). Nothing from cookies or storage is
 read. The local job stores it on `scrape_run_keywords.layout_sample_json`;
-the laptop worker sends it in `KeywordResultMeta.layout_sample` (a malformed sample is dropped, never the keyword).
+a hosted run passes it in `KeywordResultMeta.layout_sample` (a malformed sample is dropped, never the keyword).
 The run page shows "page sample kept" on those rows and **Download page samples (N)**: one HTML file served as an
 attachment only (`text/plain`, `Content-Security-Policy: sandbox`, `nosniff`); the app never renders it.
 `SALES0_SCRAPE_LAYOUT_SAMPLES=false` turns capture off.
@@ -1552,12 +1552,12 @@ watch_job ─────┼─┤ read_backend.open_searcher(settings, account_
                │ └───────────────────────────────────────────────────────┘          ▲
 hosted mode:   │  POST /scraper0/advance (Runs page poller) | POST /api/scraper0/tick (bearer)
                └► scraper0_driver.advance_due ─► one bounded step per run / task ─┘   (state: scraper0_run_state, worker_tasks)
-                    └► worker_service.claim_run / upload_posts / upload_links / complete  (the laptop worker's own server path)
+                    └► hosted_runs.claim_run / upload_posts / upload_links / complete  (the same rules as a local run)
                     └► watch_job._WatchRun.begin_profile / ingest_profile_result / fail_profile / stop_profile, watch_job.finalise_watch
 research ──► linkedin_page.queue_for_prospect / status_for ─► linkedin_page.advance_scraper0_task (both modes)
 ```
 
-### Settings (`config.py`; `envdocs.HELP` entries; `.env.example` block `# --- scraper0 (second LinkedIn read backend) ---`)
+### Settings (`config.py`; `envdocs.HELP` entries; `.env.example` block `# --- scraper0 (LinkedIn read backend; the only one when hosted) ---`)
 | Variable (field) | Default | Rule / purpose |
 |---|---|---|
 | `SALES0_SCRAPER0_BASE_URL` (`scraper0_base_url`) | unset | scraper0's origin, e.g. `http://127.0.0.1:5001` or `https://scraper0.smalltech.in`. Stripped, trailing `/` removed; `https://`, or `http://` only for `127.0.0.1` / `localhost` / `::1` (the key would travel in clear), else a validation error at load. |
@@ -1570,7 +1570,7 @@ research ──► linkedin_page.queue_for_prospect / status_for ─► linkedin
 | `SALES0_SCRAPER0_UPLOAD_BATCH` | `8` | hosted: posts registered + triaged per step (`ge 1`, `le 50`; small so triage fits the step budget) |
 | `SALES0_SCRAPER0_SHORT_LINK_BUDGET_S` | `8` | total seconds one keyword's short-link resolution may take (`ge 1`, `le 20`) |
 | `SALES0_SCRAPER0_STALE_S` | `1800` | hosted: a scraper0 run with no step for this long is ended "nobody kept it going" (`ge 300`) |
-| `SALES0_SCRAPER0_TICK_TOKEN` (`SecretStr`) | unset | bearer token for `POST /api/scraper0/tick` (≥ 32 chars, same validator as `worker_token`); unset = the route is 404 |
+| `SALES0_SCRAPER0_TICK_TOKEN` (`SecretStr`) | unset | bearer token for `POST /api/scraper0/tick` (≥ 32 chars, same validator as `data_token`); unset = the route is 404 |
 
 Properties: `scraper0_configured` (base URL and key both set), `scraper0_api_key_value`, `scraper0_tick_token_value`.
 No boot refusal: scraper0 is optional; an account switched to it while it is not configured fails its runs with
@@ -1588,10 +1588,10 @@ def set_read_backend(db, account_id: int, read_backend: str, run_as: str | None,
 def scraper0_run_as(db, account_id: int | None) -> str | None               # explicit (lower-cased), else the owner member's email, else None
 def note_scraper0_cooldown(db, account_id: int, until: datetime | None, kind: str | None, *, clear: bool = False) -> None
     # stores max(stored, until); clear=True (Check scraper0 shows no pause) sets both columns NULL
-def scraper0_account_ids(db) -> set[int]                                     # accounts with read_backend 'scraper0' (laptop claim filter)
+SCRAPER0_REQUIRED                                                             # hosted: why an account that is not on scraper0 cannot read
 ```
-- `runs._check`: the two browser gates (`needs_attention`, `not_connected`) apply only when `not hosted and
-  read_backend == "browser"`; everything else (JobRunner busy locally, disabled, cool-down, caps, keywords) is unchanged.
+- `runs._check`: hosted, a `browser` account is refused `scraper0_required` (409). The two browser gates (`needs_attention`,
+  `not_connected`) apply only when `not hosted and read_backend == "browser"`; everything else (JobRunner busy locally, disabled, cool-down, caps, keywords) is unchanged.
 - `runs.safety_cooldown_until` adds `account.scraper0_cooldown_until` as a third candidate while it is in the future.
 - `runs.start_run` (and `tracked_profiles.start_watch_run`) queue text for a scraper0 account: "Queued — reading
   through scraper0" (hosted: the driver claims it; local: the JobRunner starts it as today).
@@ -1814,9 +1814,8 @@ def open_searcher(settings: Settings, account_id: int | None, *, page_load_budge
 _transport: httpx.BaseTransport | None = None    # test seam only (tests/support/fake_scraper0.py monkeypatches it)
 ```
 Callers: `discovery_job._default_searcher_factory` and `watch_job._default_factory` become one-line calls to
-`open_searcher`; `scraper0_driver`, `linkedin_page`, `scraper0_status` and the CLI use `scraper0_client`. The laptop
-worker (`worker/runner.py`) keeps its own `LinkedInSearcher` factory: it never reads through scraper0. Deprecating the
-browser later = changing `open_searcher`'s default and the Setup default, nothing else.
+`open_searcher`; `scraper0_driver`, `linkedin_page`, `scraper0_status` and the CLI use `scraper0_client`. Deprecating
+the browser in local mode later = changing `open_searcher`'s default and the Setup default, nothing else.
 
 ### Job changes (local mode)
 - `discovery_job._Run.scrape_keyword`: on `AccountSafetyStop` or `ScrapeError` whose `partial` has posts, first
@@ -1828,7 +1827,7 @@ browser later = changing `open_searcher`'s default and the Setup default, nothin
   `ingest_partial(row, exc, searcher=…)` also calls `capture_links` for the partial posts that want a permalink
   (unless AI triage stopped; no scraper0 call, no page load). `CancelledRead` (caught before `ScrapeError`): the
   partial is ingested, the row is `skipped` "Stopped by an admin." (no error, no breaker), and `_execute` ends the run
-  with `end_admin_stop` (= `worker_service.end_run_plain(…, "aborted", "Stopped by an admin.")`: no abort reason, no
+  with `end_admin_stop` (= `hosted_runs.end_run_plain(…, "aborted", "Stopped by an admin.")`: no abort reason, no
   cool-down). `watch_job` does the same (`_WatchRun.cancel_profile`: row `skipped`, `record_check` "stopped").
 - `watch_job`: `_WatchRun.scrape_profile` is split, behaviour unchanged for the browser:
 ```python
@@ -1853,7 +1852,7 @@ WORKER_NAME = "scraper0"                 # scrape_runs.worker_name of a driver-o
 def advance_due(db: Session, *, now: datetime | None = None, budget_s: float | None = None,
                 llm: LLMClient | None = None, client: Scraper0Client | None = None,
                 clock: Callable[[], float] | None = None, resolver=None, rng=None) -> AdvanceReport
-    # 1. worker_service.reap_stale(db, now); 2. claim the oldest queued run of a scraper0 account when no run is running;
+    # 1. hosted_runs.reap_stale(db, now); 2. claim the oldest queued run when no run is running (an account not on scraper0: the claim ends it with the reason);
     # 3. advance the active scraper0 run; 4. advance every pending scraper0 company-page task (linkedin_page.advance_scraper0_task);
     # repeat 3 while a unit is due now and elapsed < budget_s / 2. Never raises: an exception ends that step, is logged, lease released.
 def advance_run(db: Session, run_id: int, *, deadline: float, now: datetime | None = None,
@@ -1892,13 +1891,13 @@ step from re-applying a batch. **Claim first**: one scraper0 call per LinkedIn a
 `waiting`, the run stays `queued`, no request) while a scraper0 company-page call of the run's resolved account is in
 flight at `now`: a task `claimed`, or a `queued` task holding the submit slot (`worker_name = 'scraper0:submitting'`)
 whose step lease has not run out (`scraper0_next_poll_at > now`) — the ONE clause `linkedin_page.in_flight_clause(
-account_id, now)` that the company page's own submit slot uses (`worker_service.scraper0_task_in_flight(db, account_id,
-now)`). Then `worker_service.claim_run(db, run_id, worker_name=WORKER_NAME, now)` re-checks caps and cool-down exactly
-as `claim` does, takes the global claim lock and then the account row (`SELECT … FOR UPDATE`), and moves `queued →
+account_id, now)` that the company page's own submit slot uses (`hosted_runs.scraper0_task_in_flight(db, account_id,
+now)`). Then `hosted_runs.claim_run(db, run_id, worker_name=WORKER_NAME, now)` re-checks caps and cool-down,
+takes the global claim lock and then the account row (`SELECT … FOR UPDATE`), and moves `queued →
 running` with ONE conditional UPDATE: `WHERE status = 'queued' AND NOT EXISTS (another running run) AND NOT
 in_flight_clause(account_id, now)`; the loser gets None. **Global claim lock**
-(`worker_service.lock_claims`): on PostgreSQL READ COMMITTED the laptop's `claim` and the driver's `claim_run` update
-DIFFERENT rows, so both could pass "no other run is running"; every run claim (both paths) and the company-page submit
+(`hosted_runs.lock_claims`): on PostgreSQL READ COMMITTED two claims (two instances) can update
+DIFFERENT rows, so both could pass "no other run is running"; every run claim and the company-page submit
 slot (`linkedin_page._reserve_submit`) first run `SELECT pg_advisory_xact_lock(CLAIM_LOCK_KEY)` (one constant key, held
 to the end of the transaction, taken before any account row lock: one lock order), so the second claim waits and then
 sees the first's commit. On SQLite it is a no-op (writers serialise). It then
@@ -1914,10 +1913,10 @@ pass 2/3, through scraper0", "Waiting for scraper0 (running 1m 20s)", "Pausing 3
 | `preflight` | `find_runner` → the pre-flight rules of `Scraper0Searcher.__enter__` | `submit`, or `complete` with the outcome |
 | `submit` | `cancel_requested` → outcome `cancelled`. No current row → the next `pending` row (none → outcome `finished`): plan its passes (`plan_passes`, stored), `PassMerger(cap = min(max_posts_per_keyword, posts_left_today))`, row `running`, `seq = 0`. Sales0's daily page-load cap reached → `budget_hit`. Else submit `search_posts` for `passes[pass_index]` (`search_input`). The submit is MARKED first and committed (`job_action = action`, `job_submitted_at = now`, `job_id` NULL) before the request leaves; the answer clears the mark (`pending` records the job). A step that finds the mark (the previous step died after sending; scraper0 has no idempotency key) does NOT resend: the pass ends as a `lost` call with `SUBMIT_UNCONFIRMED_TEXT` ("… not sent again …"; keyword error / `fail_profile(breaker=False)`, breaker untouched) | `poll` (job id stored), or `submit` again after `not_before` (interval 429, 30 s busy retry), or by reaction as in `poll` |
 | `poll` | only when `now >= next_poll_at`; `job(job_id)`: `pending` → `next_poll_at = now + poll_s`; `ok` → `merger.add(pass_result)`; new posts → `pending` (as `PostPayload` dicts), `short_links` merged; `pass_index += 1`; keyword done when `full`, `drift`, or no pass left. Every other reaction: partial posts → `pending` first, then: `page_budget` → keyword done + `budget_hit`; `safety` → outcome `safety_stop(kind, url, row_id)` + `note_scraper0_cooldown`; `session_missing` → outcome `session_missing`; `unavailable` / `bad_input` / `cooldown` / second `busy` → outcome `open_failed` with `unavailable_message` (+ cooldown noted); `lost` → keyword error, breaker untouched; `page_error` → keyword error, `consecutive_errors += 1` (at `scrape_max_consecutive_errors` → outcome `safety_stop("rate_limited")`); `cancelled` → outcome `cancelled` | `upload` when `pending`, else `links` / `finish` / `submit` / `complete` |
-| `upload` | up to `scraper0_upload_batch` posts → `worker_service.upload_posts(run, row, UploadPostsRequest(seq+1, posts), on_applied=…)` (dedupe + Haiku triage in-request, identical to the laptop worker). The batch stays in `pending` until the server has applied it: `on_applied(ack)` runs inside `upload_posts` right before its final commit and drops the batch from `pending`, accumulates `ack.link_refs` and records an `llm` stop, so the state change and `upload_seq` commit together (a crash keeps both or neither; `ingest_batch`'s own mid-batch commits never drop it). `links` (`upload_links(on_applied=…)` clears `link_refs`) and `finish` (clears the keyword state, records `cap_hit`) use the same hook | `upload` while posts remain; then `complete` if an outcome is set, else `links` (link refs with a short link) / `finish` (keyword done) / `submit` |
-| `links` | `resolve_links` for `link_refs ∩ short_links` (budget `scraper0_short_link_budget_s`) → `worker_service.upload_links` | `finish` |
+| `upload` | up to `scraper0_upload_batch` posts → `hosted_runs.upload_posts(run, row, UploadPostsRequest(seq+1, posts), on_applied=…)` (dedupe + Haiku triage in-request, identical to a local run). The batch stays in `pending` until the server has applied it: `on_applied(ack)` runs inside `upload_posts` right before its final commit and drops the batch from `pending`, accumulates `ack.link_refs` and records an `llm` stop, so the state change and `upload_seq` commit together (a crash keeps both or neither; `ingest_batch`'s own mid-batch commits never drop it). `links` (`upload_links(on_applied=…)` clears `link_refs`) and `finish` (clears the keyword state, records `cap_hit`) use the same hook | `upload` while posts remain; then `complete` if an outcome is set, else `links` (link refs with a short link) / `finish` (keyword done) / `submit` |
+| `links` | `resolve_links` for `link_refs ∩ short_links` (budget `scraper0_short_link_budget_s`) → `hosted_runs.upload_links` | `finish` |
 | `finish` | `upload_posts(final=True, result=KeywordResultMeta(...merger.result(budget_hit), scan_error=<keyword error text or None>, page_loads_total=state.page_loads))`; `ack.stop_kind` `post` / `page` → outcome `cap_hit`; `llm` → outcome `finished` (the server fails the run with its message); else `not_before = now + uniform(keyword_pause_min_s, max_s)`, row cleared | `submit` or `complete` |
-| `complete` | a job still in flight and `cancel_requested` → `client.cancel(job_id)` ONCE (`cancel_sent`), keep polling until terminal (its partial is uploaded first); then `worker_service.complete(run, CompleteRequest(outcome, kind, url, row_id, cap_kind, error, page_loads))` | `done` (row kept for audit, lease cleared) |
+| `complete` | a job still in flight and `cancel_requested` → `client.cancel(job_id)` ONCE (`cancel_sent`), keep polling until terminal (its partial is uploaded first); then `hosted_runs.complete(run, CompleteRequest(outcome, kind, url, row_id, cap_kind, error, page_loads))` | `done` (row kept for audit, lease cleared) |
 
 Watch runs use the same phases with `recent_activity`: `submit` checks `watch_job._daily_cap_reached` before every
 profile after the first (→ outcome `cap_hit` with its kind) and `_WatchRun.begin_profile`; `poll` `ok` stores the mapped
@@ -1925,25 +1924,15 @@ result in `pending` and moves to `ingest`, whose unit is `_WatchRun.ingest_profi
 when at least half the budget is left, else the next step); `page_error` → `fail_profile` (breaker → safety stop);
 `lost` → `fail_profile(breaker=False)`; `safety` → partial ingested, then `stop_profile`; the profile pause is
 `not_before = now + uniform(watch_profile_pause_min_s, max_s)`; `complete` calls `watch_job.finalise_watch` with the
-outcome mapped to its keyword arguments, or `worker_service.end_run_plain(…, "aborted", "Stopped by an admin.")` for a
+outcome mapped to its keyword arguments, or `hosted_runs.end_run_plain(…, "aborted", "Stopped by an admin.")` for a
 Stop.
 
-**Stop.** `worker_service.cancel_run` (unchanged) sets `cancel_requested`; the next step sees it. This is the only
+**Stop.** `hosted_runs.cancel_run` (unchanged) sets `cancel_requested`; the next step sees it. This is the only
 place `POST /v1/jobs/{id}/cancel` is ever sent, and only for the state row's own `job_id`.
-**Stale.** `worker_service.reap_stale`: the laptop rule (`SALES0_WORKER_STALE_S`) skips `worker_name = 'scraper0'`;
-those runs are ended "lost" after `SALES0_SCRAPER0_STALE_S` without a step, with `SCRAPER0_LOST_MESSAGE` ("Nobody kept
-the scraper0 run going (the Runs page was closed and no scheduler calls /api/scraper0/tick) - the next run continues
-with the keywords it had not reached."), no cool-down, no cancel.
-**Laptop claim filter.** `worker_service.claim` hands out the oldest queued run whose resolved account has
-`read_backend = 'browser'` and that is not a watch run; `linkedin_page.claim_next` hands out only tasks with
-`read_backend` NULL or `'browser'`. The laptop claim moves the run with the same kind of conditional UPDATE (`WHERE id =
-:id AND status = 'queued' AND NOT EXISTS (another running run)`) BEFORE planning keywords; a cap refusal is `WHERE status
-= 'queued'` too. So a laptop worker and the driver can never both own one run (the loser gets "another run is in
-progress"); works on SQLite and PostgreSQL. **Reserved name.** `scraper0` (any case, blanks stripped) is the driver's
-`worker_name`: `worker_service.upsert_worker` (so `POST /api/worker/claim`) refuses it with `DomainError
-worker_name_reserved` (422, "The worker name 'scraper0' is reserved for the hosted scraper0 driver - set another
-SALES0_WORKER_NAME on the laptop."), so no laptop can resume, heartbeat or complete a driver-owned run.
-**Watch start, hosted.** `tracked_profiles.start_watch_run` keeps `require_local_browser` for a browser account; for a
+**Stale.** `hosted_runs.reap_stale`: a running run without a step for `SALES0_SCRAPER0_STALE_S` is ended "lost" with
+`LOST_MESSAGE` ("Nobody kept the scraper0 run going (the Runs page was closed and no scheduler calls /api/scraper0/tick) -
+the next run continues with the keywords it had not reached."), no cool-down, no cancel.
+**Watch start, hosted.** `tracked_profiles.start_watch_run` keeps `require_local_browser` for a browser account (refused hosted); for a
 scraper0 account in hosted mode it only queues the run (the driver claims it); locally it submits to the JobRunner as
 today. `web/routes/schedule.py` drops its `hosted_mode` refusal when the default account reads through scraper0.
 
@@ -1954,12 +1943,12 @@ def advance_scraper0_task(db: Session, task_id: int, *, now: datetime | None = N
 def pending_scraper0_tasks(db: Session) -> list[int]                       # queued / claimed tasks with read_backend 'scraper0', oldest first
 ```
 `queue_for_prospect` on a scraper0 default account stores `read_backend = 'scraper0'` and `linkedin_account_id` at
-queue time (no worker token needed) and calls `advance_scraper0_task` once (the submit). Throttle + lease: a conditional
+queue time and calls `advance_scraper0_task` once (the submit). Throttle + lease: a conditional
 `UPDATE worker_tasks SET scraper0_next_poll_at = :now + poll_s WHERE id = :id AND (scraper0_next_poll_at IS NULL OR
 scraper0_next_poll_at <= :now)`. A queued task waits while any run is `running` (one call per account); then today's
 `_refuse` gates plus the stored scraper0 pause; then `find_runner` pre-flight; then submit `company_page_text`
 (status `claimed`, `worker_name = 'scraper0'`, `claimed_at`, `page_loads = 1`, `scraper0_job_id`). Polls map onto
-`record_result(TaskResultRequest(...))`: `ok` → `done` (title / url / text, `page_loads_of`); `safety` → `safety_stop`
+`_apply_result(TaskResultRequest(...))`: `ok` → `done` (title / url / text, `page_loads_of`); `safety` → `safety_stop`
 (kind); `session_missing` → `session_missing`; `unavailable` / `cooldown` / `bad_input` → `open_failed` with the message;
 `page_error` / `lost` → `page_error`. `status_for` polls once per render when due (same precedent as its
 `_expire_stale`) and words the states for scraper0 ("being read through scraper0"); `_message` wording names scraper0

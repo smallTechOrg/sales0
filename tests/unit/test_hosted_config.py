@@ -16,7 +16,6 @@ GOOD: dict[str, Any] = {
     "database_url": "postgresql://u:p@db.internal:5432/sales0",
     "secret_key": "k" * 32,
     "public_url": "https://sales0.example.com",
-    "worker_token": "w" * 40,
     "host": "0.0.0.0",
     "zer0_issuer": "https://zer0.test/",
     "zer0_client_id": "sales0",
@@ -40,7 +39,6 @@ def test_a_complete_hosted_configuration_boots() -> None:
         ({"secret_key": None}, "SALES0_SECRET_KEY"),
         ({"public_url": "http://example.test"}, "https"),
         ({"public_url": None}, "https"),
-        ({"worker_token": None}, "SALES0_WORKER_TOKEN"),
         ({"zer0_issuer": None}, "SALES0_ZER0_ISSUER"),
         ({"zer0_tenant": None}, "SALES0_ZER0_TENANT"),
         ({"zer0_client_id": None}, "SALES0_ZER0_CLIENT_ID"),
@@ -61,10 +59,11 @@ def test_hosted_mode_has_no_background_threads_by_construction() -> None:
     assert local.scheduler_enabled and local.reply_poll_minutes == 10 and not local.is_hosted
 
 
-def test_the_worker_token_must_be_long() -> None:
-    with pytest.raises(ValidationError, match="at least 32"):
-        make(worker_token="short")
-    assert make(worker_token="  ").worker_token is None
+def test_the_data_token_is_optional_but_must_be_long() -> None:
+    with pytest.raises(ValidationError, match="SALES0_DATA_TOKEN must be at least 32"):
+        make(data_token="short")
+    assert make().data_token is None and make(data_token="  ").data_token is None
+    assert make(data_token="w" * 40).data_token_value == "w" * 40
 
 
 def test_bare_postgres_schemes_use_the_psycopg_driver() -> None:
@@ -89,7 +88,7 @@ def test_db_parts_build_the_url_and_escape_the_password() -> None:
 def test_local_defaults_are_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SALES0_DATABASE_URL", raising=False)
     s = Settings(_env_file=None, llm_api_key=KEY)
-    assert s.mode == "local" and s.worker_token is None and not s.auto_migrate
+    assert s.mode == "local" and s.data_token is None and not s.auto_migrate
     assert s.resolved_database_url.startswith("sqlite:///") and s.is_sqlite
 
 

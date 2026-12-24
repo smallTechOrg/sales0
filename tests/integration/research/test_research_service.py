@@ -10,11 +10,12 @@ from sales0.db.engine import session_scope
 from sales0.db.models import CompanyBrief, LlmCall, ProspectDoc, TeamMember, TimelineEvent, WorkerTask
 from sales0.errors import DomainError
 from sales0.services.crm.actor import Actor
+from sales0.services import linkedin_accounts
 from sales0.services.research import docs, linkedin_page
-
 from sales0.services.research import prospect as research
 from tests.integration.research.conftest import NEWS, SITE, make_prospect, mock_fetcher, responder
 from tests.support.fake_llm import FakeLLMClient
+from tests.support.fake_scraper0 import FakeScraper0, fake_scraper0  # noqa: F401
 
 ANN = Actor("Ann Rao")
 
@@ -77,18 +78,20 @@ def test_no_website_still_researches_from_own_data_in_two_calls(db_url: str) -> 
     assert llm.requests[0].model is None and llm.requests[1].model == "claude-sonnet-5-5"  # only the final brief uses Sonnet
 
 
-def test_research_queues_one_company_page_task_and_uses_the_fetched_text_next_time(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SALES0_WORKER_TOKEN", "w" * 40)
-    reset_settings()
+def test_research_queues_one_company_page_task_and_uses_the_fetched_text_next_time(db_url: str, fake_scraper0: FakeScraper0) -> None:  # noqa: F811
+    fake_scraper0.runners(fake_scraper0.runner(email="asha@acme.example"))
+    fake_scraper0.queue_job("company_page_text", fake_scraper0.running())
+    with session_scope() as db:
+        linkedin_accounts.set_read_backend(db, linkedin_accounts.default_account_id(db), "scraper0", "asha@acme.example")
     pid = make_prospect()
     llm = FakeLLMClient(responder=responder(fetch_first=False))
     with session_scope() as db:
         _, note = research.research_prospect(db, llm, None, pid, actor=ANN, fetcher=mock_fetcher())
-        assert "queued for the laptop worker" in note
+        assert "being read through scraper0" in note
         research.research_prospect(db, llm, None, pid, actor=ANN, fetcher=mock_fetcher())  # no second task while pending
         tasks = db.scalars(select(WorkerTask)).all()
         assert len(tasks) == 1 and tasks[0].target_url == "https://www.linkedin.com/company/acme-logistics/"
-        assert linkedin_page.status_for(db, pid, "https://www.linkedin.com/company/acme-logistics/").state == "queued"
+        assert linkedin_page.status_for(db, pid, "https://www.linkedin.com/company/acme-logistics/").state == "claimed"
         tasks[0].status, tasks[0].result_text = "done", "Acme Logistics | 850 followers | We move vaccines safely."
         tasks[0].result_url = "https://www.linkedin.com/company/acme-logistics/"
         db.flush()

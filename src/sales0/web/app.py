@@ -32,6 +32,7 @@ from sales0.web.routes import (
     costs,
     criteria,
     digest,
+    data_api,
     health,
     importer,
     inbox,
@@ -43,6 +44,7 @@ from sales0.web.routes import (
     pipeline,
     registries,
     replies,
+    replies_tick,
     runs,
     schedule,
     setup,
@@ -51,7 +53,6 @@ from sales0.web.routes import (
     sync,
     tracked,
     users,
-    worker_api,
 )
 from sales0.web.templating import STATIC_DIR
 
@@ -177,7 +178,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(ai_settings_routes.router)  # SMA-48: admin AI provider settings + Test
     app.include_router(criteria.router)  # inbox feedback A3: editable triage criteria + discard reasons
-    app.include_router(worker_api.router)  # hosted: the laptop worker (bearer token; 404 without SALES0_WORKER_TOKEN)
+    app.include_router(data_api.router)  # hosted: pull-data / push-data (bearer token; 404 without SALES0_DATA_TOKEN)
+    app.include_router(replies_tick.router)  # hosted: the hourly reply check (Cloud Scheduler)
     from sales0.web.routes import scraper0 as scraper0_routes
 
     app.include_router(scraper0_routes.router)  # SMA-187 P4: scraper0 Setup row, Runs poller, bearer tick (hosted)

@@ -77,7 +77,7 @@ def reset_watch_posts() -> None:
         _extra.clear()
 
 
-# Company pages (prospect research: the laptop worker reads ONE company page). Synthetic data only.
+# Company pages. Synthetic data only.
 COMPANY_PAGES: dict[str, dict[str, object]] = {
     "watch-brightfield": {
         "name": "Brightfield Pharma",

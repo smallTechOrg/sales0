@@ -442,65 +442,53 @@ class PollerHealth:
     detail: str
 
 
-WORKER_CHECK_BUDGET_S = 90.0
+SCHEDULED_BUDGET_S = 90.0  # the scheduler job waits 180 s for its answer
 
 
-def via_worker(settings: Settings | None = None) -> bool:
-    """Hosted: replies are checked when the laptop worker asks (no timer on Cloud Run)."""
+def scheduled(settings: Settings | None = None) -> bool:
+    """Hosted: Cloud Scheduler asks for the reply check (``POST /api/replies/tick``); Cloud Run has no timer of its own."""
     settings = settings or get_settings()
-    return settings.reply_poll_minutes <= 0 and settings.worker_reply_check_minutes > 0 and bool(settings.worker_token_value)
+    return settings.is_hosted and settings.reply_tick_minutes > 0 and bool(settings.scheduler_account)
 
 
-def via_timer(settings: Settings | None = None) -> bool:
-    """Hosted with the every-minute scheduler call (``POST /api/scraper0/tick``): it checks replies, no laptop needed."""
+def check_scheduled(*, settings: Settings | None = None, now: datetime | None = None, llm: LLMClient | None = None) -> dict:
+    """The scheduler's call: poll every member unless the last check, whoever asked for it, is recent (throttle)."""
     settings = settings or get_settings()
-    return (settings.is_hosted and settings.reply_poll_minutes <= 0 and settings.worker_reply_check_minutes > 0
-            and bool(settings.scraper0_tick_token_value))
-
-
-def check_from_worker(*, settings: Settings | None = None, now: datetime | None = None, llm: LLMClient | None = None,
-                      budget_s: float | None = None) -> dict:
-    """The periodic call of the laptop worker or the hosted timer (``budget_s``: its smaller time limit): poll every
-    member unless the last check, whoever asked for it, is recent (throttle)."""
-    settings = settings or get_settings()
-    minutes = settings.worker_reply_check_minutes
+    minutes = settings.reply_tick_minutes
     if minutes <= 0:
-        return {"ran": False, "message": "Reply checks from the worker are off (SALES0_WORKER_REPLY_CHECK_MINUTES=0)."}
+        return {"ran": False, "message": "Scheduled reply checks are off (SALES0_REPLY_TICK_MINUTES=0)."}
     stamp = now or datetime.now(UTC)
     with session_scope() as db:
         last = db.scalar(select(func.max(ReplyPollState.last_polled_at)))
-    # the worker asks at about this interval, so a little early still counts; the timer asks every minute
-    wait_s = minutes * 60 * (1 if budget_s else 0.8)
-    if last is not None and stamp - ensure_utc(last) < timedelta(seconds=wait_s):
+    # the job runs at about this interval, and its last check ended a little after it started
+    if last is not None and stamp - ensure_utc(last) < timedelta(seconds=minutes * 60 * 0.8):
         return {"ran": False, "message": "Checked recently."}
-    budget = min(float(settings.hosted_action_budget_s), WORKER_CHECK_BUDGET_S) if settings.is_hosted else WORKER_CHECK_BUDGET_S
-    results = poll_all(llm=llm, settings=settings, now=now, budget_s=min(budget, budget_s) if budget_s else budget)
-    return {"ran": True, "members": len(results), "new_replies": sum(r.new_replies for r in results),
-            "errors": sum(1 for r in results if r.status == "error"), "message": "Checked."}
+    results = poll_all(llm=llm, settings=settings, now=now, budget_s=min(float(settings.hosted_action_budget_s), SCHEDULED_BUDGET_S))
+    answer = {"ran": True, "members": len(results), "new_replies": sum(r.new_replies for r in results),
+              "errors": sum(1 for r in results if r.status == "error"), "message": "Checked."}
+    log.info("scheduled_reply_check", **{k: v for k, v in answer.items() if k != "message"})
+    return answer
+
+
+def _every(minutes: int) -> str:
+    return "every hour" if minutes == 60 else f"every {minutes} min"
 
 
 def poller_health(db: Session, settings: Settings | None = None, now: datetime | None = None) -> PollerHealth:
     settings = settings or get_settings()
     every = settings.reply_poll_minutes
-    how = ""
-    timer = via_timer(settings)
-    if every <= 0 and (timer or via_worker(settings)):
-        every, how = settings.worker_reply_check_minutes, "" if timer else " by the laptop worker"
+    if every <= 0 and scheduled(settings):
+        every = settings.reply_tick_minutes
         last = db.scalar(select(func.max(ReplyPollState.last_polled_at)))
         stamp = now or datetime.now(UTC)
         if last is None or stamp - ensure_utc(last) > timedelta(minutes=every * 3):
-            if timer:
-                return PollerHealth(True, "warn", "Replies: check is late",
-                                    f"Replies are checked every {every} min and the last check was "
-                                    f"{'never' if last is None else 'over ' + str(every * 3) + ' min ago'}. Press Check now on the "
-                                    "Replies page; if this stays, the Cloud Scheduler job sales0-scraper0-tick is not running.")
-            return PollerHealth(True, "warn", "Replies: waiting for the worker",
-                                f"Replies are checked{how} every {every} min (Cloud Run has no timer of its own) and the last check "
-                                f"was {'never' if last is None else 'over ' + str(every * 3) + ' min ago'}. Start the laptop worker, "
-                                "or press Check now on the Replies page.")
+            return PollerHealth(True, "warn", "Replies: check is late",
+                                f"Replies are checked {_every(every)} and the last check was "
+                                f"{'never' if last is None else 'over ' + str(every * 3) + ' min ago'}. Press Check now on the "
+                                "Replies page; if this stays, the Cloud Scheduler job sales0-replies-tick is not running.")
     if every <= 0:
-        return PollerHealth(False, "off", "Replies: off", "Reply polling is off (SALES0_REPLY_POLL_MINUTES=0"
-                            + (", and no SALES0_WORKER_TOKEN for the laptop worker to check them)." if settings.is_hosted else ")."))
+        return PollerHealth(False, "off", "Replies: off", "Nothing checks for replies by itself (SALES0_SCHEDULER_ACCOUNT is not set)."
+                            if settings.is_hosted else "Reply polling is off (SALES0_REPLY_POLL_MINUTES=0).")
     states = list(db.execute(select(ReplyPollState)).scalars())
     names = {m.id: m.name for m in db.execute(select(TeamMember)).scalars()}
     bad = [s for s in states if s.consecutive_failures > 0 or (s.last_error and s.last_ok_at is None)]
@@ -513,13 +501,13 @@ def poller_health(db: Session, settings: Settings | None = None, now: datetime |
         who = ", ".join(sorted(names.get(s.member_id, "?") for s in unready))
         return PollerHealth(True, "warn", f"Replies: needs attention ({who})", "; ".join(f"{names.get(s.member_id, '?')}: {s.last_error}" for s in unready)[:300])
     if not oks:
-        return PollerHealth(True, "idle", "Replies: waiting for first check", f"Checks every {every} min{how}.")
+        return PollerHealth(True, "idle", "Replies: waiting for first check", f"Checks {_every(every)}.")
     from sales0.web.templating import ago
 
-    return PollerHealth(True, "ok", f"Replies: checked {ago(max(oks))}", f"Checks every {every} min{how}.")
+    return PollerHealth(True, "ok", f"Replies: checked {ago(max(oks))}", f"Checks {_every(every)}.")
 
 
 __all__ = [
-    "PollResult", "PollerHealth", "ReplyView", "check_from_worker", "ensure_default_subscribers", "ingest_thread", "list_replies",
-    "on_reply_received", "poll_all", "poll_member", "poller_health", "set_handled", "via_timer",
+    "PollResult", "PollerHealth", "ReplyView", "check_scheduled", "ensure_default_subscribers", "ingest_thread", "list_replies",
+    "on_reply_received", "poll_all", "poll_member", "poller_health", "scheduled", "set_handled",
 ]  # fmt: skip

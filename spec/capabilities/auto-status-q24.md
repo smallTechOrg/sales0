@@ -32,13 +32,15 @@ the new status with what it means (shown while choosing), Why (optional; the clo
 meeting time for Meeting scheduled. Each card also has a Move... button (same popup, no drag needed).
 
 ## Replies on Cloud Run
-Hosted mode has no timer, so the laptop worker asks `POST /api/worker/replies/check` every
-`SALES0_WORKER_REPLY_CHECK_MINUTES` (default 60); the hosted app throttles to the same interval.
-With `SALES0_SCRAPER0_TICK_TOKEN` set, the every-minute scheduler call `POST /api/scraper0/tick` asks for the same check
-(15 s budget, skipped in a minute LinkedIn used, longest-unchecked member first), so no laptop has to be on.
+Hosted mode has no timer of its own. The Cloud Scheduler job `sales0-replies-tick` calls `POST /api/replies/tick` every
+hour (SMA-271). Google signs the call as the service account `SALES0_SCHEDULER_ACCOUNT`; the app accepts only that account,
+with a token made for that address, so there is no shared secret. The app checks at most once per
+`SALES0_REPLY_TICK_MINUTES` (default 60; a call after 80% of it counts as due, because the last check ended a little after it
+started), spends at most 90 s, and takes the longest-unchecked member first. Health warns when the last check is more than
+three intervals old. **Check now** on Replies works at any time.
 
 ## Health (`/status`, was `/health`) and Analytics (`/metrics/analytics`)
-* Health: replies (per member Gmail state), laptop worker, LinkedIn session, AI key and spend, runs, sheet sync,
+* Health: replies (per member Gmail state), LinkedIn runner, LinkedIn session, AI key and spend, runs, sheet sync,
   automatic status, database schema - each with what to do.
 * Analytics: funnel (in pipeline -> contacted -> lead -> client), time in stage (median / average days), close
   reasons by month and by offering, outreach activity per week and per member, and an AI read of what worked / what

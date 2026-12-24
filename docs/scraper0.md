@@ -1,8 +1,8 @@
 # Reading LinkedIn through scraper0 (SMA-187 Phase 4)
 
-sales0 has two ways to read LinkedIn for an account: its own browser (the default; the in-process Chrome locally, the
-laptop `sales0 worker` when hosted) and **scraper0**, which sends each read to the person's own paired scraper0 runner.
-The choice is per account, in **Setup → LinkedIn accounts → Reads through**. Only three read actions are ever sent:
+sales0 has two ways to read LinkedIn for an account: **scraper0**, which sends each read to the person's own paired
+scraper0 runner, and, in local mode only, its own browser (the default there). The hosted app has no browser: every account
+reads through scraper0. The choice is per account, in **Setup → LinkedIn accounts**. Only three read actions are ever sent:
 `search_posts` (keyword discovery, one call per pass), `recent_activity` (prospect watch, one call per profile) and
 `company_page_text` (the company page for research). sales0 never posts, connects or messages through scraper0.
 
@@ -12,7 +12,8 @@ Design: `spec/architecture.md` → "## scraper0 backend (SMA-187 Phase 4)"; beha
 
 ## 1. Configure sales0
 
-All settings are optional; without the first two, scraper0 is off and every account reads with the browser.
+All settings are optional; without the first two, scraper0 is off: local accounts read with the browser, and the hosted app
+cannot read LinkedIn.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -133,15 +134,14 @@ or cookie session is used again on the next run. A run already running finishes 
   # {"ok": true, "data": {"steps": 3, "claimed": 0, "runs": [42], "tasks": [], "elapsed_ms": 9123}}
   ```
 
-  The route is 404 while the token is unset (and always in local mode); a wrong token is 401. Configuring a scheduler
-  to call it is infra work, out of scope here.
+  The route is 404 while the token is unset (and always in local mode); a wrong token is 401. In
+  production the Cloud Scheduler job `sales0-scraper0-tick` (infra repo) calls it every minute.
 - A run with no step for `SALES0_SCRAPER0_STALE_S` (30 min) is ended "Nobody kept the scraper0 run going …" with no
   cool-down; the next run continues with the keywords it had not reached.
 - **Stop** on a driver-owned run cancels its in-flight scraper0 job once (the only `POST /v1/jobs/{id}/cancel` sales0
   ever sends); the posts read so far are kept.
-- The laptop worker never claims a run, watch run or company-page task of a scraper0 account. Prospect watch works
-  hosted for a scraper0 account (it stays refused for a browser account).
-- The header status light still describes the laptop worker.
+- Prospect watch works hosted. An account that is not on scraper0 cannot start a run there; the message says what to set.
+- The header light shows the runner of the default account's person: online, offline, signed out, not paired.
 
 ## 8. Troubleshooting (what each scraper0 answer does in sales0)
 

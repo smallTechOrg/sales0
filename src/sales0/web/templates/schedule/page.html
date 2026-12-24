@@ -4,7 +4,7 @@
   <div class="page__header">
     <div>
       <h1>Schedule</h1>
-      {% if hosted %}<p>Nothing on this hosted app runs on a timer (Cloud Run only has CPU while a request is open). Press <strong>Run now</strong> for the job you want; the page waits while it works.</p>
+      {% if hosted %}<p>These jobs don't run on a timer on this hosted app; only LinkedIn runs in progress and the hourly check for replies do. Press <strong>Run now</strong> for the job you want; the page waits while it works.</p>
       {% else %}<p>Background jobs that run inside this app. Times are {{ timezone }}. Jobs only run while sales0 is running; a missed run is never repeated in a burst (see each job's note).</p>{% endif %}
     </div>
   </div>

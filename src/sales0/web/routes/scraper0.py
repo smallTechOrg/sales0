@@ -1,12 +1,12 @@
 """scraper0 backend (SMA-187 Phase 4): the Setup row's two admin actions, the Runs page step poller and the bearer tick.
 
-- ``POST /setup/linkedin/accounts/{id}/reads`` (admin): read backend browser | scraper0 + the scraper0 email.
+- ``POST /setup/linkedin/accounts/{id}/reads`` (admin): read backend browser (local only) | scraper0 + the scraper0 email.
 - ``POST /setup/linkedin/accounts/{id}/scraper0-check`` (admin): one ``GET /v1/runners`` -> one status line; 409 for a
   disabled account or one that does not read through scraper0 (``scraper0_status.check``).
 - ``POST /scraper0/advance`` (editors and admins; a viewer session is refused read-only by ``web/auth.py`` and the Runs
   panel omits the poller for it; hosted only): one bounded batch of driver steps, 204.
 - ``POST /api/scraper0/tick`` (``Authorization: Bearer $SALES0_SCRAPER0_TICK_TOKEN``; hosted only): the same, JSON,
-  for an external scheduler, then the reply check when it is due. 404 when the token is unset or in local mode.
+  for an external scheduler. 404 when the token is unset or in local mode.
 
 The scraper0 API key is never rendered, returned or logged here.
 """
@@ -97,33 +97,13 @@ def require_tick_token(request: Request) -> None:
         raise DomainError("unauthorized", "Invalid or missing scraper0 tick token.", 401)
 
 
-REPLY_CHECK_BUDGET_S = 15.0  # the scheduler waits 60 s for the whole tick; one AI call may still be running at the end
-TICK_WORK_S = 35.0
-
-
-def _check_replies(used_s: float) -> bool:
-    """The tick is the hosted app's only timer, so it also asks for the reply check (every
-    ``SALES0_WORKER_REPLY_CHECK_MINUTES``; the service throttles). Never fails the tick: LinkedIn runs depend on it."""
-    from sales0.services import replies
-
-    if not replies.via_timer() or used_s > TICK_WORK_S - REPLY_CHECK_BUDGET_S:
-        return False  # this minute went to LinkedIn: the next tick asks again
-    try:
-        return bool(replies.check_from_worker(budget_s=REPLY_CHECK_BUDGET_S)["ran"])
-    except Exception as exc:  # noqa: BLE001
-        log.exception("tick_reply_check_failed", error_type=type(exc).__name__)
-        return False
-
-
 @router.post("/api/scraper0/tick", dependencies=[Depends(require_tick_token)])
 def tick(db: Session = Depends(get_db)) -> JSONResponse:
     report = _advance(db)
     runs = sorted({s.run_id for s in report.steps if s.run_id is not None})
     tasks = sorted({s.task_id for s in report.steps if s.task_id is not None})
-    replies_checked = _check_replies(report.elapsed_ms / 1000)
     response = ok(
         {
-            "replies_checked": replies_checked,
             "steps": len(report.steps),
             "claimed": sum(1 for s in report.steps if s.did == "claimed"),
             "runs": runs,

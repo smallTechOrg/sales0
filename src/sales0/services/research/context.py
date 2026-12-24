@@ -216,7 +216,7 @@ def build(db: Session, prospect_id: int, *, detail: str = "research", linkedin_t
                              + f" ({t.actor})")
     if linkedin_text:
         lines.append("")
-        lines.append("LinkedIn company page text (fetched by our laptop worker; their words, quoted):")
+        lines.append("LinkedIn company page text (fetched earlier; their words, quoted):")
         lines.append(_block(linkedin_text, 3000))
     text = "\n".join(lines).strip()
     return _block(text, 20_000 if full else 7_000)

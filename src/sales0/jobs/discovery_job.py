@@ -311,7 +311,7 @@ class _Run:
         keywords_service.record_yield(self.db, keyword_id, row.posts_seen, row.posts_relevant)
         self.db.commit()
 
-    # ------------------------------------------------------------------ ingest / finish (shared with the worker API)
+    # ------------------------------------------------------------------ ingest / finish (shared with services.hosted_runs)
     def begin_keyword(self) -> None:
         """Per-keyword scratch state (permalink attempts, the cards' link kinds)."""
         self.link_attempts = 0
@@ -834,8 +834,8 @@ def finalise_run(
     cap_kind: str = "post",
     open_skip: str | None = None,
 ) -> None:
-    """Close a run: status, message, skipped keywords, account state. Shared with the hosted worker API
-    (``services.worker_service.complete``), which reports the same outcomes the local job observes itself.
+    """Close a run: status, message, skipped keywords, account state. Shared with hosted runs
+    (``services.hosted_runs.complete``), which reports the same outcomes the local job observes itself.
 
     ``open_skip`` (scraper0 ``BackendUnavailable``): the keywords are skipped "Not searched — <open_skip>" and the
     step names it, instead of the browser's "LinkedIn could not be opened"."""
@@ -916,10 +916,10 @@ def finalise_run(
 def end_admin_stop(db: Session, run: ScrapeRun, rows: list[ScrapeRunKeyword]) -> None:
     """End a run as an admin Stop (scraper0 ``cancelled``): ``aborted`` "Stopped by an admin.", no abort reason,
     so no cool-down; unfinished rows are skipped. The same ending the hosted Stop uses
-    (``worker_service.end_run_plain``). Commits."""
-    from sales0.services import worker_service  # it imports this module
+    (``hosted_runs.end_run_plain``). Commits."""
+    from sales0.services import hosted_runs  # it imports this module
 
-    worker_service.end_run_plain(db, run, rows, "aborted", ADMIN_STOP_MESSAGE)
+    hosted_runs.end_run_plain(db, run, rows, "aborted", ADMIN_STOP_MESSAGE)
 
 
 def _reads_through_scraper0(db: Session, account_id: int | None) -> bool:

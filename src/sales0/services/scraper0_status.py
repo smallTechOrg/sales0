@@ -123,10 +123,10 @@ _light_cache: dict[str, tuple[float, Scraper0Status]] = {}
 
 
 def runner_light(db: Session, *, fetch: bool) -> dict[str, Any] | None:
-    """The header light when the default account reads through scraper0: its person's runner, not the laptop worker.
-    None when the default account does not. ``fetch=False`` (every page): never calls scraper0; without a recent
-    answer it says "checking" and the light asks for itself (``load``). ``fetch=True`` (the light's own request): at
-    most one ``GET /v1/runners`` per ``LIGHT_TTL_S``. Stores nothing (Check scraper0 does)."""
+    """The header light when the default account reads through scraper0: its person's runner. None when it does not.
+    ``fetch=False`` (every page): never calls scraper0; without a recent answer it says "checking" and the light asks for
+    itself (``load``). ``fetch=True`` (the light's own request, Health): at most one ``GET /v1/runners`` per
+    ``LIGHT_TTL_S``. Stores nothing (Check scraper0 does)."""
     try:
         if linkedin_accounts.read_backend_of(db, None) != "scraper0":
             return None

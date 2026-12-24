@@ -30,7 +30,7 @@ Migration `q23_engage_5c1d8e33`: `company_offerings`, `reminders`, `follow_up_no
   LinkedIn URL / email / phone only when it appears verbatim in the input (no guessed email patterns). They are saved
   as the company's contacts (found-or-created, empty fields filled, linked to the prospect; origin `import`, actor
   "AI research") and shown on the Research card.
-- Not done: opening each person's LinkedIn profile through the laptop worker (contact info there is only visible to
+- Not done: opening each person's LinkedIn profile through LinkedIn (contact info there is only visible to
   connections and would add page loads on the team's account).
 
 ## Drafting instructions

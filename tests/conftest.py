@@ -17,7 +17,7 @@
   FAILS without one); ``llm`` integration tests replay cassettes (no key, no network) and the e2e journeys use a
   fake-LLM oracle except the real-model ones, which skip themselves when no key is configured.
   ``SALES0_LLM_BASE_URL`` is cleared, so every test sees the default (router0).
-* ``_CLEARED_ENV`` (incl. ``SALES0_WORKER_TOKEN`` and every ``SALES0_SCRAPER0_*``) is removed from the process env AND
+* ``_CLEARED_ENV`` (incl. ``SALES0_DATA_TOKEN`` and every ``SALES0_SCRAPER0_*``) is removed from the process env AND
   from the ``.env`` the settings read (a per-session filtered copy), so a developer's ``.env`` cannot leak into a test.
 * ``db_url`` returns a fresh SQLite file migrated to head with Alembic.
 * ``SALES0_TEST_POSTGRES_URL`` (e.g. ``postgresql+psycopg://postgres@127.0.0.1:55432/postgres``) runs the same suites on
@@ -98,9 +98,9 @@ TEST_ENV = {
 _CLEARED_ENV = ("SALES0_LOG_FILE", "SALES0_HOST", "SALES0_MCP_TOKEN", "SALES0_ZER0_ISSUER",
                 "SALES0_ZER0_CLIENT_ID", "SALES0_ZER0_CLIENT_SECRET", "SALES0_ZER0_TENANT",
                 "SALES0_LLM_BASE_URL",
-                # SMA-187: the laptop worker's token / server and every scraper0 setting. A developer's real worker or
-                # scraper0 config must never reach a test (the worker API would exist, hosted scraper0 would be on).
-                "SALES0_WORKER_TOKEN", "SALES0_WORKER_SERVER_URL",
+                # The data copy token / server, the scheduler and every scraper0 setting: a developer's real config must
+                # never reach a test (the data API would exist, hosted scraper0 would be on).
+                "SALES0_DATA_TOKEN", "SALES0_DATA_SERVER_URL", "SALES0_SCHEDULER_ACCOUNT",
                 *sorted(f"SALES0_{name.upper()}" for name in Settings.model_fields if name.startswith("scraper0_")))
 
 # ----------------------------------------------------------------------- port isolation
@@ -329,7 +329,7 @@ _filtered_env_path: Path | None = None
 
 def _filter_env_text(text: str, cleared: tuple[str, ...] = _CLEARED_ENV) -> str:
     """``text`` (a ``.env``) without the lines setting a ``cleared`` key. Keys compare case-insensitively, as
-    pydantic-settings reads them (``sales0_worker_token=`` would still set ``SALES0_WORKER_TOKEN``)."""
+    pydantic-settings reads them (``sales0_data_token=`` would still set ``SALES0_DATA_TOKEN``)."""
     drop = {key.upper() for key in cleared}
     kept = [
         line for line in text.splitlines()

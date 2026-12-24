@@ -242,10 +242,7 @@ def scraper0_run_as(db: Session, account_id: int | None) -> str | None:
     return _effective_run_as(row, _owner_emails(db, [row]))
 
 
-def any_reads_with_browser(db: Session) -> bool:
-    """Whether an enabled account reads with sales0's own browser (hosted: on the laptop worker), or none exists yet."""
-    rows = [r for r in db.scalars(select(LinkedInAccount)) if not r.disabled]
-    return not rows or any(r.read_backend != "scraper0" for r in rows)
+SCRAPER0_REQUIRED = "LinkedIn is read through the scraper0 runner app: choose it for this account in Setup -> LinkedIn accounts."
 
 
 def set_read_backend(
@@ -271,7 +268,8 @@ def set_read_backend(
     ``session_state`` / ``profile_dirname``: switching back to ``browser`` uses them again. Never calls scraper0.
 
     Raises ``DomainError``: ``not_found`` (404, no such account), ``read_backend_invalid`` (400),
-    ``field_invalid`` (400, a malformed email), ``scraper0_not_configured`` (409, scraper0 chosen without
+    ``field_invalid`` (400, a malformed email), ``hosted_mode`` (409, browser chosen on the hosted app, which has none),
+    ``scraper0_not_configured`` (409, scraper0 chosen without
     ``SALES0_SCRAPER0_BASE_URL`` + ``SALES0_SCRAPER0_API_KEY``), ``scraper0_email_missing`` (409, scraper0 chosen
     with no email and no owner email). Nothing is written when it raises.
     """
@@ -280,6 +278,8 @@ def set_read_backend(
         raise DomainError("read_backend_invalid", "Reads through must be 'browser' or 'scraper0'.", 400)
     settings = settings or get_settings()
     row = get_account(db, account_id)
+    if choice == "browser" and settings.is_hosted:
+        raise DomainError("hosted_mode", SCRAPER0_REQUIRED, 409)
     clean = _clean_run_as(run_as)
     if choice == "scraper0":
         if not settings.scraper0_configured:
@@ -325,11 +325,6 @@ def note_scraper0_cooldown(
         row.scraper0_cooldown_until = until
         row.scraper0_cooldown_kind = clip(kind, 20)
     db.flush()
-
-
-def scraper0_account_ids(db: Session) -> set[int]:
-    """Accounts that read through scraper0 (the laptop worker's claim filter)."""
-    return set(db.scalars(select(LinkedInAccount.id).where(LinkedInAccount.read_backend == "scraper0")).all())
 
 
 # ---------------------------------------------------------------------- add / rename / disable
@@ -677,6 +672,7 @@ def paste_cookie(
 
 
 __all__ = [
+    "SCRAPER0_REQUIRED",
     "COOKIE_INVALID",
     "DEFAULT_LABEL",
     "LinkedInAccountView",
@@ -709,7 +705,6 @@ __all__ = [
     "rename_account",
     "resolve_account",
     "save_session_state",
-    "scraper0_account_ids",
     "scraper0_run_as",
     "set_owner",
     "set_pins",

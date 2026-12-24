@@ -1,4 +1,4 @@
-"""Pure pieces of ``sales0 pull-data`` / ``/api/worker/export/*``: JSON encoding, cursors, the skip list, the head check."""
+"""Pure pieces of ``sales0 pull-data`` / ``/api/data/export/*``: JSON encoding, cursors, the skip list, the head check."""
 
 from __future__ import annotations
 
@@ -15,11 +15,11 @@ from sales0.db.migrate_check import head_revision
 from sales0.errors import DomainError
 from sales0.services import data_export as ex
 from sales0.services import data_import as plan
-from sales0.worker import pull_data as pd
+from sales0.datacopy import pull_data as pd
 
 NEVER = {
     "team_members", "member_sessions", "linkedin_accounts", "linkedin_session",
-    "workers", "app_meta", "sheet_sources", "sheet_sync_state",
+    "app_meta", "sheet_sources", "sheet_sync_state",
 }
 
 

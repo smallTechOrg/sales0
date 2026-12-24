@@ -21,8 +21,8 @@ from sales0.clock import ensure_utc, utcnow
 from sales0.db.engine import get_sessionmaker, session_scope
 from sales0.db.models import ScrapeRun, ScrapeRunKeyword, Scraper0RunState, SeenPost, WorkerTask
 from sales0.scraper.scraper0_client import Scraper0Client
-from sales0.services import linkedin_accounts, scraper0_driver, worker_service
-from tests.integration.worker.test_scraper0_driver_discovery import (  # noqa: F401
+from sales0.services import linkedin_accounts, scraper0_driver, hosted_runs
+from tests.integration.hosted.test_scraper0_driver_discovery import (  # noqa: F401
     Rig,
     counters,
     fake_scraper0,
@@ -78,7 +78,7 @@ def test_every_scraper0_call_carries_the_step_deadline_on_the_drivers_clock_incl
     f = rig.fake
     f.on_cancel(job, f.cancelled(partial=f.feed(posts=[f.post(7)])))
     with session_scope() as db:
-        worker_service.cancel_run(db, run_id)
+        hosted_runs.cancel_run(db, run_id)
     assert rig.drive(run_id) == "aborted"
     assert {c[0] for c in calls} == {"find_runner", "submit", "job", "cancel"}
     for name, deadline, same_clock, at in calls:
@@ -280,7 +280,7 @@ def test_a_run_claim_waits_while_a_company_page_task_of_the_same_account_is_in_f
     assert rig.fake.requests == []  # not even the runner pre-flight
     # the claim itself refuses too (the conditional UPDATE), for a caller that skipped the check
     with session_scope() as db:
-        assert worker_service.claim_run(db, run_id, worker_name="scraper0", now=rig.now) is None
+        assert hosted_runs.claim_run(db, run_id, worker_name="scraper0", now=rig.now) is None
     assert run_status(run_id) == "queued"
     _end_task(task_id)
     assert [s.did for s in rig.advance().steps][0] == "claimed"
@@ -328,8 +328,8 @@ def test_a_run_claim_waits_while_a_company_page_submit_holds_the_accounts_slot(
     assert run_status(run_id) == "queued"
     assert rig.fake.requests == []
     with session_scope() as db:  # the conditional UPDATE refuses it too (same clause, claim_run's ``now``)
-        assert worker_service.scraper0_task_in_flight(db, account, rig.now)
-        assert worker_service.claim_run(db, run_id, worker_name="scraper0", now=rig.now) is None
+        assert hosted_runs.scraper0_task_in_flight(db, account, rig.now)
+        assert hosted_runs.claim_run(db, run_id, worker_name="scraper0", now=rig.now) is None
     assert run_status(run_id) == "queued"
 
 
@@ -345,7 +345,7 @@ def test_a_run_claim_goes_ahead_once_the_slot_holders_lease_has_ended(rig: Rig, 
     rig.fake.queue_job("search_posts", rig.fake.running())
     rig.now += timedelta(seconds=31)  # its lease is over: the slot is free
     with session_scope() as db:
-        assert not worker_service.scraper0_task_in_flight(db, account, rig.now)
+        assert not hosted_runs.scraper0_task_in_flight(db, account, rig.now)
     assert [s.did for s in rig.advance().steps][0] == "claimed"
     assert run_status(run_id) == "running"
 
@@ -439,7 +439,7 @@ def test_a_batch_leaves_the_saved_state_only_with_its_acknowledgement(rig: Rig, 
     f.queue_job("search_posts", f.succeeded(f.feed(posts=[f.post(n) for n in range(1, 6)])))
     run_id = queue_run()
     seen: list[tuple[int, int]] = []
-    original = worker_service.upload_posts
+    original = hosted_runs.upload_posts
 
     def watch(db, run, row, req, **kw):  # noqa: ANN001, ANN003, ANN202
         before = len(state(run).pending or [])
@@ -450,7 +450,7 @@ def test_a_batch_leaves_the_saved_state_only_with_its_acknowledgement(rig: Rig, 
             seen.append((before - len(st.pending or []), seq))
         return ack
 
-    monkeypatch.setattr(worker_service, "upload_posts", watch)
+    monkeypatch.setattr(hosted_runs, "upload_posts", watch)
     assert rig.drive(run_id) == "succeeded"
     # 5 posts in batches of 2: each commit drops exactly the applied batch together with its seq; then the final
     assert seen == [(2, 1), (2, 2), (1, 3), (0, 4)]

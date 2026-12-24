@@ -1,12 +1,9 @@
-"""Pure helpers: the account-summary text form, the company-page URL guard and text cleaner, the research prompt."""
+"""Pure helpers: the account-summary text form, the research prompt."""
 
 from __future__ import annotations
 
-import pytest
-
 from sales0.agent.research.loop import SPLIT_MARKER, render_user, user_content
 from sales0.agent.summary import AccountSummary, render_text
-from sales0.scraper.company_page import clean_text, company_page_url
 
 
 def test_render_text_has_every_section_and_lists() -> None:
@@ -21,17 +18,6 @@ def test_render_text_has_every_section_and_lists() -> None:
 def test_summary_lists_are_cleaned_and_capped() -> None:
     s = AccountSummary(who_they_are="x", characteristics="Partner", open_follow_ups=[" a ", "", *["b"] * 20])
     assert s.characteristics == ["Partner"] and s.open_follow_ups[0] == "a" and len(s.open_follow_ups) == 5
-
-
-@pytest.mark.parametrize("slug", ["in/asha", "company/", "company/a/b", "company/a b", "https://evil.test/", "company/../x"])
-def test_company_page_url_refuses_anything_but_a_company_slug(slug: str) -> None:
-    with pytest.raises(ValueError):
-        company_page_url("https://www.linkedin.com", slug)
-
-
-def test_company_page_url_and_text_cleaning() -> None:
-    assert company_page_url("https://www.linkedin.com", "company/acme-ltd") == "https://www.linkedin.com/company/acme-ltd/"
-    assert clean_text("  A  \n\nA\n B   c \n" + "x" * 50, limit=20) == "A\nB c\n" + "x" * 14
 
 
 def test_research_prompt_quotes_extras_and_records_and_splits_a_cacheable_head() -> None:

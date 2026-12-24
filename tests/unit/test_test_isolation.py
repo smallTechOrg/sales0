@@ -173,14 +173,14 @@ def test_dotenv_filter_drops_cleared_keys_case_insensitively() -> None:
     from tests.conftest import _filter_env_text
 
     text = "\n".join([
-        "SALES0_WORKER_TOKEN=a",
-        "sales0_worker_token=b",
+        "SALES0_DATA_TOKEN=a",
+        "sales0_data_token=b",
         "export Sales0_Scraper0_Api_Key=c",
         "  sales0_scraper0_base_url = d",
         "SALES0_KEEP_ME=e",
         "# comment",
     ])
-    out = _filter_env_text(text, ("SALES0_WORKER_TOKEN", "SALES0_SCRAPER0_API_KEY", "SALES0_SCRAPER0_BASE_URL"))
+    out = _filter_env_text(text, ("SALES0_DATA_TOKEN", "SALES0_SCRAPER0_API_KEY", "SALES0_SCRAPER0_BASE_URL"))
     assert out == "SALES0_KEEP_ME=e\n# comment\n"
 
 
@@ -190,7 +190,7 @@ def test_filtered_dotenv_copy_is_owner_only(
     import tests.conftest as harness
 
     fake_env = tmp_path / ".env"
-    fake_env.write_text("sales0_worker_token=x\nSALES0_KEEP_ME=y\n", encoding="utf-8")
+    fake_env.write_text("sales0_data_token=x\nSALES0_KEEP_ME=y\n", encoding="utf-8")
     monkeypatch.setattr(harness, "ENV_FILE", fake_env)
     monkeypatch.setattr(harness, "_filtered_env_path", None)
     copy = harness._filtered_env_file(tmp_path_factory)

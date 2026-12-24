@@ -1,11 +1,11 @@
-"""Per-prospect research, account summary and notes; the laptop worker's one-page tasks (migration q15).
+"""Per-prospect research, account summary and notes; one-page LinkedIn tasks (migration q15).
 
 * ``prospect_docs``  - versioned AI documents of a prospect. ``doc_type`` research (a company brief, JSON in
   ``data_json``) or summary (the account summary, text in ``body``). Every AI run AND every human edit is a new row
   (``version`` 1, 2, ... per prospect + doc type); the highest version is the current one. ``origin`` ai | human.
 * ``prospect_notes`` - the team's own dated, authored notes on a prospect (add / edit / delete own).
-* ``worker_tasks``   - a lightweight job for the laptop worker: ``company_page`` = visit ONE LinkedIn company page
-  and upload its visible text. Claimed through ``/api/worker/claim`` by workers that advertise the capability.
+* ``worker_tasks``   - a lightweight job: ``company_page`` = read ONE LinkedIn company page's visible text through scraper0
+  (``services.research.linkedin_page``). Older rows (``read_backend`` NULL / browser) were read by the retired laptop worker.
 """
 
 from __future__ import annotations
@@ -100,7 +100,7 @@ class WorkerTask(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=now_utc)
     claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    # q44 (SMA-187 Phase 4): NULL / browser = a laptop-worker task; scraper0 = driven through scraper0 (set at
+    # q44 (SMA-187 Phase 4): NULL / browser = read by the retired laptop worker; scraper0 = driven through scraper0 (set at
     # queue time), its scraper0 job, and the throttle + lease of its next scraper0 request.
     read_backend: Mapped[str | None] = mapped_column(String(10))
     scraper0_job_id: Mapped[str | None] = mapped_column(String(64))

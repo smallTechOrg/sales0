@@ -7,7 +7,7 @@ request plus at most one triage batch), keeps everything it learnt in ``scraper0
 so any instance or request (the Runs page poller, ``POST /api/scraper0/tick``) can continue the run.
 
 Dedupe, triage, caps, cool-downs and the run outcome are NOT re-implemented here: posts go through the laptop
-worker's own server path (``worker_service.upload_posts`` / ``upload_links`` / ``complete``, i.e.
+worker's own server path (``hosted_runs.upload_posts`` / ``upload_links`` / ``complete``, i.e.
 ``discovery_job._Run``), watch runs through ``watch_job._WatchRun`` and ``watch_job.finalise_watch``, so a hosted
 scraper0 run stores exactly what a local or laptop run over the same posts stores.
 
@@ -16,7 +16,7 @@ Phases (``scraper0_run_state.phase``): ``preflight`` -> ``submit`` -> ``poll`` -
 current profile (``profile_id``, ``profile_url``, ``slug``) and ``pending`` the scraper0 output still to ingest.
 
 The only ``POST /v1/jobs/{id}/cancel`` sales0 ever sends is here, once, for the state row's own job, after an admin
-pressed Stop (``worker_service.cancel_run`` sets ``cancel_requested``).
+pressed Stop (``hosted_runs.cancel_run`` sets ``cancel_requested``).
 """
 
 from __future__ import annotations
@@ -47,15 +47,14 @@ from sales0.scraper.scraper0_backend import BUSY_WAIT_S, INTERVAL_RETRIES, WALL_
 from sales0.scraper.scraper0_client import Scraper0Client, Scraper0Error
 from sales0.scraper.urls import base_url
 from sales0.scraper.variants import SearchPass, plan_passes
-from sales0.services import linkedin_accounts, read_backend
+from sales0.services import hosted_runs, linkedin_accounts, read_backend
+from sales0.services import run_reports as p
 from sales0.services import runs as runs_service
-from sales0.services import worker_service
 from sales0.services._common import clip
-from sales0.worker import protocol as p
 
 log = get_logger("sales0.scraper0_driver")
 
-WORKER_NAME = worker_service.SCRAPER0_WORKER_NAME  # scrape_runs.worker_name of a driver-owned run
+WORKER_NAME = hosted_runs.SCRAPER0_WORKER_NAME  # scrape_runs.worker_name of a driver-owned run
 LEASE_SLACK_S = 10.0  # a step's lease = its budget + this (so the lease always outlives the step budget)
 MIN_CALL_S = 3.0  # a unit that needs a scraper0 request starts it only with at least this much of the step left
 LOST_TEXT = "scraper0 runner stopped answering mid-call — retry later"
@@ -134,7 +133,7 @@ def advance_due(
 ) -> AdvanceReport:
     """Advance whatever scraper0 work is due, for at most ``budget_s`` (default ``SALES0_SCRAPER0_STEP_BUDGET_S``).
 
-    1. ``worker_service.reap_stale``; 2. claim the oldest queued run of a scraper0 account when no run is running;
+    1. ``hosted_runs.reap_stale``; 2. claim the oldest queued run when no run is running;
     3. advance the active driver-owned run, one unit per step, while a unit is due now and less than half the budget
     is used; 4. advance every pending scraper0 company-page task. Hosted only (local mode: an empty report). Never
     raises: an exception ends that step, is logged, and the lease is released.
@@ -153,7 +152,7 @@ def advance_due(
     shared = _ClientHolder(settings, client, clock)
     try:
         try:
-            worker_service.reap_stale(db, now)
+            hosted_runs.reap_stale(db, now)
         except Exception as exc:  # noqa: BLE001 - one failed sweep must not stop the steps
             db.rollback()
             log.exception("scraper0_reap_failed", error_type=type(exc).__name__)
@@ -277,36 +276,30 @@ def _active_run_id(db: Session) -> int | None:
     )
 
 
-def _next_driver_run(db: Session) -> ScrapeRun | None:
-    """The oldest queued run whose resolved account reads through scraper0 (the laptop claim's complement)."""
-    ids = linkedin_accounts.scraper0_account_ids(db)
-    if not ids:
-        return None
-    clause = ScrapeRun.linkedin_account_id.in_(sorted(ids))
-    if linkedin_accounts.default_account_id(db) in ids:
-        clause = or_(clause, ScrapeRun.linkedin_account_id.is_(None))
-    return db.scalar(select(ScrapeRun).where(ScrapeRun.status == "queued", clause).order_by(ScrapeRun.id).limit(1))
+def _next_run(db: Session) -> ScrapeRun | None:
+    """The oldest queued run. One whose account does not read through scraper0 is refused (ended) by the claim."""
+    return db.scalar(select(ScrapeRun).where(ScrapeRun.status == "queued").order_by(ScrapeRun.id).limit(1))
 
 
 def _claim_next(db: Session, now: datetime | None) -> StepResult | None:
     try:
         if db.scalar(select(ScrapeRun.id).where(ScrapeRun.status == "running").limit(1)) is not None:
-            return None  # one run at a time (a laptop run, or a run another instance just claimed)
-        queued = _next_driver_run(db)
+            return None  # one run at a time (another instance just claimed one)
+        queued = _next_run(db)
         if queued is None:
             return None
         run_id = queued.id
         account_id = queued.linkedin_account_id or linkedin_accounts.default_account_id(db)
-        if account_id is not None and worker_service.scraper0_task_in_flight(db, int(account_id), now or utcnow()):
+        if account_id is not None and hosted_runs.scraper0_task_in_flight(db, int(account_id), now or utcnow()):
             # one scraper0 call per LinkedIn account: the company-page job in flight ends first
             log.info("scraper0_claim_waits_for_task", run_id=run_id, linkedin_account_id=account_id)
             return StepResult(run_id=run_id, task_id=None, did="waiting")
-        run = worker_service.claim_run(db, run_id, worker_name=WORKER_NAME, now=now)
+        run = hosted_runs.claim_run(db, run_id, worker_name=WORKER_NAME, now=now)
         if run is None:
             db.expire_all()
             refused = db.get(ScrapeRun, run_id)
             if refused is not None and refused.status != "queued":
-                return StepResult(run_id=run_id, task_id=None, did="completed")  # refused at claim (cap, cool-down)
+                return StepResult(run_id=run_id, task_id=None, did="completed")  # refused at claim (cap, cool-down, no scraper0)
             return StepResult(run_id=run_id, task_id=None, did="busy")
         if run.status != "running":  # nothing to plan (no keywords / nobody due): already closed
             return StepResult(run_id=run_id, task_id=None, did="completed")
@@ -638,7 +631,7 @@ class _Unit:
         if self._waiting_for_pause():
             return "waiting"
         s = self.settings
-        caps = worker_service.caps_for(self.db, self.run, s)
+        caps = hosted_runs.caps_for(self.db, self.run, s)
         cap = max(0, min(max(1, min(caps.max_posts_per_keyword, caps.posts_left_today)), s.scrape_max_posts_per_keyword))
         plan = plan_passes(
             row.keyword_text,
@@ -987,7 +980,7 @@ class _Unit:
             if ack.stop_kind == "llm":
                 self._set_outcome("finished")  # the server fails the run with the AI message (as for the laptop)
 
-        worker_service.upload_posts(
+        hosted_runs.upload_posts(
             self.db, self.run_id, row_id, p.UploadPostsRequest(seq=row.upload_seq + 1, posts=self._payloads(batch)),
             llm=self.llm, now=self.now, on_applied=applied,
         )
@@ -1012,7 +1005,7 @@ class _Unit:
             if st.link_refs:  # a post with its permalink attached needs no short-link resolution
                 st.link_refs = [r for r in st.link_refs if r not in links] or None
 
-        worker_service.upload_links(
+        hosted_runs.upload_links(
             self.db, self.run_id, row_id, p.UploadLinksRequest(links=links, attempts=0), now=self.now,
             on_applied=applied, count=False,  # the local path stores these with the post and counts nothing
         )
@@ -1049,7 +1042,7 @@ class _Unit:
         def applied(_answer: p.UploadLinksResponse) -> None:
             self.st.link_refs = None  # committed with the attached links
 
-        worker_service.upload_links(
+        hosted_runs.upload_links(
             self.db, self.run_id, row_id,
             p.UploadLinksRequest(links=dict(captured.links), attempts=int(captured.attempts)), now=self.now,
             on_applied=applied,
@@ -1091,7 +1084,7 @@ class _Unit:
             elif ack.stop_kind == "llm":
                 self._set_outcome("finished")
 
-        worker_service.upload_posts(
+        hosted_runs.upload_posts(
             self.db, self.run_id, row_id, p.UploadPostsRequest(seq=row.upload_seq + 1, final=True, result=meta),
             llm=self.llm, now=self.now, on_applied=applied,
         )
@@ -1310,7 +1303,7 @@ class _Unit:
                 cap_kind=outcome.get("cap_kind"), error=outcome.get("error"), row_id=outcome.get("row_id"),
                 page_loads=page_loads,
             )
-            worker_service.complete(self.db, self.run_id, req, llm=self.llm, now=self.now)
+            hosted_runs.complete(self.db, self.run_id, req, llm=self.llm, now=self.now)
         run = self.db.get(ScrapeRun, self.run_id)
         log.info("scraper0_run_completed", run_id=self.run_id, outcome=outcome.get("outcome"),
                  status=getattr(run, "status", None), page_loads=page_loads)
@@ -1324,7 +1317,7 @@ class _Unit:
         rows = self._rows()
         kind = outcome.get("outcome")
         if kind == "cancelled":
-            worker_service.end_run_plain(self.db, run, rows, "aborted", "Stopped by an admin.")
+            hosted_runs.end_run_plain(self.db, run, rows, "aborted", "Stopped by an admin.")
             return
         state = self._watch_state()
         state.fatal_llm = outcome.get("fatal_llm")

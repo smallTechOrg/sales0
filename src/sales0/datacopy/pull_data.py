@@ -1,4 +1,4 @@
-"""``sales0 pull-data``: copy the hosted database into a LOCAL SQLite file through ``/api/worker/export/*``.
+"""``sales0 pull-data``: copy the hosted database into a LOCAL SQLite file through ``/api/data/export/*``.
 
 The reverse of ``push_data`` and read-only against production. The local file is built fresh at the SAME Alembic head as
 the server (a different head is refused), tables are filled parent-first in the importer's order, and nothing sensitive
@@ -29,7 +29,7 @@ from sales0.db.engine import build_engine
 from sales0.db.migrate_check import alembic_config, current_revision, head_revision
 from sales0.errors import DomainError
 from sales0.services import data_import as plan
-from sales0.worker.client import WorkerClient
+from sales0.datacopy.client import DataClient
 
 ADMIN_EMAIL = "admin@local.test"
 ADMIN_ID = 1
@@ -121,7 +121,7 @@ def _sqlite_files(path: Path) -> list[Path]:
 
 
 def pull(
-    client: WorkerClient,
+    client: DataClient,
     out_path: Path,
     *,
     tables: list[str] | None = None,
@@ -212,7 +212,7 @@ def _create_admin(conn: Any) -> None:
     ))  # fmt: skip
 
 
-def _pull_table(client: WorkerClient, conn: Any, table: Table, expected: int, accounts: set[int], out: Callable[[str], None]) -> int:
+def _pull_table(client: DataClient, conn: Any, table: Table, expected: int, accounts: set[int], out: Callable[[str], None]) -> int:
     received = 0
     after: str | None = None
     if expected:

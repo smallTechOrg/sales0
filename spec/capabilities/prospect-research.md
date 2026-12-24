@@ -9,13 +9,13 @@ On the prospect page (`/pipeline/prospects/{id}`), three cards next to the timel
 1. **Research** - button "Research" (re-run: "Re-run research"). One press = one AI run = one new **version** of the
    prospect's research brief. Sources: (1) the company website (bounded ReAct loop, SSRF-guarded `SafeFetcher`), (2) our
    own data (enquiries / post text, author headlines, contacts + titles, sheet row, our notes) passed as quoted records,
-   (3) the LinkedIn company page text fetched earlier by the laptop worker (or by scraper0 when the default LinkedIn account reads through it, `scraper0-backend.md`; the info tip then says "once scraper0 has read it", not "once the laptop worker has fetched it"), (4) Anthropic server-side web search, only when the provider in use is Anthropic: with an OpenAI-compatible provider
+   (3) the LinkedIn company page text read earlier through scraper0 (`scraper0-backend.md`), (4) Anthropic server-side web search, only when the provider in use is Anthropic: with an OpenAI-compatible provider
    (production: router0, set by the deployment) research runs without it, without an error, and the Research card's
    info tip says "No web search" (`#research-no-web-search`).
    Shows the current version (what they do, size, fit, AI-training needs, hooks), its **sources** (chips Website /
    LinkedIn / Web / Our data), who/when, cost, web-search count, an **Edit research** form (saving = a new version marked
    human-edited) and the **history** (every version, who/when, AI vs edited).
-   A line "LinkedIn page: pending / being read / fetched <time> / failed: why / needs the laptop worker".
+   A line "LinkedIn page: pending / being read / fetched <time> / failed: why / needs the scraper0 runner app".
 2. **Account summary** - button "Refresh summary": ONE Haiku call over everything we have (enquiries, contacts +
    headlines, latest research, our notes, emails + replies, follow-ups, timeline, sheet data, LinkedIn page text) that
    writes: who they are, what they want from us, where we stand, characteristics, open follow-ups, next best step.
@@ -104,22 +104,15 @@ approached.
 - **Prompt caching.** The research user turn is split: a stable head (task, records, other sources, offerings) with a
   cache breakpoint, then the per-step tail (pages so far, budget, notes, links) - multi-step runs read the head from
   the cache (measured: 2.3k tokens read on step 2). One-shot runs (no website) send no breakpoint.
-- **LinkedIn company page via the laptop worker.** Research queues at most one `company_page` task per prospect (not
-  when one is pending) when the company has a `linkedin.com/company/<slug>` URL and `SALES0_WORKER_TOKEN` is set.
-  The task is handed only to a worker whose claim lists `capabilities: ["company_page"]`; old workers never see it
-  (the claim answer omits the `task` key for them - their strict parser would reject it) and a new worker falls back to
-  the old claim body when an old hosted app answers 422. The claim gives a SLUG, never a URL: the worker builds
-  `<its LinkedIn base>/company/<slug>/` itself. Hand-out gates (same machinery as runs): no scrape run in progress (the
-  task waits), account not disabled, no safety cool-down, daily page-load cap not reached, and
-  `SALES0_COMPANY_PAGE_MAX_PER_DAY` (10) - otherwise the task is failed with the reason. The worker opens the logged-in
-  profile with a page-load budget of 1, loads ONE page with the search checkpoints (before / after the navigation and
-  after one gentle paced scroll; latched 429 / checkpoint / captcha / logout -> safety stop), reads the visible text
-  (<= 20k chars) and uploads it. A safety stop marks the account `needs_attention` + `last_stop_at` (the usual
-  cool-down then blocks every run and task); not logged in marks it `not_connected`. Its page load counts in
-  `runs.page_loads_today` (the daily counter shared with discovery and the watch). A claimed task silent for
-  `SALES0_COMPANY_PAGE_STALE_S` (600 s) is failed ("worker lost"). The fetched text is used by the NEXT research /
-  summary press. When the default account reads through scraper0 (SMA-187 Phase 4), the task is submitted to the
-  person's scraper0 runner instead (no worker token needed), with the same gates: [scraper0-backend.md](scraper0-backend.md).
+- **LinkedIn company page through scraper0.** Research queues at most one `company_page` task per prospect (not when one is
+  pending) when the company has a `linkedin.com/company/<slug>` URL and the default LinkedIn account reads through scraper0;
+  otherwise the research says what to set up. The task is submitted at once and followed by the prospect page and the tick
+  ([scraper0-backend.md](scraper0-backend.md)). Gates (same machinery as runs): no scrape run in progress (the task waits),
+  account not disabled, no safety cool-down, daily page-load cap not reached, and `SALES0_COMPANY_PAGE_MAX_PER_DAY` (10) -
+  otherwise the task is failed with the reason. A safety stop marks the account `needs_attention` + `last_stop_at` (the
+  usual cool-down then blocks every run and task); not logged in marks it `not_connected`. Its page load counts in
+  `runs.page_loads_today`. A claimed task silent for `SALES0_COMPANY_PAGE_STALE_S` (600 s) is failed, and so is one queued
+  for the retired laptop worker. The text is used by the NEXT research / summary press.
 - **Notes.** Only the author edits / deletes a note (admins included, like outreach messages); a note without an author
   (migrated) may be edited by admins. `prospects.notes` (the old single field) was copied into a first note entry by
   the migration and is now legacy (kept, no longer written; `prospects.update(notes=...)` and the new-prospect form add a
@@ -133,7 +126,7 @@ approached.
 |---|---|---|
 | Company website | `SafeFetcher` GET, <= 5 pages, 200 KB, 60 s total | observation to the agent; brief may be partial |
 | Anthropic (Haiku 5.5) | web step (1 request, <= 3 searches) + research loop (<= 6 steps) / summary (1) | web step failure = research continues without it; fatal auth/model -> 502 toast, error row kept |
-| LinkedIn (laptop worker) | ONE company page, logged-in profile, search safety checks | task failed with reason; safety stop -> account cool-down |
+| scraper0 (`company_page_text`) | ONE company page, read by the person's own runner | task failed with reason; safety stop -> account cool-down |
 
 ## Measured cost (real Haiku, example.com, 2026-10-29)
 Research run with web search: web step 2 searches + ~21k input tokens = $0.0224; research loop 2 steps = $0.0003;
@@ -143,6 +136,6 @@ total **$0.0227** (~2.3 cents; ~90% is the per-search fee). Without web search: 
 - [x] Research from the prospect page stores version N with sources from website / web / our data, and the timeline shows it.
 - [x] Editing research or the summary creates a human-edited version; drafting uses the newest usable version.
 - [x] Notes: add / edit / delete own; others get 403; migrated notes visible; sheet sync cannot clobber them.
-- [x] A capable worker claims the company-page task, uploads the text, page loads are counted; old workers are untouched.
+- [x] The company page is read through scraper0, its text stored and its page loads counted.
 - [x] A safety stop on the company page pauses the account (cool-down) and later tasks are refused.
-- [x] The real reader works against the fixture LinkedIn (headless Chromium), never linkedin.com in tests.
+- [x] Tests never open linkedin.com.

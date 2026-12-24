@@ -38,7 +38,8 @@ ACTOR_DEPS = {acting.get_acting_member, acting.get_acting_member_optional, actin
 # (setup/*, schedule/*, sync/* and run control are admin-only now: require_admin counts as the actor dependency)
 EXEMPT_PREFIX = {
     "/logout": "authentication itself",
-    "/api/worker/": "bearer-token API of the laptop worker (SALES0_WORKER_TOKEN); not a member action",
+    "/api/data/": "bearer-token API of pull-data / push-data (SALES0_DATA_TOKEN); not a member action",
+    "/api/replies/tick": "SMA-271: Cloud Scheduler's hourly reply check (Google-signed token); not a member action",
     "/mcp": "bearer-token read-only MCP endpoint for Zer0 (SALES0_MCP_TOKEN); no writes",
     "/api/scraper0/": "SMA-187: bearer-token tick of an external scheduler (SALES0_SCRAPER0_TICK_TOKEN); not a member action",
     "/scraper0/advance": "SMA-187: the Runs page step poller; advances scraper0 runs a member already started (no decision)",

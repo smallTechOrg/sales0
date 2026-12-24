@@ -654,7 +654,7 @@ this phase). See `capabilities/scraper0-backend.md` and `architecture.md` → `#
 | `linkedin_accounts.scraper0_run_as` | varchar(254) NULL | the person's scraper0 sign-in email, stored lower-cased and trimmed; NULL = use the owner member's `team_members.email`. Validated as `local@domain` (≤ 254). |
 | `linkedin_accounts.scraper0_cooldown_until` | datetime NULL | scraper0's own pause of this person's LinkedIn reads, as last reported (`safety.cooldown_until`, a 429 `cooldown`, or `GET /v1/runners` `pacing.cooldown.until`). `runs.safety_cooldown_until` takes the latest of this (while in the future), the latest aborted run and `last_stop_at`. Kept only ever later (`max(stored, new)`), except that **Check scraper0** showing no pause clears it. |
 | `linkedin_accounts.scraper0_cooldown_kind` | varchar(20) NULL | the reported kind (`rate_limited` \| `captcha` \| `checkpoint` \| `logout` \| `error_streak`), for the message only |
-| `worker_tasks.read_backend` | varchar(10) NULL | NULL / `browser` = a laptop-worker task (today); `scraper0` = driven through scraper0. Set at queue time. |
+| `worker_tasks.read_backend` | varchar(10) NULL | `scraper0` = driven through scraper0 (every new task). NULL / `browser` = an older task read by the retired laptop worker; an open one is ended. |
 | `worker_tasks.scraper0_job_id` | varchar(64) NULL | the scraper0 job of the task (`job_…`) |
 | `worker_tasks.scraper0_next_poll_at` | datetime NULL | throttle + lease of the task's next scraper0 request |
 

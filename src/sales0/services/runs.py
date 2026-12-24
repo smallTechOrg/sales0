@@ -277,7 +277,7 @@ def page_loads_today(db: Session, now: datetime | None = None, account_id: int |
             ScrapeRun.started_at >= start, ScrapeRun.started_at < end, mine
         )
     )
-    # q15: the laptop worker's one-page company-page visits (prospect research) count in the same daily total.
+    # q15: the one-page company-page visits (prospect research) count in the same daily total.
     from sales0.db.models import WorkerTask
 
     account = _account(db, account_id)
@@ -390,9 +390,9 @@ def _check(
     ``watch=True`` (prospect-watch run): same overlap / session / cool-down / post-cap rules, but it
     needs no keywords and does not consume the daily run allowance.
 
-    Hosted mode: there is no local browser, so the LinkedIn connection state and the job runner are not
-    consulted (the laptop worker owns the browser and reports what it finds); the caps and the cool-down still
-    apply, both when a run is queued and again when a worker claims it (``ignore_run_id`` = the queued run itself)."""
+    Hosted mode: there is no local browser, so the account must read through scraper0, and the LinkedIn connection state
+    and the job runner are not consulted (the runner reports what it finds); the caps and the cool-down still apply,
+    both when a run is queued and again when the driver claims it (``ignore_run_id`` = the queued run itself)."""
     settings = get_settings()
     hosted = settings.is_hosted
     account_id = _account(db, account_id)
@@ -401,7 +401,8 @@ def _check(
     session = linkedin_accounts.get_account(db, account_id)
     # SMA-187 Phase 4: the two browser gates (needs_attention, not_connected) are the local browser's state; a
     # scraper0 account's readiness is the pre-flight against its runner (GET /v1/runners) when the run starts.
-    browser_gates = not hosted and linkedin_accounts.read_backend_of(db, account_id) == "browser"
+    browser = linkedin_accounts.read_backend_of(db, account_id) == "browser"
+    browser_gates = browser and not hosted
     busy = None if hosted else get_runner().busy()
     active_q = select(ScrapeRun.id).where(ScrapeRun.status.in_(ACTIVE_STATUSES))
     if ignore_run_id is not None:
@@ -411,6 +412,8 @@ def _check(
         error = DomainError("run_in_progress", "A run is already in progress.", 409)
     elif session.disabled:
         error = DomainError("account_disabled", f"LinkedIn account '{session.label}' is disabled - enable it in Setup.", 409)
+    elif browser and hosted:
+        error = DomainError("scraper0_required", linkedin_accounts.SCRAPER0_REQUIRED, 409)
     elif browser_gates and session.status == "needs_attention":
         detail = (session.last_error or "resolve the LinkedIn warning").rstrip(". ")
         error = DomainError(
@@ -482,16 +485,13 @@ def run_eligibility(db: Session, now: datetime | None = None, account_id: int | 
 
 # ---------------------------------------------------------------------- start / recover
 QUEUED_SCRAPER0 = "Queued — reading through scraper0"
-QUEUED_WORKER = "Queued — waiting for the laptop worker (`sales0 worker`)"
 QUEUED_BROWSER = "Queued — starting the browser"
 
 
-def queued_step(db: Session, account_id: int | None, *, hosted: bool) -> str:
+def queued_step(db: Session, account_id: int | None) -> str:
     """The ``current_step`` of a freshly queued run (hosted scraper0: the step driver claims it; local: the
     JobRunner starts it as today)."""
-    if linkedin_accounts.read_backend_of(db, account_id) == "scraper0":
-        return QUEUED_SCRAPER0
-    return QUEUED_WORKER if hosted else QUEUED_BROWSER
+    return QUEUED_SCRAPER0 if linkedin_accounts.read_backend_of(db, account_id) == "scraper0" else QUEUED_BROWSER
 
 
 def start_run(db: Session, actor_user_id: int | None = None, linkedin_account_id: int | None = None) -> RunView:
@@ -511,7 +511,7 @@ def start_run(db: Session, actor_user_id: int | None = None, linkedin_account_id
         mode=settings.linkedin_mode,
         status="queued",
         started_at=now,
-        current_step=queued_step(db, account_id, hosted=hosted),
+        current_step=queued_step(db, account_id),
         actor_user_id=actor_user_id,
         linkedin_account_id=account_id,
     )
@@ -521,7 +521,7 @@ def start_run(db: Session, actor_user_id: int | None = None, linkedin_account_id
     db.commit()
     run_id = run.id
     if hosted:
-        return run_view(run)  # a laptop worker claims it (services.worker_service.claim); nothing runs in this process
+        return run_view(run)  # the scraper0 step driver claims it (services.scraper0_driver); nothing runs in this process
     try:
         get_runner().submit("run", lambda: discovery_job.execute(run_id))
     except DomainError:
@@ -627,7 +627,7 @@ def recover_interrupted_runs_on_startup() -> int:
     """Startup hook (web/app.py lifespan): own session, committed, logged.
 
     Hosted: a restart (scale to zero, a new revision) interrupts nothing, because no run lives in this process; a
-    queued run waits for the worker and a claimed one is judged by its heartbeat (``worker_service.reap_stale``)."""
+    queued run waits for the step driver and a running one is judged by its last step (``hosted_runs.reap_stale``)."""
     if get_settings().is_hosted:
         return 0
     with session_scope() as db:
@@ -641,7 +641,6 @@ __all__ = [
     "active_run",
     "QUEUED_BROWSER",
     "QUEUED_SCRAPER0",
-    "QUEUED_WORKER",
     "cooldown_clock",
     "cooldown_reason",
     "get_run",

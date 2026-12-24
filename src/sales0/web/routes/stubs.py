@@ -9,9 +9,10 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
+from sales0.config import get_settings
 from sales0.db.engine import get_db
 from sales0.services import session as session_service
-from sales0.web.context import banner_text, hosted_light, hosted_worker, render_fragment, render_page
+from sales0.web.context import banner_text, hosted_light, render_fragment, render_page, status_light_view
 
 router = APIRouter()
 
@@ -46,13 +47,13 @@ for _path, _stub in STUBS.items():
 @router.get("/_shell/status-light", response_class=HTMLResponse)
 def status_light(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
     session = session_service.session_status(db)
-    light = hosted_light(db, session, hosted_worker(db), fetch=True)
+    light = hosted_light(db, session, fetch=True) if get_settings().is_hosted else status_light_view(session)
     return render_fragment(request, "_shell/status_light.html", {"session": session, "light": light})
 
 
 @router.get("/_shell/banner", response_class=HTMLResponse)
 def banner(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
-    text = banner_text(session_service.session_status(db), hosted_worker(db))
+    text = banner_text(session_service.session_status(db))
     if not text:
         return HTMLResponse("")
     return render_fragment(request, "_shell/banner.html", {"banner": text})

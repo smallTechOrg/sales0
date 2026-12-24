@@ -68,7 +68,7 @@ class ScrapeRun(Base):
     linkedin_account_id: Mapped[int | None] = mapped_column(
         ForeignKey("linkedin_accounts.id", ondelete="SET NULL"), index=True
     )
-    # p10 (hosted): which laptop worker claimed the run, when, its last heartbeat, and the Stop request.
+    # p10 (hosted): who drives the run (``scraper0``; older runs: a laptop's name), since when, its last step, Stop.
     worker_name: Mapped[str | None] = mapped_column(String(80))
     claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     heartbeat_at: Mapped[datetime | None] = mapped_column(UTCDateTime())

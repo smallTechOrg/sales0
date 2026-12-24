@@ -1,4 +1,4 @@
-"""One-off bulk import of a local SQLite database into the hosted one (``sales0 push-data`` -> ``/api/worker/import/*``).
+"""One-off bulk import of a local SQLite database into the hosted one (``sales0 push-data`` -> ``/api/data/import/*``).
 
 The hosted database is private-IP only, so the laptop pushes rows THROUGH the hosted app. Both sides use this module's
 table plan, so it is derived from the ORM metadata and cannot drift:
@@ -42,7 +42,6 @@ SKIP: dict[str, str] = {
     "linkedin_session": "legacy LinkedIn session singleton",
     "linkedin_accounts": "cool-down / daily-counter state of THIS machine's login; the hosted account row stays",
     "scheduled_jobs": "hosted mode has no scheduler",
-    "workers": "worker heartbeat registry",
     "app_meta": "per-database bookkeeping",
     "contact_distinct_pairs": "the team's 'not the same person' answers refer to this database's contact ids",
     "ai_provider_config": "the hosted admin chooses its own AI provider (its key is encrypted with its own secret)",

@@ -82,7 +82,7 @@ def test_a_blank_api_key_is_unset_and_the_key_never_shows_in_repr() -> None:
     assert SENTINEL not in str(s.model_dump())
 
 
-def test_tick_token_uses_the_worker_token_rule() -> None:
+def test_tick_token_uses_the_data_token_rule() -> None:
     assert make(scraper0_tick_token="").scraper0_tick_token_value is None
     assert make(scraper0_tick_token="t" * 32).scraper0_tick_token_value == "t" * 32
     with pytest.raises(ValidationError) as err:

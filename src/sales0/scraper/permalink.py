@@ -44,7 +44,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import httpx
 
 # The hosted image has no Playwright: the scraper0 driver imports this module only for resolve_short_link (plain
-# httpx). The menu capture below runs only in the laptop worker, where Playwright is installed.
+# httpx). The menu capture below runs only in local mode, where Playwright is installed.
 try:
     from playwright.sync_api import Error as PlaywrightError
 except ImportError:  # pragma: no cover - the hosted image; see tests/unit/test_hosted_imports.py
