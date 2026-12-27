@@ -94,5 +94,6 @@ def test_upgrade_recovers_from_the_timeline_and_downgrade_drops_it(db_url: str, 
 
 def test_q46_is_the_single_head_after_q45() -> None:
     script = ScriptDirectory.from_config(alembic_config("sqlite://"))
-    assert script.get_heads() == [REV]
+    assert len(script.get_heads()) == 1
     assert script.get_revision(REV).down_revision == PARENT
+    assert REV in {rev.revision for rev in script.iterate_revisions(script.get_heads()[0], PARENT)}

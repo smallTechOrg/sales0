@@ -38,7 +38,9 @@ def test_tiles_open_the_companies_behind_them(client: TestClient) -> None:
     for gid in ("oc-outcomes", "oc-funnel", "oc-breakdowns", "oc-reasons", "oc-targets", "oc-data"):
         assert f'id="{gid}"' in page, gid
     assert 'id="oc-tile-enquiries_added"' in page and 'id="oc-tile-converted_lead"' in page
-    assert 'href="/metrics/outcomes/drill/pricing?period=4w"' in page
+    # SMA-274: "Pricing asked" / "Meetings held" / the deck tiles moved into the top line (Meaningful engagement; Profiles and proposals)
+    assert 'id="oc-tile-pricing"' not in page and 'id="oc-tile-meetings"' not in page and 'id="oc-tile-proposals"' not in page
+    assert 'id="oc-topline"' in page and 'id="oc-top-engaged"' in page and 'id="oc-top-decks"' in page
     # the numbers trace to named companies
     drill = unescape(client.get("/metrics/outcomes/drill/converted_lead", headers=HX).text)
     assert 'id="oc-drill-table"' in drill and "Northwind Learning" in drill and "Sai" in drill
@@ -172,10 +174,62 @@ def test_enquiry_and_outreach_are_counted_apart_sma269(client: TestClient) -> No
         assert ctx.outreach(None, inbound) is False
         assert ctx.outreach(None, None) is False  # an enquiry with no company stays an enquiry
     page = unescape(client.get("/metrics/outcomes").text)
-    for key in ("outreach_companies", "outreach_started", "outreach_meetings", "outreach_pricing"):
+    for key in ("outreach_companies", "outreach_started"):
         assert f'id="oc-tile-{key}"' in page
     assert "Companies contacted" in page and "People contacted" in page and "Two sections" in page
     # the per-person results section, with its channel filter
     assert 'id="oc-results"' in page and 'name="pr_channel"' in page
     assert client.get("/metrics/outcomes?pr_channel=linkedin").status_code == 200
     assert client.get("/metrics/outcomes?pr_channel=bogus").status_code == 200
+
+
+def test_top_line_who_is_getting_responses_and_where_to_improve_sma274(client: TestClient) -> None:
+    from sales0.db.models import Company, Lead, Prospect, TeamMember
+    from sales0.services.activity import topline
+
+    ids = _seed()
+    with session_scope() as db:
+        bo = TeamMember(name="Bhavya", email="bhavya@top.test")
+        db.add(bo)
+        db.flush()
+        north = db.get(Prospect, ids["a"]).company_id
+        db.get(Company, north).owner_member_id = bo.id
+        bo_id = north and bo.id
+        o = outcomes.build(db)
+        enq = topline.build(db, o.facts, pipeline="enquiry")
+        assert enq.first_label == "Enquiries added" and enq.counts[0] >= 1 and enq.counts[1:] == [0, 0, 0, 0]
+        out = topline.build(db, o.facts, pipeline="outreach")
+        # Northwind: contacted, replied, asked for pricing (meaningful engagement), became a lead - counted at each step once
+        assert out.first_label == "Companies contacted" and out.counts == [1, 1, 1, 1, 0] and out.lost == 0
+        assert [s.pct_prev for s in out.steps][1:4] == [100, 100, 100]
+        assert dict((k, n) for k, _label, n in out.drops) == {"d0": 0, "d1": 0, "d2": 0, "d3": 1}
+        (row,) = out.rows
+        assert row.company == "Northwind Learning" and row.owner == "Bhavya" and row.progress == "Lead" and row.stage.startswith("Lead")
+        assert out.groups("owner") == [("Bhavya", [1, 1, 1, 1, 0])]
+        assert topline.build(db, o.facts, pipeline="outreach", owner_id=bo_id).counts[0] == 1
+        assert topline.build(db, o.facts, pipeline="outreach", owner_id=bo_id + 999).counts[0] == 0
+        for lead in db.query(Lead).all():
+            lead.stage, lead.closed_at = "lost", lead.opened_at
+    page = unescape(client.get(f"/metrics/outcomes?pl=outreach&owner={bo_id}").text)
+    assert 'id="oc-topline"' in page and "Top line · Prospect outreach" in page and "Companies contacted" in page
+    assert 'id="oc-top-people"' in page and 'id="oc-who-table"' in page and 'id="oc-drops"' in page and "Lead, not yet won" in page
+    assert 'name="pl"' in page and 'name="owner"' in page and f'<option value="{bo_id}" selected>Bhavya</option>' in page
+    assert "Responded" in page and "Meaningful engagement" in page and 'id="oc-top-lost"' in page
+    q = f"pl=outreach&owner={bo_id}"
+    drill = unescape(client.get(f"/metrics/outcomes/topline?{q}&step=leads", headers=HX).text)
+    assert 'id="oc-top-table"' in drill and "Northwind Learning" in drill and "Current stage" in drill and "Leads · 1" in drill
+    assert "lost" in drill and "Bhavya" in drill  # the owner, and the lead lost since
+    lost = unescape(client.get(f"/metrics/outcomes/topline?{q}&step=lost", headers=HX).text)
+    assert "Lost · 1" in lost and "Northwind Learning" in lost
+    none = unescape(client.get(f"/metrics/outcomes/topline?{q}&step=leads&stage=Nowhere", headers=HX).text)
+    assert "0 of 1 company" in none and "No companies here." in none
+    sorted_ = unescape(client.get(f"/metrics/outcomes/topline?{q}&step=added&sort=company&desc=1", headers=HX).text)
+    assert 'aria-sort="descending"' in sorted_
+    by = unescape(client.get(f"/metrics/outcomes/topline?{q}&step=responded&by=owner&val=Bhavya", headers=HX).text)
+    assert "Responded · Bhavya · 1" in by
+    decks = unescape(client.get(f"/metrics/outcomes/topline?{q}&step=decks", headers=HX).text)
+    assert "Profiles and proposals · 0" in decks and "owner and pipeline filters don't apply" in decks
+    plain = client.get(f"/metrics/outcomes/topline?{q}&step=won")
+    assert plain.status_code == 200 and "← Metrics" in plain.text  # no JavaScript: a page of its own
+    assert client.get("/metrics/outcomes/topline?step=nope", headers={"Accept": "application/json"}).status_code == 404
+    assert client.get("/metrics/outcomes?by=offering").status_code == 200

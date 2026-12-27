@@ -50,7 +50,11 @@
             {% for k in group.keywords %}
               <tr id="kw-{{ k.id }}" data-tier="{{ k.tier }}" data-active="{{ 'true' if k.active else 'false' }}">
                 <td><input type="checkbox" class="kw-pick" name="keyword_ids" value="{{ k.id }}" form="kw-bulk-form" aria-label="Tick {{ k.text }}"></td>
-                <td><strong>{{ k.text }}</strong>{% if k.suggested %} <span class="badge badge--stub" title="From the starter library">library</span>{% endif %}</td>
+                <td><strong>{{ k.text }}</strong>{% if k.suggested %} <span class="badge badge--stub" title="From the starter library">library</span>{% endif %}
+                  {% if k.trial %}{% if k.trial_done %}<span class="badge badge--medium kw-trial" title="Trial over: keep it or pause it">Trial done</span>
+                    <span class="kw-trial-actions">{% for d, label in (("keep", "Keep"), ("pause", "Pause")) %}<button class="btn btn--sm" type="button" hx-post="/keywords/{{ k.id }}/trial" hx-swap="none"
+                      hx-vals='{"decision": "{{ d }}", "back": "{{ back }}"}' aria-label="{{ label }} {{ k.text }} after its trial">{{ label }}</button>{% endfor %}</span>
+                  {% else %}<span class="badge badge--stub kw-trial" title="Added from AI ideas: on trial for its first {{ trial_posts }} posts">Trial {{ k.scanned }}/{{ trial_posts }}</span>{% endif %}{% endif %}</td>
                 <td>{{ k.offering_name or "-" }}{% if k.offering_id and not k.offering_active %} <span class="badge">off</span>{% endif %}</td>
                 <td><span class="badge kw-tier kw-tier--{{ k.tier }}">{{ tier_labels[k.tier].split(" ")[0] }}</span></td>
                 <td class="num mono">{{ k.scanned }}</td><td class="num mono">{{ k.relevant }}</td><td class="num mono">{{ k.rate_pct }}</td>

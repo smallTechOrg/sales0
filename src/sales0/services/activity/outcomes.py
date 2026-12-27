@@ -73,6 +73,8 @@ METRICS: dict[str, tuple[str, str, str]] = {
     "lead_lost": ("Lost", "Leads by stage", "Stage history: leads closed as Lost or No response"),
 }
 GROUPS = ("Enquiries", "Prospect outreach", "Conversion", "Leads by stage")
+# SMA-274: shown in the top line instead (Meaningful engagement; Profiles and proposals as one number of decks)
+TOPLINE_TILES = ("meetings", "pricing", "outreach_meetings", "outreach_pricing", "custom_profiles", "proposals")
 PEOPLE_METRICS = ("outreach_started", "outreach_contacts_closed")  # SMA-214: prospect outreach counts people; the rest companies
 # counted for the funnel and the drill-downs, shown in the weekly table rather than as a tile
 EXTRA_METRICS = {"enquiries_contacted": ("Enquiries contacted", "Companies we reached out to, each once")}

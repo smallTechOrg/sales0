@@ -55,6 +55,7 @@ CRM_PAGES = {
     "/metrics/outcomes": 'id="oc-outcomes"',  # SMA-69: the rebuilt Metrics page
     "/metrics/outcomes?period=13w": 'id="oc-funnel"',
     "/metrics/outcomes/drill/enquiries_added": 'id="oc-drill-table"',
+    "/metrics/outcomes/topline?step=added": 'id="oc-top-table"',
     "/status": 'id="health-table"',
     "/metrics?weeks=4&mode=sheet": 'id="secondary-table"',
     "/users": 'id="users-table"',  # Phase 5 accounts (open mode in this fixture: the acting admin may open it)
@@ -70,7 +71,7 @@ COVERED_PARAMLESS = {"/", "/inbox", "/setup", "/setup/offerings", "/outreach/ins
                     "/sync", "/sync/status", "/login", "/api/pipeline/summary", "/_shell/status-light", "/_shell/banner", "/setup/linkedin/status", "/setup/linkedin/accounts", "/team", "/oauth/google/callback",
                     "/outreach", "/outreach/compose", "/outreach/compose/defaults", "/outreach/compose/contacts", "/outreach/templates", "/outreach/decks",
                     "/digest", "/suggestions", "/costs", "/schedule", "/tracked", "/replies", "/replies/suppressions", "/metrics", "/users", "/settings/ai", "/home", "/account", "/setup/worker",
-                    "/status", "/metrics/analytics", "/metrics/outcomes",
+                    "/status", "/metrics/analytics", "/metrics/outcomes", "/metrics/outcomes/topline",
                     # the agent-standard probe (JSON): covered by test_boot.py and test_auth.py
                     "/health",
                     # SMA-8 public front page: covered by test_public_pages.py

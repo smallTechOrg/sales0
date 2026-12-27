@@ -36,6 +36,9 @@ def ideas_answer(**over: Any) -> dict[str, Any]:
             {"phrase": "x", "offering": "", "kind": "new", "reason": "too short", "evidence": []},
             {"phrase": "need corporate genai trainer", "offering": "", "kind": "new", "reason": "dup within batch", "evidence": []},
             {"phrase": "llm upskilling program employees", "offering": "Nonexistent", "kind": "new", "reason": "adjacent need", "evidence": []},
+            {"phrase": "looking for AI workshops", "offering": "", "kind": "new", "reason": "same meaning as ai workshop", "evidence": []},
+            {"phrase": "corporate AI bootcamps", "offering": "", "kind": "new", "reason": "a removed keyword", "evidence": []},
+            {"phrase": "mlops consulting partner", "offering": "", "kind": "new", "reason": "no post says this", "evidence": []},
         ],
         "retire": [
             {"keyword": "dead phrase", "action": "reword", "reason": "only vendors", "better_phrase": "hire ai trainer"},
@@ -81,9 +84,14 @@ def _seed() -> dict[str, int]:
         "meh phrase": _keyword("meh phrase", scanned=40),
         "dead phrase": _keyword("dead phrase", scanned=200),
     }
-    won = make_enquiry("P1", keyword="ai workshop", review_status="accepted", ai_verdict="genuine", deal_status="won")
-    make_enquiry("P2", keyword="AI Workshop", review_status="accepted", ai_verdict="genuine", deal_status="contacted")
-    make_enquiry("P3", keyword="dead phrase", review_status="discarded", ai_verdict="discard")
+    won = make_enquiry("P1", text="We need a corporate GenAI trainer for our bank, plus an LLM upskilling program for employees.",
+                       keyword="ai workshop", review_status="accepted", ai_verdict="genuine", deal_status="won", offering_id=oid)
+    make_enquiry("P2", text="Looking for a hands-on AI workshop for our product team in Pune.", keyword="AI Workshop",
+                 review_status="accepted", ai_verdict="genuine", deal_status="contacted", offering_id=oid)
+    make_enquiry("P3", text="Enroll now: our LLM upskilling program for employees starts Monday!", keyword="dead phrase",
+                 review_status="discarded", ai_verdict="discard")
+    make_enquiry("P1", text="Anyone running a corporate AI bootcamp for sales teams?", keyword="corporate ai bootcamp",
+                 ai_verdict="genuine")  # its keyword was removed since: only the hit's text snapshot remains
     with session_scope() as db:
         co = Company(name="Won Co", name_key="won co", stage="client")
         db.add(co)
@@ -168,35 +176,85 @@ def test_page_renders_and_bulk_edits_round_trip(web: TestClient) -> None:
 def test_ideas_use_the_strong_model_and_code_enforces_the_rules(db_url: str, llm: FakeLLMClient) -> None:
     _seed()
     with session_scope() as db:
-        result = keyword_ideas.generate(db, llm, focus="BFSI in Pune")
+        result = keyword_ideas.generate(db, llm, focus="BFSI in Pune", learn="all")  # "All real enquiries": the earlier behaviour
         call = db.scalar(select(LlmCall).order_by(LlmCall.id.desc()))
     req = llm.requests[-1]
     assert req.model == "claude-opus-5-5" and req.tool_name == "record_keyword_ideas" and req.feature == "suggest"
     prompt = req.messages[0]["content"]
-    assert "ai workshop | Workshops | winner | 120 | 15 | 2 | 1" in prompt and "BFSI in Pune" in prompt
+    assert "ai workshop | Workshops | on | winner | 120 | 15 | 2 | 1" in prompt and "BFSI in Pune" in prompt
     assert "## Noise posts" in prompt and "[found by: dead phrase]" in prompt and "<post>" in prompt
-    assert [i.phrase for i in result.ideas] == ["need corporate GenAI trainer", "llm upskilling program employees"]
-    first, second = result.ideas
-    assert first.offering_name == "Workshops" and len(first.evidence) == 1 and second.offering_id is None  # unknown offering dropped
+    assert "## Removed keywords" in prompt and "- corporate ai bootcamp" in prompt
+    assert [i.phrase for i in result.ideas] == ["need corporate GenAI trainer"]
+    (first,) = result.ideas
+    assert first.offering_name == "Workshops" and len(first.evidence) == 1
+    assert (first.engaged_n, first.ignored_n) == (1, 0) and "corporate GenAI trainer" in first.example
+    why = dict(result.left_out)
+    assert why["AI Workshop"].startswith("means the same as 'ai workshop'")
+    assert why["looking for AI workshops"] == "means the same as 'ai workshop' (on)"  # intent words and plurals set aside
+    assert why["corporate AI bootcamps"] == "means the same as 'corporate ai bootcamp' (removed)"
+    assert why["need corporate genai trainer"].startswith("means the same as another idea")
+    assert why["x"] == "too short or too long" and why["mlops consulting partner"] == "no winning post uses this wording"
+    assert why["llm upskilling program employees"].startswith("just as common in ignored posts (1 of 1 ignored vs 1 of 3")
     assert [(r.keyword, r.action, r.better_phrase) for r in result.retire] == [("dead phrase", "reword", "hire ai trainer")]
-    assert result.dropped == 4 and result.avoid == ["'we offer'", "course promotions"]
-    assert call.prompt_version == "keyword-ideas-v1" and call.status == "ok"
+    assert result.dropped == 8 and result.avoid == ["'we offer'", "course promotions"]
+    assert call.prompt_version == "keyword-ideas-v2" and call.status == "ok"
 
 
-def test_review_list_then_add_ticked_ideas_and_pause_retired(web: TestClient) -> None:
+def test_ideas_learn_from_one_offerings_replied_posts(db_url: str, llm: FakeLLMClient) -> None:
+    """SMA-270 default: only posts that got a real reply / became a lead / were won, one offering, the keyword that found
+    the post left out; at least 1 replied enquiry in the offering."""
     ids = _seed()
-    html = unescape(web.post("/keywords/ideas", headers=HX, data={"focus": ""}).text)
+    quiet = _offering("Consulting")
+    with session_scope() as db:
+        counts = keyword_ideas.offering_counts(db)
+        assert (counts[ids["offering"]].replied, counts[ids["offering"]].leads, counts[ids["offering"]].won) == (1, 1, 1)
+        assert quiet not in counts
+        result = keyword_ideas.generate(db, llm, offering_id=ids["offering"])
+    prompt = llm.requests[-1].messages[0]["content"]
+    assert "## Engaged posts for Workshops" in prompt and "1. [won]" in prompt and "corporate GenAI trainer" in prompt
+    assert "Looking for a hands-on AI workshop" not in prompt  # accepted, but nobody replied
+    assert "found by: ai workshop" not in prompt  # read what the buyer asks for, not which keyword matched
+    assert result.learn == "engaged" and result.offering_name == "Workshops" and (result.replied, result.leads, result.won) == (1, 1, 1)
+    assert [i.phrase for i in result.ideas] == ["need corporate GenAI trainer"] and result.ideas[0].offering_id == ids["offering"]
+    assert dict(result.left_out)["mlops consulting partner"] == "no replied post uses this wording"
+    with session_scope() as db, pytest.raises(Exception) as none_replied:
+        keyword_ideas.generate(db, llm, offering_id=quiet)
+    assert "no enquiry that got a real reply" in str(none_replied.value)
+    with session_scope() as db, pytest.raises(Exception) as no_offering:
+        keyword_ideas.generate(db, llm)
+    assert "Pick an offering" in str(no_offering.value)
+
+
+def test_review_list_then_add_ticked_ideas_as_a_trial_and_pause_retired(web: TestClient) -> None:
+    ids = _seed()
+    page = unescape(web.get("/keywords").text)
+    assert 'name="learn"' in page and "Posts that replied or became leads" in page and "Workshops · 1 replied, 1 lead" in page
+    html = unescape(web.post("/keywords/ideas", headers=HX, data={"focus": "", "learn": "engaged", "offering_id": str(ids["offering"])}).text)
     assert 'id="kw-apply-form"' in html and 'value="need corporate GenAI trainer"' in html and "Pause <strong>dead phrase</strong>" in html
-    assert "try instead: \"hire ai trainer\"" in html and "4 proposals dropped" in html and "2 ideas ready to review." in html
+    assert "try instead: \"hire ai trainer\"" in html and "1 idea ready to review." in html and "learned from 1 replied enquiry" in html
+    assert 'id="kw-left-out"' in html and "means the same as 'ai workshop' (on)" in html
+    assert 'checked aria-label="Add' not in html  # nothing is added until ticked
+    too_few = web.post("/keywords/ideas", headers={**HX, **JSON}, data={"learn": "engaged", "offering_id": str(_offering("Consulting"))})
+    assert too_few.status_code == 400 and "at least 1" in too_few.text
     resp = web.post("/keywords/ideas/apply", headers=HX, data={
-        "pick": ["0"], "phrase": ["need GenAI trainer (edited)", "llm upskilling program employees"],
-        "idea_offering": [str(ids["offering"]), ""], "pause_ids": [ids["dead phrase"]],
+        "pick": ["0"], "phrase": ["need GenAI trainer (edited)"], "idea_offering": [str(ids["offering"])], "pause_ids": [ids["dead phrase"]],
     })
-    assert "Added 1 keyword, paused 1." in unescape(resp.text)
+    assert "Added 1 keyword as a trial on their first 50 posts, paused 1." in unescape(resp.text)
     with session_scope() as db:
         rows = {k.text: k for k in db.scalars(select(Keyword))}
-        assert rows["need GenAI trainer (edited)"].offering_id == ids["offering"] and rows["dead phrase"].active is False
-        assert "llm upskilling program employees" not in rows  # not ticked
+        added = rows["need GenAI trainer (edited)"]
+        assert added.offering_id == ids["offering"] and added.trial and rows["dead phrase"].active is False
+        assert not rows["ai workshop"].trial
+        tid = added.id
+    assert "Trial 0/50" in unescape(web.get("/keywords").text)
+    with session_scope() as db:
+        db.get(Keyword, tid).scanned_total = 50
+    assert "Trial done" in unescape(web.get("/keywords").text)
+    web.post(f"/keywords/{tid}/trial", headers=HX, data={"decision": "pause"})
+    with session_scope() as db:
+        row = db.get(Keyword, tid)
+        assert not row.trial and not row.active
+    assert web.post(f"/keywords/{tid}/trial", headers={**HX, **JSON}, data={"decision": "nope"}).status_code == 400
     assert web.post("/keywords/ideas/apply", headers={**HX, **JSON}, data={}).status_code == 400
 
 
@@ -207,5 +265,5 @@ def test_ideas_failures_are_clear(web: TestClient, llm: FakeLLMClient) -> None:
         raise LLMTransientError("down")
 
     llm._responder = down  # noqa: SLF001
-    resp = web.post("/keywords/ideas", headers={**HX, **JSON}, data={})
+    resp = web.post("/keywords/ideas", headers={**HX, **JSON}, data={"learn": "all"})
     assert resp.status_code == 502 and "unavailable" in resp.text

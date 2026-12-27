@@ -3,20 +3,32 @@
 {% else %}- (none defined)
 {% endfor %}
 ## Current keywords ({{ keywords | length }})
-keyword | offering | tier | scanned | relevant | accepted | won
-{% for k in keywords %}{{ k.text | inert }} | {{ (k.offering_name or "-") | inert }} | {{ k.tier }} | {{ k.scanned }} | {{ k.relevant }} | {{ k.accepted }} | {{ k.won }}
+keyword | offering | status | tier | scanned | relevant | accepted | won
+{% for k in keywords %}{{ k.text | inert }} | {{ (k.offering_name or "-") | inert }} | {{ "on" if k.active else "paused" }} | {{ k.tier }} | {{ k.scanned }} | {{ k.relevant }} | {{ k.accepted }} | {{ k.won }}
 {% endfor %}
-## Winning posts (genuine or accepted enquiries; numbered for `evidence`)
+{% if removed %}## Removed keywords (never suggest these or anything that means the same)
+{% for r in removed %}- {{ r | inert }}
+{% endfor %}
+{% endif %}
+{% if learn == "engaged" %}## Engaged posts for {{ offering | inert }} (the buyer replied, became a lead or was won; most engaged first; numbered for `evidence`)
+{% for w in winners %}{{ loop.index }}. [{% if w.won %}won{% elif w.lead %}became a lead{% else %}replied{% endif %}]
+<post>{{ w.text | inert }}</post>
+{% else %}(none yet)
+{% endfor %}
+{% else %}## Winning posts (genuine or accepted enquiries; numbered for `evidence`)
 {% for w in winners %}{{ loop.index }}. [found by: {{ (w.keywords | join(", ") or "-") | inert }}{% if w.accepted %}; accepted{% endif %}]
 <post>{{ w.text | inert }}</post>
 {% else %}(none yet)
 {% endfor %}
-## Noise posts (matched a keyword but were not buyer enquiries)
-{% for n in noise %}- [found by: {{ (n.keywords | join(", ") or "-") | inert }}] <post>{{ n.text | inert }}</post>
+{% endif %}
+## Noise posts (ignored or rejected: matched a keyword but were not buyer enquiries)
+{% for n in noise %}- {% if n.keywords %}[found by: {{ n.keywords | join(", ") | inert }}] {% endif %}<post>{{ n.text | inert }}</post>
 {% else %}(none yet)
 {% endfor %}
 {% if focus %}## Focus from the team
 {{ focus | inert }}
 {% endif %}
 ## Task
-Propose up to {{ max_new }} new keywords and up to {{ max_retire }} keywords to retire.
+{% if learn == "engaged" %}Propose up to {{ max_new }} new keywords for {{ offering | inert }}, each using words that appear in at least one engaged post above, and up to {{ max_retire }} keywords to retire.
+{% else %}Propose up to {{ max_new }} new keywords and up to {{ max_retire }} keywords to retire.
+{% endif %}

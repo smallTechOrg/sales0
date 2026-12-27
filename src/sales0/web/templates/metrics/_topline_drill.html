@@ -1,0 +1,52 @@
+{# SMA-274: the companies behind a top-line number (or the decks). Needs: tl, tq, step, label, base, rows, stages, stage, sort, desc, pick. #}
+<section class="card" id="oc-top-panel" aria-labelledby="oc-top-panel-title">
+  <div class="card__header"><h2 id="oc-top-panel-title">{{ label }} · {{ (tl.decks if step == "decks" else base) | length }}</h2>
+    <div class="row">
+      {% if step != "decks" and stages %}
+      <form method="get" action="/metrics/outcomes/topline" hx-get="/metrics/outcomes/topline" hx-target="#oc-top-drill" hx-trigger="change" class="inline-form" id="oc-top-stage-form">
+        {% for k, v in hidden %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+        {% if sort %}<input type="hidden" name="sort" value="{{ sort }}">{% if desc %}<input type="hidden" name="desc" value="1">{% endif %}{% endif %}
+        <label class="visually-hidden" for="oc-top-stage">Current stage</label>
+        <select class="select" id="oc-top-stage" name="stage">
+          <option value="">All current stages</option>
+          {% for s in stages %}<option{% if s == stage %} selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+        <noscript><button class="btn btn--sm" type="submit">Filter</button></noscript>
+      </form>
+      {% endif %}
+      <a class="btn btn--sm" href="/metrics/outcomes?{{ tq }}" hx-get="/metrics/outcomes/topline?step=none" hx-target="#oc-top-drill" hx-swap="innerHTML">Close</a>
+    </div></div>
+  <div class="card__body">
+    {% if step == "decks" %}
+    <p class="hint">{{ period_label }}. Decks are not linked to a company, so the owner and pipeline filters don't apply.</p>
+    <div class="table-wrap oc-drill-scroll">
+    <table class="table" id="oc-top-table"><thead><tr><th scope="col">Deck</th><th scope="col">Type</th><th scope="col">Date of creation</th><th scope="col">File</th></tr></thead>
+    <tbody>
+    {% for f in tl.decks %}<tr><td><a href="{{ f.href }}"><strong>{{ f.company }}</strong></a></td><td>{{ f.to }}</td><td>{{ f.at | localdt("%d %b %Y") }}</td><td>{{ f.why }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted">No decks in this period.</td></tr>{% endfor %}
+    </tbody></table>
+    </div>
+    {% else %}
+    <p class="hint">{{ period_label }}: {{ rows | length }} of {{ base | length }} {{ "company" if base | length == 1 else "companies" }}{% if stage %} at "{{ stage }}"{% endif %}. Click a column name to sort.</p>
+    {% set cols = (("company", "Company and contact"), ("offering", "Offering"), ("pipeline", "Pipeline"), ("owner", "Owner"), ("stage", "Current stage"),
+                   ("progress", "Progress"), ("change", "Stage change"), ("date", "Date"), ("moved_by", "Moved by"), ("why", "Why")) %}
+    <div class="table-wrap oc-drill-scroll">
+    <table class="table" id="oc-top-table"><thead><tr>
+      {% for key, name in cols %}{% set d = "1" if sort == key and not desc else "" %}
+      <th scope="col"{% if sort == key %} aria-sort="{{ 'descending' if desc else 'ascending' }}"{% endif %}><a href="/metrics/outcomes/topline?{{ tq }}&{{ pick }}&stage={{ stage | urlencode }}&sort={{ key }}&desc={{ d }}"
+        hx-get="/metrics/outcomes/topline?{{ tq }}&{{ pick }}&stage={{ stage | urlencode }}&sort={{ key }}&desc={{ d }}" hx-target="#oc-top-drill">{{ name }}</a></th>
+      {% endfor %}</tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr data-level="{{ r.level }}"><td>{% if r.href %}<a href="{{ r.href }}"><strong>{{ r.company or "—" }}</strong></a>{% else %}<strong>{{ r.company or "—" }}</strong>{% endif %}{% if r.contact %}<div class="muted">{{ r.contact }}</div>{% endif %}</td>
+        <td>{{ r.offering or "—" }}</td><td>{{ r.pipeline }}</td><td>{{ r.owner or "—" }}</td><td class="oc-stage-now">{{ r.stage }}</td>
+        <td>{{ r.progress }}{% if r.lost %} <span class="badge">lost</span>{% endif %}</td><td>{{ r.change or "—" }}</td>
+        <td>{% if r.date %}{{ r.date | localdt("%d %b %Y") }}{% endif %}</td><td>{{ r.moved_by }}</td><td>{{ r.why }}</td></tr>
+    {% else %}
+      <tr><td colspan="10" class="muted">No companies here.</td></tr>
+    {% endfor %}
+    </tbody></table>
+    </div>
+    {% endif %}
+  </div>
+</section>

@@ -169,7 +169,7 @@ class BulkAddResult:
 
 
 def bulk_add(db: Session, texts: list[str], *, offering_id: int | None = None, actor_user_id: int | None = None,
-             active: bool = True) -> BulkAddResult:
+             active: bool = True, trial: bool = False) -> BulkAddResult:
     """Add many keywords at once (one per entry); duplicates of existing ones (or of each other) and invalid ones are
     reported, never an error. Each is tied to ``offering_id`` when given."""
     offering = db.get(Offering, offering_id) if offering_id is not None else None
@@ -187,7 +187,7 @@ def bulk_add(db: Session, texts: list[str], *, offering_id: int | None = None, a
         if clean.lower() in have:
             out.duplicates.append(clean)
             continue
-        row = Keyword(text=clean, active=active, actor_user_id=actor_user_id)
+        row = Keyword(text=clean, active=active, actor_user_id=actor_user_id, trial=trial)
         if offering is not None:
             row.group_name, row.offering_id = clip(offering.name, 40), offering.id
         db.add(row)
@@ -195,6 +195,25 @@ def bulk_add(db: Session, texts: list[str], *, offering_id: int | None = None, a
         out.added.append(clean)
     db.flush()
     return out
+
+
+TRIAL_POSTS = 50  # SMA-270: a keyword added from the AI ideas runs as a trial on its first 50 posts
+
+
+def end_trial(db: Session, keyword_id: int, decision: str, actor_user_id: int | None = None) -> KeywordView:
+    """Keep (stays on) or pause a keyword at the end of its trial."""
+    if decision not in ("keep", "pause"):
+        raise DomainError("bad_decision", "Keep or pause.", 400)
+    row = db.get(Keyword, keyword_id)
+    if row is None:
+        raise not_found()
+    row.trial = False
+    if decision == "pause":
+        row.active = False
+    if actor_user_id is not None:
+        row.actor_user_id = actor_user_id
+    db.flush()
+    return _view(row)
 
 
 BULK_ACTIONS = ("pause", "activate", "move", "delete")

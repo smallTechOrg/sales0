@@ -214,14 +214,32 @@ def _outcomes_ctx(request: Request, db: Session, period: str, start: str = "", e
     return o, urlencode(params), name, error
 
 
+def _topline(db: Session, o: object, q: str, pl: str, owner: str, by: str = "") -> tuple[object, str]:
+    """SMA-274: the top line under the page filters, and the query string that keeps them."""
+    from urllib.parse import urlencode
+
+    from sales0.services.activity import topline
+
+    owner_id = int(owner) if owner.isdigit() else None
+    tl = topline.build(db, o.facts, pipeline=pl, owner_id=owner_id)  # type: ignore[attr-defined]
+    extra = {"pl": tl.pipeline}
+    if owner_id is not None:
+        extra["owner"] = str(owner_id)
+    if by in topline.GROUP_BY:
+        extra["by"] = by
+    return tl, (q + "&" if q else "") + urlencode(extra)
+
+
 @router.get("/metrics/outcomes", response_class=HTMLResponse)
 def outcomes_page(request: Request, db: Session = Depends(get_db), period: str = "4w", start: str = "", end: str = "",
-                  sw: str = "4", pr_channel: str = "") -> HTMLResponse:
+                  sw: str = "4", pr_channel: str = "", pl: str = "enquiry", owner: str = "", by: str = "owner") -> HTMLResponse:
     from sales0.clock import local_today
     from sales0.config import get_settings
-    from sales0.services.activity import credit, member_log, outcomes
+    from sales0.services.activity import credit, member_log, outcomes, topline
 
     o, q, offering_name, range_error = _outcomes_ctx(request, db, period, start, end)
+    tl, tq = _topline(db, o, q, pl, owner)
+    by = by if by in topline.GROUP_BY else "owner"
     flash = pop_flash(request)
     response = render_page(request, db, "metrics/outcomes.html", {
         "o": o, "q": q, "periods": outcomes.PERIODS, "groups": outcomes.GROUPS, "low_n": outcomes.LOW_N, "flash": flash,
@@ -233,6 +251,9 @@ def outcomes_page(request: Request, db: Session = Depends(get_db), period: str =
         "people": member_log.person_activity(db, o.start, o.end),  # type: ignore[attr-defined]
         "results": credit.build(db, o.start, o.end, channel=pr_channel),  # type: ignore[attr-defined]  # SMA-268
         "result_channels": credit.CHANNELS, "min_contacted": credit.MIN_CONTACTED,
+        # SMA-274: the top line, who is getting responses, where to improve
+        "tl": tl, "tq": tq, "by": by, "pipelines": topline.PIPELINES, "owners": topline.owner_choices(db),
+        "hidden_tiles": outcomes.TOPLINE_TILES,
     })
     if flash:
         clear_flash(response)
@@ -319,6 +340,34 @@ def outcomes_drill(request: Request, metric: str, db: Session = Depends(get_db),
     if is_htmx(request):
         return get_templates().TemplateResponse(request, "metrics/_drill.html", ctx)
     return render_page(request, db, "metrics/drill_page.html", ctx)
+
+
+@router.get("/metrics/outcomes/topline", response_class=HTMLResponse)
+def topline_drill(request: Request, db: Session = Depends(get_db), period: str = "4w", start: str = "", end: str = "",
+                  pl: str = "enquiry", owner: str = "", step: str = "", by: str = "", val: str = "", stage: str = "",
+                  sort: str = "", desc: str = "") -> Response:
+    """SMA-274: the companies behind a top-line number (or the decks), filtered by current stage, sortable."""
+    from sales0.services.activity import topline
+    from sales0.web.envelope import is_htmx
+    from sales0.web.templating import get_templates
+
+    if step == "none" and is_htmx(request):
+        return HTMLResponse("")
+    if step not in (*topline.STEP_KEYS, *topline.DROPS, "lost", "decks"):
+        raise DomainError("not_found", "That number no longer exists — refresh the page.", 404)
+    o, q, _name, _error = _outcomes_ctx(request, db, period, start, end)
+    tl, tq = _topline(db, o, q, pl, owner)
+    base, rows = tl.select(step, by=by, val=val, stage=stage, sort=sort, desc=desc == "1")  # type: ignore[attr-defined]
+    from urllib.parse import parse_qsl, urlencode
+
+    pick = urlencode({k: v for k, v in (("step", step), ("by", by), ("val", val)) if v})
+    hidden = parse_qsl(tq + "&" + pick)
+    ctx = {"tl": tl, "tq": tq, "q": q, "step": step, "label": topline.step_label(tl, step) + (f" · {val}" if val else ""),  # type: ignore[arg-type]
+           "base": base, "rows": rows, "stages": sorted({r.stage for r in base}), "stage": stage, "sort": sort, "desc": desc == "1",
+           "pick": pick, "hidden": hidden, "sorts": topline.SORTS, "period_label": o.period_label}  # type: ignore[attr-defined]
+    if is_htmx(request):
+        return get_templates().TemplateResponse(request, "metrics/_topline_drill.html", ctx)
+    return render_page(request, db, "metrics/topline_page.html", ctx)
 
 
 @router.post("/metrics/outcomes/targets")
