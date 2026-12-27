@@ -402,4 +402,8 @@ def test_deck_type_and_date_count_new_profiles_and_proposals_once(web: TestClien
     with session_scope() as db:
         assert {t.key: t for t in outcomes.build(db).tiles}["proposals"].events == 2
     outcomes_html = unescape(web.get("/metrics/outcomes").text)
-    assert "New custom profiles" in outcomes_html and "New proposals" in outcomes_html and "Custom profiles asked" not in outcomes_html
+    # SMA-274: one combined number of uploaded custom profile and proposal decks, opening the decks behind it
+    assert "Profiles and proposals" in outcomes_html and "Custom profiles asked" not in outcomes_html
+    decks = unescape(web.get("/metrics/outcomes/topline?step=decks", headers={"HX-Request": "true"}).text)
+    assert "Profiles and proposals · 3" in decks and "Acme profile.pdf" in decks and "New proposal" in decks
+    assert "Old proposal.pdf" not in decks  # before the period

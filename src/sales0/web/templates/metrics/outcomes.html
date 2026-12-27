@@ -23,8 +23,17 @@
       <input class="input oc-date" type="date" id="oc-start" name="start" max="{{ today.isoformat() }}" value="{{ range_start or (o.start_date.isoformat() if o.period == custom else '') }}">
       <label class="field__label" for="oc-end">To</label>
       <input class="input oc-date" type="date" id="oc-end" name="end" max="{{ today.isoformat() }}" value="{{ range_end or (o.end_date.isoformat() if o.period == custom else '') }}">
+      <label class="field__label" for="oc-pipeline">Pipeline</label>
+      <select class="select" id="oc-pipeline" name="pl">
+        {% for key, label in pipelines.items() %}<option value="{{ key }}"{% if tl.pipeline == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <label class="field__label" for="oc-owner">Owner</label>
+      <select class="select" id="oc-owner" name="owner">
+        <option value="">All owners</option>
+        {% for mid, name in owners %}<option value="{{ mid }}"{% if tl.owner_id == mid %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
       <button class="btn" type="submit" id="oc-show">Show</button>
-      <span class="hint">From / To apply with Custom dates.</span>
+      <span class="hint">From / To apply with Custom dates. The offering filter is in the header.</span>
     </form>
   </div>
 {% endblock %}
@@ -33,6 +42,76 @@
   {{ flash_banner(flash) }}
   {% if range_error %}<div class="flash flash--error" role="alert" id="oc-range-error">{{ range_error }} Showing the last 4 weeks instead.</div>{% endif %}
   {% if offering_name %}<p class="hint" id="oc-offering">Showing <strong>{{ offering_name }}</strong> only (the offering filter in the header).</p>{% endif %}
+
+  {% macro top_link(step, n, label, by="", val="") -%}
+    <a class="oc-num" href="/metrics/outcomes/topline?{{ tq }}&step={{ step }}{% if by %}&by={{ by }}&val={{ val|urlencode }}{% endif %}"
+       hx-get="/metrics/outcomes/topline?{{ tq }}&step={{ step }}{% if by %}&by={{ by }}&val={{ val|urlencode }}{% endif %}"
+       hx-target="#oc-top-drill" hx-swap="innerHTML show:#oc-top-drill:top" aria-label="Show the companies behind {{ label }}">{{ n }}</a>
+  {%- endmacro %}
+  <section class="card" id="oc-topline" aria-labelledby="oc-topline-title">
+    <div class="card__header"><h2 id="oc-topline-title">Top line · {{ pipelines[tl.pipeline] }}</h2>
+      <span class="muted">{{ o.period_label }}{% if tl.owner_id %} · {{ (owners | selectattr(0, "equalto", tl.owner_id) | map(attribute=1) | first) or "owner" }}'s companies{% endif %}</span></div>
+    <div class="card__body stack">
+      <div class="oc-tiles oc-funnel" id="oc-top-steps">
+        {% for st in tl.steps %}
+        <div class="oc-tile{% if st.key in ('responded', 'engaged') %} oc-tile--key{% endif %}" id="oc-top-{{ st.key }}">
+          <span class="oc-label">{{ st.label }}</span>
+          {{ top_link(st.key, st.count, st.label) }}
+          <span class="oc-sub">{% if st.pct_prev is not none %}{{ st.pct_prev }}% of previous{% elif loop.first %}{{ "company" if st.count == 1 else "companies" }}{% else %}–{% endif %}{% if st.hint %} · {{ st.hint }}{% endif %}</span>
+          {% if loop.first and tl.pipeline == "outreach" %}<span class="oc-sub" id="oc-top-people">{{ tl.people_contacted }} {{ "person" if tl.people_contacted == 1 else "people" }} contacted</span>{% endif %}
+        </div>
+        {% endfor %}
+        <div class="oc-tile" id="oc-top-lost">
+          <span class="oc-label">Lost</span>
+          {{ top_link("lost", tl.lost, "Lost") }}
+          <span class="oc-sub">leads that did not convert</span>
+        </div>
+      </div>
+      <div class="oc-tiles">
+        <div class="oc-tile" id="oc-top-decks">
+          <span class="oc-label">Profiles and proposals</span>
+          {{ top_link("decks", tl.decks | length, "Profiles and proposals") }}
+          <span class="oc-sub">custom profile and proposal decks uploaded, by date of creation</span>
+        </div>
+      </div>
+      <p class="hint">The companies that came in during the period ({{ tl.first_label | lower }}) and how far each has got since. Each company counts once at each step, and a company further along is included in the earlier steps. <strong>Responded</strong> is any real reply; <strong>Meaningful engagement</strong> is a meeting held or pricing asked. Click a number to see the companies.</p>
+      <div id="oc-top-drill" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section class="card" id="oc-who" aria-labelledby="oc-who-title">
+    <div class="card__header"><h2 id="oc-who-title">Who is getting responses</h2>
+      <div class="row" role="group" aria-label="Group by">
+        {% for key, label in (("owner", "By owner"), ("offering", "By offering")) %}
+        <a class="btn btn--sm{% if by == key %} btn--primary{% endif %}" id="oc-who-by-{{ key }}" href="/metrics/outcomes?{{ tq }}&by={{ key }}#oc-who"{% if by == key %} aria-current="true"{% endif %}>{{ label }}</a>
+        {% endfor %}
+      </div></div>
+    <div class="card__body">
+      <div class="table-wrap">
+      <table class="table" id="oc-who-table"><thead><tr><th scope="col">{{ "Owner" if by == "owner" else "Offering" }}</th><th scope="col" class="num">{{ tl.first_label }}</th>
+        <th scope="col" class="num">Responded</th><th scope="col" class="num">Engaged</th><th scope="col" class="num">Leads</th><th scope="col" class="num">Won</th></tr></thead>
+      <tbody>
+      {% for name, c in tl.groups(by) %}
+        <tr><td><strong>{{ name }}</strong></td>
+          {% for n in c %}<td class="num">{{ top_link(["added", "responded", "engaged", "leads", "won"][loop.index0], n, name, by, name) }}{% if loop.index0 in (1, 2) and c[0] %} <span class="muted">{{ (100 * n / c[0]) | round | int }}%</span>{% endif %}</td>{% endfor %}</tr>
+      {% else %}
+        <tr><td colspan="6" class="muted">Nothing in this selection.</td></tr>
+      {% endfor %}
+      </tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="oc-improve" aria-labelledby="oc-improve-title">
+    <details>
+      <summary class="card__header"><h2 id="oc-improve-title">Where to improve (secondary metrics)</h2></summary>
+      <div class="card__body">
+        <table class="table" id="oc-drops"><tbody>
+        {% for key, label, n in tl.drops %}<tr><td>{{ label }}</td><td class="num">{{ top_link(key, n, label) }}</td></tr>{% endfor %}
+        </tbody></table>
+      </div>
+    </details>
+  </section>
 
   <section class="card" id="oc-outcomes" aria-labelledby="oc-outcomes-title">
     <div class="card__header"><h2 id="oc-outcomes-title">Business outcomes</h2></div>
@@ -48,7 +127,7 @@
       {% for group in groups %}
       <h3 class="oc-group">{{ group }}</h3>
       <div class="oc-tiles" id="oc-group-{{ loop.index }}">
-        {% for t in o.tiles_in(group) %}
+        {% for t in o.tiles_in(group) if t.key not in hidden_tiles %}
         <div class="oc-tile" id="oc-tile-{{ t.key }}">
           <span class="oc-label">{{ t.label }}</span>
           {{ drill_link(t.key, t.events, t.label) }}

@@ -1,26 +1,29 @@
 {# Needs: result (IdeasResult), offerings, focus. Swapped into #kw-ideas. #}
 <section class="card" id="kw-ideas-card" aria-labelledby="kw-ideas-title">
-  <div class="card__header"><h2 id="kw-ideas-title">Review AI ideas</h2>
-    <span class="muted">from {{ result.winners }} winning and {{ result.noise }} noise posts{% if result.model %} · {{ result.model }}{% endif %}{% if result.cost_usd_micros %} · cost {{ result.cost_usd_micros|usd }}{% endif %}</span></div>
+  <div class="card__header"><h2 id="kw-ideas-title">Review AI ideas{% if result.offering_name %} · {{ result.offering_name }}{% endif %}</h2>
+    <span class="muted" id="kw-ideas-basis">{% if result.learn == "engaged" %}learned from {{ result.replied }} replied enquir{{ "y" if result.replied == 1 else "ies" }} ({{ result.leads }} lead{{ "" if result.leads == 1 else "s" }}, {{ result.won }} won) and {{ result.ignored_total }} ignored posts{% else %}from {{ result.winners }} winning and {{ result.noise }} noise posts{% endif %}{% if result.model %} · {{ result.model }}{% endif %}{% if result.cost_usd_micros %} · cost {{ result.cost_usd_micros|usd }}{% endif %}</span></div>
   <div class="card__body stack">
     {% if not result.ideas and not result.retire %}
-      <p class="muted" id="kw-ideas-empty">The AI had no new ideas this time{% if result.dropped %} ({{ result.dropped }} proposals were duplicates or invalid){% endif %}.</p>
+      <p class="muted" id="kw-ideas-empty">No idea qualified this time: each needs at least 1 {{ "replied" if result.learn == "engaged" else "winning" }} post using its wording, and must be rarer in ignored posts.</p>
     {% else %}
     <form class="stack" id="kw-apply-form" method="post" action="/keywords/ideas/apply" hx-post="/keywords/ideas/apply" hx-swap="none" hx-disabled-elt="find button">
       <input type="hidden" name="back" value="">
       {% if result.ideas %}
-      <div class="row"><label class="enquiry__select"><input type="checkbox" data-select-all=".idea-pick" checked aria-label="Tick every idea"> All ideas</label></div>
+      <p class="hint">Nothing is added until you tick it. Added keywords run as a <strong>trial</strong> on their first 50 posts; then you keep or pause them.</p>
       <div class="table-wrap"><table class="table" id="kw-ideas-table">
-        <thead><tr><th scope="col"><span class="visually-hidden">Add</span></th><th scope="col">Keyword (editable)</th><th scope="col">Offering</th><th scope="col">Why</th></tr></thead>
+        <thead><tr><th scope="col"><span class="visually-hidden">Add</span></th><th scope="col">What it adds (editable)</th><th scope="col">Offering</th>
+          <th scope="col" class="num">In {{ "engaged" if result.learn == "engaged" else "winning" }} posts</th><th scope="col" class="num">In ignored posts</th><th scope="col">Example post</th></tr></thead>
         <tbody>
         {% for idea in result.ideas %}
           <tr data-kind="{{ idea.kind }}">
-            <td><input type="checkbox" class="idea-pick" name="pick" value="{{ loop.index0 }}" checked aria-label="Add {{ idea.phrase }}"></td>
+            <td><input type="checkbox" class="idea-pick" name="pick" value="{{ loop.index0 }}" aria-label="Add {{ idea.phrase }}"></td>
             <td><input class="input" name="phrase" value="{{ idea.phrase }}" maxlength="100" aria-label="Keyword text">
-              <div class="muted">{{ idea.kind|capitalize }}{% if idea.based_on %} of "{{ idea.based_on }}"{% endif %}</div></td>
+              <div class="muted">{{ idea.reason }}</div></td>
             <td><select class="select" name="idea_offering" aria-label="Offering"><option value="">No offering</option>
               {% for o in offerings %}<option value="{{ o.id }}"{% if idea.offering_id == o.id %} selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></td>
-            <td>{{ idea.reason }}{% if idea.evidence %}<details><summary class="muted">Evidence ({{ idea.evidence|length }})</summary><ul>{% for e in idea.evidence %}<li class="muted">"{{ e }}"</li>{% endfor %}</ul></details>{% endif %}</td>
+            <td class="num mono">{{ idea.engaged_n }}{% if result.engaged_total %} <span class="muted">of {{ result.engaged_total }}</span>{% endif %}</td>
+            <td class="num mono">{{ idea.ignored_n }}{% if result.ignored_total %} <span class="muted">of {{ result.ignored_total }}</span>{% endif %}</td>
+            <td class="muted">{% if idea.example %}"{{ idea.example }}"{% endif %}</td>
           </tr>
         {% endfor %}
         </tbody>
@@ -36,9 +39,13 @@
       </ul>
       {% endif %}
       {% if result.avoid %}<p class="hint" id="kw-avoid">Wording that attracts noise: {{ result.avoid|join("; ") }}</p>{% endif %}
-      <div class="row"><button class="btn btn--primary" id="btn-kw-apply" type="submit">Add ticked ideas{% if result.retire %} and pause ticked keywords{% endif %}</button>
-        {% if result.dropped %}<span class="hint">{{ result.dropped }} proposal{{ "s" if result.dropped != 1 }} dropped (duplicates or invalid).</span>{% endif %}</div>
+      <div class="row"><button class="btn btn--primary" id="btn-kw-apply" type="submit">Add ticked ideas{% if result.retire %} and pause ticked keywords{% endif %}</button></div>
     </form>
+    {% endif %}
+    {% if result.left_out %}
+    <details id="kw-left-out"><summary>Left out ({{ result.left_out|length }})</summary>
+      <ul class="item-list">{% for phrase, why in result.left_out %}<li><strong>{{ phrase }}</strong> <span class="muted">· {{ why }}</span></li>{% endfor %}</ul>
+    </details>
     {% endif %}
   </div>
 </section>

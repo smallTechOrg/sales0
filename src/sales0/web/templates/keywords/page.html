@@ -36,13 +36,26 @@
         <div class="card__body">
           <form class="stack" id="kw-ideas-form" method="post" action="/keywords/ideas" hx-post="/keywords/ideas" hx-target="#kw-ideas" hx-swap="innerHTML"
                 hx-indicator="#kw-ideas-indicator" hx-disabled-elt="#btn-kw-ideas">
+            <div class="field"><label class="field__label" for="kw-learn">Learn from</label>
+              <select class="select" id="kw-learn" name="learn">
+                <option value="engaged" selected>Posts that replied or became leads</option>
+                <option value="all">All real enquiries</option>
+              </select></div>
+            <div class="field"><label class="field__label" for="kw-idea-offering">Offering</label>
+              <select class="select" id="kw-idea-offering" name="offering_id">
+                <option value="">All offerings (only with "All real enquiries")</option>
+                {% set ic = idea_counts or {} %}
+                {% for o in offerings if o.active %}{% set c = ic.get(o.id) %}
+                <option value="{{ o.id }}"{% if loop.first %} selected{% endif %}>{{ o.name }} · {{ c.replied if c else 0 }} replied, {{ c.leads if c else 0 }} lead{{ "" if c and c.leads == 1 else "s" }}</option>
+                {% endfor %}
+              </select></div>
             <div class="field"><label class="field__label" for="kw-focus">Focus (optional)</label>
               <input class="input" id="kw-focus" name="focus" maxlength="300" placeholder="e.g. more BFSI and manufacturing, Pune and Mumbai"></div>
             <div class="row">
               <button class="btn btn--primary" id="btn-kw-ideas" type="submit">Get AI suggestions</button>
-              <span class="htmx-indicator" id="kw-ideas-indicator" role="status"><span class="spinner" aria-hidden="true"></span>&nbsp;Reading your winning and noise posts... up to a minute.</span>
+              <span class="htmx-indicator" id="kw-ideas-indicator" role="status"><span class="spinner" aria-hidden="true"></span>&nbsp;Reading your engaged and ignored posts... up to a minute.</span>
             </div>
-            <p class="hint">One call to the strongest model over the posts that became real enquiries, the ones that were noise, and every keyword's results. You review the ideas before anything is added.</p>
+            <p class="hint">One call to the strongest model, one offering at a time, over the posts where the buyer really replied or became a lead (most engaged first), the ones that were ignored, and every keyword's results. It needs at least 1 replied enquiry in the offering. Ideas that mean the same as a keyword we have (on, paused or removed), or that are just as common in ignored posts, are left out. You review the ideas before anything is added; added ones run as a trial on their first 50 posts.</p>
           </form>
         </div>
       </section>

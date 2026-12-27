@@ -75,7 +75,7 @@ def _ctx(db: Session, params: dict[str, str]) -> dict[str, Any]:
         "discards": criteria_service.discards_by_offering(db) if params["view"] == "offering" else {},
         "group_names": offerings_service.list_group_names(db),
         "tier_counts": insights.tier_counts(stats), "tier_labels": insights.TIER_LABELS, "tiers": insights.TIER_ORDER,
-        "offerings": offerings, "views": insights.VIEWS, "sorts": insights.SORTS,
+        "offerings": offerings, "views": insights.VIEWS, "sorts": insights.SORTS, "trial_posts": keywords_service.TRIAL_POSTS,
     }
 
 
@@ -110,7 +110,8 @@ def keywords_page(request: Request, db: Session = Depends(get_db)) -> Response:
     if is_htmx(request) and request.headers.get("HX-Target") == "keyword-results":
         return _results(request, db, params)
     flash = pop_flash(request)
-    response = render_page(request, db, "keywords/page.html", {**_ctx(db, params), "flash": flash})
+    response = render_page(request, db, "keywords/page.html", {**_ctx(db, params), "flash": flash,
+                                                               "idea_counts": keyword_ideas.offering_counts(db)})
     if flash:
         clear_flash(response)
     return response
@@ -170,6 +171,20 @@ def toggle_keyword(
     def act() -> Response:
         view = keywords_service.set_keyword_active(db, keyword_id, active.strip().lower() in {"true", "1", "on"}, actor_user_id=admin.id)
         return _done(request, db, back, f"'{view.text}' {'active' if view.active else 'paused'}.")
+
+    return crm_guard(request, BACK, act, db)
+
+
+@router.post("/keywords/{keyword_id}/trial", response_model=None)
+def end_trial(
+    request: Request, keyword_id: PathId, decision: str = Form(""), back: str = Form(""),
+    db: Session = Depends(get_db), admin: TeamMember = Depends(require_admin),
+) -> Response:
+    """SMA-270: after its trial a keyword added from the AI ideas is kept (stays on) or paused."""
+
+    def act() -> Response:
+        view = keywords_service.end_trial(db, keyword_id, decision, actor_user_id=admin.id)
+        return _done(request, db, back, f"'{view.text}' {'kept' if decision == 'keep' else 'paused'} after its trial.")
 
     return crm_guard(request, BACK, act, db)
 
@@ -264,14 +279,16 @@ def add_library(request: Request, back: str = Form(""), db: Session = Depends(ge
 
 @router.post("/keywords/ideas", response_model=None)
 def ideas(
-    request: Request, focus: str = Form(""), db: Session = Depends(get_db), admin: TeamMember = Depends(require_admin),
-    llm: LLMClient = Depends(get_llm),
+    request: Request, focus: str = Form(""), learn: str = Form("engaged"), offering_id: str = Form(""),
+    db: Session = Depends(get_db), admin: TeamMember = Depends(require_admin), llm: LLMClient = Depends(get_llm),
 ) -> Response:
-    """One AI call; the answer is a review list (nothing is stored until the team adds what it ticks)."""
+    """One AI call; the answer is a review list (nothing is stored until the team adds what it ticks). SMA-270: learns
+    from one offering's posts that replied or became leads (default), or from all real enquiries."""
 
     def act() -> Response:
         try:
-            result = keyword_ideas.generate(db, llm, focus=focus)
+            result = keyword_ideas.generate(db, llm, focus=focus, learn=learn,
+                                            offering_id=int(offering_id) if offering_id.isdigit() else None)
         except (LLMAuthError, LLMModelNotFound) as exc:
             db.commit()  # keep the error llm_calls row
             raise DomainError("llm_unavailable", f"The AI service refused the request ({type(exc).__name__}) - check the API key and "
@@ -280,7 +297,8 @@ def ideas(
         offerings = list(db.scalars(select(Offering).order_by(Offering.sort_order, Offering.id)))
         if wants_json(request):
             return envelope_ok({"ideas": [i.__dict__ for i in result.ideas], "retire": [r.__dict__ for r in result.retire],
-                                "avoid": result.avoid, "cost_usd_micros": result.cost_usd_micros, "model": result.model})
+                                "avoid": result.avoid, "left_out": [{"phrase": p, "why": w} for p, w in result.left_out],
+                                "learn": result.learn, "cost_usd_micros": result.cost_usd_micros, "model": result.model})
         html = render_html(request, "keywords/_ideas.html", {"result": result, "offerings": offerings, "focus": focus})
         n = len(result.ideas)
         return HTMLResponse(html + cost_badge_oob(db) + toast_html(f"{n} idea{'' if n == 1 else 's'} ready to review."))
@@ -307,11 +325,12 @@ def apply_ideas(
             o = idea_offering[i] if i < len(idea_offering) else ""
             by_offering.setdefault(int(o) if o.isdigit() else None, []).append(phrase[i])
         for oid, texts in by_offering.items():
-            r = keywords_service.bulk_add(db, texts, offering_id=oid, actor_user_id=admin.id)
+            r = keywords_service.bulk_add(db, texts, offering_id=oid, actor_user_id=admin.id, trial=True)  # SMA-270
             added += r.added
             skipped += len(r.duplicates) + len(r.invalid)
         paused = keywords_service.bulk_update(db, pause_ids, "pause", actor_user_id=admin.id) if pause_ids else 0
-        parts = [f"Added {len(added)} keyword{'' if len(added) == 1 else 's'}"]
+        parts = [f"Added {len(added)} keyword{'' if len(added) == 1 else 's'}"
+                 + (f" as a trial on their first {keywords_service.TRIAL_POSTS} posts" if added else "")]
         if paused:
             parts.append(f"paused {paused}")
         if skipped:

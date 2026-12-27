@@ -67,6 +67,13 @@ class KeywordStat:
     leads: int = 0
     won: int = 0
     tier: str = "new"
+    trial: bool = False  # SMA-270: added from the AI ideas, on trial for its first TRIAL_POSTS posts
+
+    @property
+    def trial_done(self) -> bool:
+        from sales0.services.keywords import TRIAL_POSTS
+
+        return self.trial and self.scanned >= TRIAL_POSTS
 
     @property
     def rate(self) -> float:
@@ -131,7 +138,7 @@ def keyword_stats(db: Session) -> list[KeywordStat]:
         stats[k.id] = KeywordStat(
             id=k.id, text=k.text, active=k.active, offering_id=k.offering_id, offering_name=o.name if o else k.group_name,
             offering_active=o.active if o else True, suggested=k.suggested_key is not None, scanned=k.scanned_total or 0,
-            relevant=k.relevant_total or 0, last_run_at=k.last_run_at, created_at=k.created_at,
+            relevant=k.relevant_total or 0, last_run_at=k.last_run_at, created_at=k.created_at, trial=bool(k.trial),
         )
     if stats:
         by_text = {s.text.lower(): s.id for s in stats.values()}
