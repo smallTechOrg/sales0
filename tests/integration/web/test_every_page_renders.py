@@ -52,8 +52,8 @@ CRM_PAGES = {
     "/import": 'id="csv-form"',
     "/metrics": 'id="weekly-table"',
     "/metrics/analytics": 'id="an-funnel"',
-    "/metrics/outcomes": 'id="oc-outcomes"',  # SMA-69: the rebuilt Metrics page
-    "/metrics/outcomes?period=13w": 'id="oc-funnel"',
+    "/metrics/outcomes": 'id="oc-results-table"',  # SMA-69, SMA-274: the condensed Metrics page
+    "/metrics/outcomes?period=13w&tab=closed": 'id="oc-reasons"',
     "/metrics/outcomes/drill/enquiries_added": 'id="oc-drill-table"',
     "/metrics/outcomes/topline?step=added": 'id="oc-top-table"',
     "/status": 'id="health-table"',

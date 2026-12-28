@@ -38,6 +38,10 @@ PERIODS: dict[str, tuple[str, int | None]] = {
     "4w": ("Last 4 weeks", 28), "month": ("This month", None), "8w": ("Last 8 weeks", 56), "13w": ("Last quarter", 91),
 }
 DEFAULT_PERIOD = "4w"
+# SMA-274: complete Monday-to-Sunday weeks ("wk0" = the latest complete week, "wk1" the one before ...); the page default
+WEEK_PREFIX = "wk"
+WEEK_CHOICES = 12
+PAGE_DEFAULT = "wk0"
 CUSTOM = "custom"  # SMA-144: a start and an end date picked from the calendar
 MAX_CUSTOM_DAYS = 731
 LOW_N = 20  # rows with fewer enquiries than this are flagged: a small sample is not a trend
@@ -196,6 +200,7 @@ class Outcomes:
     coverage: list[Coverage]
     enquiry_to_customer: tuple[int, int]
     facts: list[Fact] = field(default_factory=list)
+    reasons_by_pipeline: dict[str, list[tuple[str, int]]] = field(default_factory=dict)
 
     @property
     def compare_label(self) -> str:
@@ -270,8 +275,34 @@ def custom_range(start_date: date | None, end_date: date | None, now: datetime |
     return start_date, end_date
 
 
+def week_back(period: str) -> int | None:
+    """"wk3" -> 3 (weeks before the latest complete week); None for any other period."""
+    rest = period[len(WEEK_PREFIX):] if period.startswith(WEEK_PREFIX) else ""
+    return int(rest) if rest.isdigit() and int(rest) < 520 else None
+
+
+def week_dates(n: int, now: datetime | None = None) -> tuple[date, date]:
+    """(Monday, Sunday) of the complete week ``n`` weeks before the latest complete one."""
+    today = ensure_utc(now or utcnow()).astimezone(get_settings().tz).date()
+    monday = today - timedelta(days=today.weekday()) - timedelta(days=7 * (n + 1))
+    return monday, monday + timedelta(days=6)
+
+
+def week_choices(now: datetime | None = None, n: int = WEEK_CHOICES) -> list[tuple[str, str]]:
+    out = []
+    for i in range(n):
+        mon, sun = week_dates(i, now)
+        span = f"{mon.day}-{sun.day} {sun:%b}" if mon.month == sun.month else f"{mon.day} {mon:%b}-{sun.day} {sun:%b}"
+        out.append((f"{WEEK_PREFIX}{i}", f"Week: {span}"))
+    return out
+
+
 def window(period: str, now: datetime | None = None, *, start_date: date | None = None, end_date: date | None = None
            ) -> tuple[str, datetime, datetime]:
+    n = week_back(period)
+    if n is not None:
+        mon, sun = week_dates(n, now)
+        return f"{WEEK_PREFIX}{n}", _day_start(mon), _day_start(sun + timedelta(days=1))
     if period == CUSTOM:
         first, last = custom_range(start_date, end_date, now)
         return CUSTOM, _day_start(first), _day_start(last + timedelta(days=1))
@@ -292,6 +323,9 @@ def labels(period: str, start: datetime, end: datetime) -> tuple[str, str]:
     tz = get_settings().tz
     first, last = start.astimezone(tz).date(), (end - timedelta(seconds=1)).astimezone(tz).date()
     days = (last - first).days + 1
+    if week_back(period) is not None:
+        before_first, before_last = first - timedelta(days=7), first - timedelta(days=1)
+        return (f"the week of {_fmt(first)} to {_fmt(last)}", f"the week before ({_fmt(before_first)} to {_fmt(before_last)})")
     if period == CUSTOM:
         before_first, before_last = first - timedelta(days=days), first - timedelta(days=1)
         return (f"{_fmt(first)} to {_fmt(last)} ({days} day{'s' if days != 1 else ''})",
@@ -503,8 +537,8 @@ def _dedupe_people(facts: list[Fact]) -> list[Fact]:
     return out
 
 
-def facts_for(db: Session, start: datetime, end: datetime, *, offering_id: int | None = None, ctx: _Ctx | None = None
-              ) -> tuple[list[Fact], list[tuple[Any, ...]]]:
+def facts_for(db: Session, start: datetime, end: datetime, *, offering_id: int | None = None, ctx: _Ctx | None = None,
+              owner_id: int | None = None) -> tuple[list[Fact], list[tuple[Any, ...]]]:
     ctx = ctx or _Ctx(db)
     enq, rows = _enquiry_facts(db, ctx, start, end)
     facts = _dedupe_people(enq + _stage_facts(db, ctx, start, end) + _activity_facts(db, ctx, start, end)
@@ -514,6 +548,10 @@ def facts_for(db: Session, start: datetime, end: datetime, *, offering_id: int |
         offering_enquiries = set(db.scalars(select(Enquiry.id).where(Enquiry.offering_id == offering_id)))
         facts = [f for f in facts if (f.company_id in allowed) or (f.company_id is None and f.enquiry_id in offering_enquiries)]
         rows = [r for r in rows if (r.company_id in allowed) or (r.company_id is None and r.id in offering_enquiries)]
+    if owner_id is not None:  # SMA-274: the company's current owner; decks have no company, so they stay
+        owned = set(db.scalars(select(Company.id).where(Company.owner_member_id == owner_id)))
+        facts = [f for f in facts if f.company_id in owned or f.metric in DECK_METRICS.values()]
+        rows = [r for r in rows if r.company_id in owned]
     return facts, rows
 
 
@@ -718,15 +756,15 @@ def _coverage(db: Session, start: datetime, end: datetime) -> list[Coverage]:
 
 
 def build(db: Session, *, period: str = DEFAULT_PERIOD, offering_id: int | None = None, now: datetime | None = None,
-          start_date: date | None = None, end_date: date | None = None) -> Outcomes:
+          start_date: date | None = None, end_date: date | None = None, owner_id: int | None = None) -> Outcomes:
     from sales0.services import activity
 
     activity.sync(db)  # the stage history follows the timeline before anything is counted
     period, start, end = window(period, now, start_date=start_date, end_date=end_date)
     span = end - start
     ctx = _Ctx(db)
-    facts, rows = facts_for(db, start, end, offering_id=offering_id, ctx=ctx)
-    prev, _prev_rows = facts_for(db, start - span, start, offering_id=offering_id, ctx=ctx)
+    facts, rows = facts_for(db, start, end, offering_id=offering_id, ctx=ctx, owner_id=owner_id)
+    prev, _prev_rows = facts_for(db, start - span, start, offering_id=offering_id, ctx=ctx, owner_id=owner_id)
     tiles = _tiles(facts, prev, ctx.outreach)
     closed = [f for f in facts if f.metric in ("enquiries_closed", "outreach_closed", "lead_lost")]
     by_cat: Counter[str] = Counter()
@@ -736,6 +774,16 @@ def build(db: Session, *, period: str = DEFAULT_PERIOD, offering_id: int | None 
             continue
         seen.add((f.key, f.metric))
         by_cat[CLOSE_CATEGORY_LABELS.get(f.category or "other", "Other")] += 1
+    # SMA-274: closed reasons for each pipeline (a lost lead belongs to the pipeline its company came through)
+    by_pipe: dict[str, Counter[str]] = {"Enquiry sourcing": Counter(), "Prospect outreach": Counter()}
+    seen_p: set[tuple[str, str]] = set()
+    for f in closed:
+        pipe = ("Prospect outreach" if f.metric == "outreach_closed" or (f.metric == "lead_lost" and ctx.outreach(None, f.company_id))
+                else "Enquiry sourcing")
+        if (f.key, pipe) in seen_p:
+            continue
+        seen_p.add((f.key, pipe))
+        by_pipe[pipe][CLOSE_CATEGORY_LABELS.get(f.category or "other", "Other")] += 1
     from_stage: Counter[str] = Counter()
     for f in closed:
         from_stage["Enquiry" if f.metric == "enquiries_closed" else "Prospect outreach" if f.metric == "outreach_closed" else "Lead"] += 1
@@ -744,12 +792,14 @@ def build(db: Session, *, period: str = DEFAULT_PERIOD, offering_id: int | None 
     added_rows = rows
     cust = {c for c in db.scalars(select(Client.company_id).where(Client.company_id.is_not(None)))}
     e2c = (len({r.company_id for r in added_rows if r.company_id in cust}), len(added_rows))
-    return Outcomes(
+    out = Outcomes(
         period, labels(period, start, end)[0], start, end, tiles, _funnel(db, facts, rows), _breakdowns(db, ctx, facts, rows),
         by_cat.most_common(), from_stage.most_common(), sorted(leads_now), _targets(db, facts, start, end), _coverage(db, start, end),
         e2c, facts,
     )
+    out.reasons_by_pipeline = {k: v.most_common() for k, v in by_pipe.items()}
+    return out
 
 
-__all__ = ["CUSTOM", "DEFAULT_PERIOD", "custom_range", "labels", "GROUPS", "LOW_N", "METRICS", "PERIODS", "TARGET_KEYS", "Fact", "Outcomes", "build", "facts_for",
+__all__ = ["CUSTOM", "DEFAULT_PERIOD", "PAGE_DEFAULT", "week_choices", "week_dates", "week_back", "custom_range", "labels", "GROUPS", "LOW_N", "METRICS", "PERIODS", "TARGET_KEYS", "Fact", "Outcomes", "build", "facts_for",
            "set_target", "stored_targets", "window"]

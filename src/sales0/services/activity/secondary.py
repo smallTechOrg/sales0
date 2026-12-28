@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime, time
+from datetime import UTC, date, datetime, time
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -274,12 +274,16 @@ def _counters(db: Session, lo: datetime, hi: datetime, cache: dict | None = None
     }
 
 
-def build(db: Session, *, n_weeks: int = DEFAULT_WEEKS, now: datetime | None = None) -> Secondary:
+def build(db: Session, *, n_weeks: int = DEFAULT_WEEKS, now: datetime | None = None, last_monday: date | None = None) -> Secondary:
+    """``last_monday``: end with that week (SMA-274: the Metrics page shows complete weeks only); else end with the current one."""
     from sales0.services import activity
+    from sales0.services.metrics.weeks import week_for_date, weeks_ending
 
     activity.sync(db)  # the stage history follows the timeline before anything is counted
     n_weeks = n_weeks if n_weeks in WEEK_CHOICES else DEFAULT_WEEKS
-    weeks = last_weeks(ensure_utc(now or utcnow()), get_settings().tz, n_weeks)
+    tz = get_settings().tz
+    weeks = (weeks_ending(week_for_date(last_monday, tz), tz, n_weeks) if last_monday
+             else last_weeks(ensure_utc(now or utcnow()), tz, n_weeks))
     b = Bucketer(weeks)
     counters = _counters(db, b.lo, b.hi)
     tg = targets(db)
