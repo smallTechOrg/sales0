@@ -86,6 +86,7 @@ FLAGS = ("repeat_poster", "competitor_mention", "no_follow_up")
 SOURCES = ("enquiry", "sheet", "manual", "import")
 CLOSE_REASONS: tuple[tuple[str, str], ...] = (
     ("no_response", "No response"),
+    ("dormant", "Dormant (went quiet)"),
     ("lost", "Lost"),
     ("not_interested", "Not interested"),
 )
@@ -183,7 +184,8 @@ def _move_ctx() -> dict[str, Any]:
         ("Leads", [(f"lead:{s}", lifecycle_service.SUB_LABELS[s], STATUS_HELP[s]) for s in COMPANY_SUB_STATUSES["lead"]]),
         ("Customer", [("client", "Customer (won)", STATUS_HELP["active"])]),
         ("Close", [(f"closed:{k}", label, lifecycle_service.CLOSE_HELP[k]) for k, label in (
-            ("not_interested", "Not interested / Lost"), ("dormant", "No response (dormant)"), ("do_not_contact", "Do not contact"))]),
+            ("not_interested", "Not interested / Lost"), ("no_response", "No response"), ("dormant", "Dormant"),
+            ("do_not_contact", "Do not contact"))]),
     ]
     help_map = {t: h for _g, items in groups for t, _l, h in items}
     help_map["client"] = STATUS_HELP["active"]

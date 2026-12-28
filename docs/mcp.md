@@ -51,6 +51,7 @@ so validation, timeline entries and side effects match a click in the app.
 | `move_company_stage` | `company_id` or `name`, `stage` (`prospect:<stage>`, `lead:<stage>`, `client`, `closed:<off-ramp>`), `reason` | moves the company like a board drag (`crm.lifecycle.move_to`) |
 | `add_note` | `company_id` / `name` (company note) or `contact_id` (person note), `text` | a timeline note (`crm.timeline.add_note`) |
 | `log_touch` | `company_id` / `name` and/or `contact_id`, `how` (email/call/whatsapp/linkedin/meeting/other), `text`, `happened_on` | an entry in the company's follow-up log, no AI (`crm.followup_log.add_note`); a first touch records the contact date and schedules the usual follow-ups, as in the app |
+| `save_person` | `company_id` / `name`, `full_name`, `email`, `phone`, `title`, `linkedin_url`, `role`; `contact_id` to update someone | adds a person to the company like the Add person form (`crm.lifecycle.add_person`; an email already on file matches that person), or updates the given person and links them to the company (SMA-277) |
 | `create_follow_up` | `company_id` / `name`, `due_on`, `note`, `channel`, `assignee` (name; default the asker), `contact_id` | a follow-up on the open lead, else the primary prospect (`crm.followups.add_custom`) |
 | `snooze_follow_up` | `follow_up_id`, `due_on` | new due date (`crm.followups.snooze`) |
 | `complete_follow_up` | `follow_up_id`, `channel`, `note` | marks it done (`crm.followups.complete`) |

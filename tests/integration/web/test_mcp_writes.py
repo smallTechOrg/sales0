@@ -99,7 +99,7 @@ def today() -> Any:
 def test_tools_list_marks_writes_without_read_only_hint(mcp: TestClient) -> None:
     tools = {t["name"]: t for t in mcp.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=AUTH)
              .json()["result"]["tools"]}
-    assert WRITE_NAMES == {"move_company_stage", "add_note", "log_touch", "create_follow_up", "snooze_follow_up",
+    assert WRITE_NAMES == {"move_company_stage", "add_note", "log_touch", "save_person", "create_follow_up", "snooze_follow_up",
                            "complete_follow_up", "draft_outreach_email"}
     for name, t in tools.items():
         props = t["inputSchema"]["properties"]
@@ -192,6 +192,32 @@ def test_add_note_on_company_and_person(mcp: TestClient, fake: FakeZer0, world: 
                           .where(TimelineEvent.kind == "note", TimelineEvent.body.in_(("Budget approved for Q1", "Prefers WhatsApp")))).all()
     assert sorted(rows) == [("company", "Priya Rao", world["priya"]), ("contact", "Priya Rao", world["priya"])]
     assert "not both" in err(mcp, "add_note", {"contact_id": world["dev"], "company_id": world["acme"], "text": "x"}, ed)
+
+
+def test_save_person_adds_matches_and_updates_sma277(mcp: TestClient, fake: FakeZer0, world: dict[str, int]) -> None:
+    from sales0.db.models import Contact, ContactLink
+
+    ed = fake.mint(roles=["editor"])
+    out = ok(mcp, "save_person", {"name": "Lonely Co", "full_name": "Hetasi Mehta", "email": "Hetasi.Mehta@lonely.example",
+                                  "phone": "+91 98765 43210", "title": "L&D Manager", "role": "Decision maker"}, ed)
+    assert out["changed"] is True and out["company_id"] == world["lonely"] and "Added Hetasi Mehta at Lonely Co" in out["summary"]
+    assert out["email"] == "hetasi.mehta@lonely.example" and out["title"] == "L&D Manager" and out["url"].endswith(f"/companies/{world['lonely']}")
+    hid = out["contact_id"]
+    with session_scope() as db:
+        c = db.get(Contact, hid)
+        assert c is not None and c.company_id == world["lonely"]
+        link = db.scalar(select(ContactLink).where(ContactLink.contact_id == hid, ContactLink.entity_type == "company"))
+        assert link is not None and link.entity_id == world["lonely"] and link.role == "Decision maker"
+    # the same email again is the same person, not a duplicate
+    again = ok(mcp, "save_person", {"company_id": world["lonely"], "full_name": "Hetasi Mehta", "email": "hetasi.mehta@lonely.example"}, ed)
+    assert again["changed"] is False and again["contact_id"] == hid
+    # update by contact_id: a new title and a new primary email
+    upd = ok(mcp, "save_person", {"company_id": world["lonely"], "contact_id": hid, "title": "Head of L&D", "email": "hetasi@lonely.example"}, ed)
+    assert upd["changed"] is True and upd["title"] == "Head of L&D" and upd["email"] == "hetasi@lonely.example"
+    with session_scope() as db:
+        assert db.scalar(select(func.count()).select_from(Contact).where(Contact.full_name == "Hetasi Mehta")) == 1
+    assert "at least full_name, email or linkedin_url" in err(mcp, "save_person", {"company_id": world["acme"], "title": "CEO"}, ed)
+    assert "No person with contact_id 4242" in err(mcp, "save_person", {"company_id": world["acme"], "contact_id": 4242, "title": "x"}, ed)
 
 
 def test_log_touch_records_the_contact(mcp: TestClient, fake: FakeZer0, world: dict[str, int]) -> None:

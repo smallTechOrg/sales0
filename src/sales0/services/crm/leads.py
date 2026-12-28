@@ -161,7 +161,7 @@ def move_stage(
     new_proposal = proposal_sent_on is not None and proposal_sent_on != ld.proposal_sent_on
     if stage == prev and not edited and not new_proposal:
         return views_for(db, [ld], now=stamp)[0]
-    ld.stage, ld.stage_source = stage, "app"
+    ld.stage, ld.stage_source, ld.close_reason = stage, "app", None  # SMA-281: lifecycle.go_off_ramp sets close_reason after
     ld.actor, ld.actor_member_id, ld.updated_at = actor.label[:80], actor.member_id, stamp
     if stage in TERMINAL_LEAD_STAGES:
         if ld.closed_at is None:

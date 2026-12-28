@@ -207,6 +207,61 @@ def log_touch(db: Session, args: dict[str, Any], member: TeamMember) -> dict[str
                  contacted_at=p.contacted_at.isoformat(timespec="seconds") if p.contacted_at else None)
 
 
+# ---------------------------------------------------------------------- 2b. people (SMA-277)
+PERSON_FIELDS = ("full_name", "email", "phone", "title", "linkedin_url", "role")
+
+
+def _person_fields(view: Any) -> dict[str, Any]:
+    return {"full_name": view.full_name, "email": view.email, "phone": view.phone, "title": view.title, "linkedin_url": view.linkedin_url}
+
+
+def save_person(db: Session, args: dict[str, Any], member: TeamMember) -> dict[str, Any]:
+    """Add a person to a company, or update one (contact_id): the same services as the company page's Add person form
+    and the person page. An email already on file matches that person instead of making a second one."""
+    from sales0.services.crm import contacts as contacts_mod
+
+    vals = {k: _text(args, k, 300 if k != "linkedin_url" else 1000) for k in PERSON_FIELDS}
+    contact_id = _id(args, "contact_id")
+    co = _company(db, args)
+    actor = Actor.of_member(member)
+    path = _company_path(co.id)
+    if contact_id is None:
+        if not (vals["full_name"] or vals["email"] or vals["linkedin_url"]):
+            raise ToolError("Give at least full_name, email or linkedin_url")
+        from sales0.services.crm import _keys
+
+        existing = contacts_mod._find_match(  # noqa: SLF001  (the same match add_person makes, read before it runs)
+            db, emails=_keys.all_emails(vals["email"]), slug=_keys.linkedin_slug_of(vals["linkedin_url"] or "") or None,
+            digits=_keys.phone_digits(vals["phone"]), name=vals["full_name"], company_id=co.id)
+        before = _person_fields(contacts_mod.views_for(db, [existing])[0]) if existing else None
+        view = lifecycle.add_person(db, co.id, full_name=vals["full_name"], email=vals["email"], phone=vals["phone"],
+                                    title=vals["title"], linkedin_url=vals["linkedin_url"], role=vals["role"], actor=actor)
+        after = _person_fields(view)
+        who = view.full_name or view.email or "the person"
+        if before is not None and before == after:
+            return _done(f"{who} is already at {co.name} with those details; nothing changed.", False, path,
+                         company_id=co.id, contact_id=view.id, **after)
+        verb = "Updated" if before is not None else "Added"
+        return _done(f"{verb} {who} at {co.name}.", True, path, company_id=co.id, contact_id=view.id, **after)
+    person = _contact(db, contact_id)
+    before = _person_fields(contacts_mod.views_for(db, [person])[0])
+    upd = {k: vals[k] for k in ("full_name", "title", "linkedin_url") if vals[k] is not None}
+    if upd:
+        contacts_mod.update_contact(db, person.id, actor=actor, **upd)
+    if vals["email"] and vals["email"].lower() != (before["email"] or "").lower():
+        contacts_mod.add_email(db, person.id, vals["email"], primary=True, actor=actor)
+    if vals["phone"] and vals["phone"] != before["phone"]:
+        contacts_mod.add_phone(db, person.id, vals["phone"], primary=True, actor=actor)
+    linked = person.company_id == co.id
+    if vals["role"] is not None or not linked:
+        lifecycle.set_person_role(db, co.id, person.id, vals["role"])
+    after = _person_fields(contacts_mod.views_for(db, [db.get(Contact, person.id)])[0])
+    who = after["full_name"] or after["email"] or f"contact {person.id}"
+    if before == after and linked and vals["role"] is None:
+        return _done(f"{who} already has those details; nothing changed.", False, path, company_id=co.id, contact_id=person.id, **after)
+    return _done(f"Updated {who} at {co.name}.", True, path, company_id=co.id, contact_id=person.id, **after)
+
+
 # ---------------------------------------------------------------------- 3. follow-ups
 def create_follow_up(db: Session, args: dict[str, Any], member: TeamMember) -> dict[str, Any]:
     due = _day(args, "due_on")
@@ -385,7 +440,8 @@ WRITE_TOOLS: list[Tool] = [
         "move_company_stage",
         "sales0 CRM: move a company (prospect / lead / customer) to another pipeline stage, exactly like dragging its card "
         "on the board. stage is `prospect:<new|contacted|follow_up|final_follow_up>`, `lead:<qualified|engaged|on_hold>`, "
-        "`client`, or `closed:<not_interested|dormant|do_not_contact|lost_client>`. Give company_id (preferred) or name." + _WRITE,
+        "`client`, or `closed:<not_interested|no_response|dormant|do_not_contact|lost_client>` (no_response = never replied; "
+        "dormant = replied or showed interest earlier, then went quiet). Give company_id (preferred) or name." + _WRITE,
         {"type": "object", "properties": {
             "company_id": _COMPANY_ID, "name": _NAME,
             "stage": {"type": "string", "enum": list(lifecycle.MOVE_TARGETS), "description": "Where the company goes."},
@@ -417,6 +473,23 @@ WRITE_TOOLS: list[Tool] = [
             "happened_on": {**_DAY, "description": "Optional, YYYY-MM-DD, not in the future (default today)."},
             "asker_slack_id": _ASKER}, "required": ["how", "text"], "additionalProperties": False},
         log_touch, write=True,
+    ),
+    Tool(
+        "save_person",
+        "sales0 CRM: add a person (contact) to a company with their name, email, phone, title, LinkedIn URL and role, as "
+        "the company page's Add person form does. An email already on file matches that person (their details are filled "
+        "in) instead of making a duplicate. To change someone already in sales0, give their contact_id (company_details "
+        "lists people with their ids): the given fields are updated, a new email or phone becomes their primary one, and "
+        "they are linked to the company. Give company_id (preferred) or name." + _WRITE,
+        {"type": "object", "properties": {
+            "company_id": _COMPANY_ID, "name": _NAME,
+            "contact_id": {**_CONTACT_ID, "description": "Optional: update this person instead of adding one."},
+            "full_name": {"type": "string", "maxLength": 200}, "email": {"type": "string", "maxLength": 300},
+            "phone": {"type": "string", "maxLength": 60}, "title": {"type": "string", "maxLength": 200, "description": "Job title."},
+            "linkedin_url": {"type": "string", "maxLength": 1000, "description": "Their LinkedIn profile (linkedin.com/in/...)."},
+            "role": {"type": "string", "maxLength": 100, "description": "Optional: their role at this company, e.g. Decision maker, HR / L&D, Influencer."},
+            "asker_slack_id": _ASKER}, "additionalProperties": False},
+        save_person, write=True,
     ),
     Tool(
         "create_follow_up",

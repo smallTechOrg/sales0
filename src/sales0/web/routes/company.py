@@ -198,6 +198,51 @@ def company_merge_candidates(request: Request, company_id: PathId, merge_q: str 
     return HTMLResponse(render_html(request, "pipeline/_merge_options.html", {"duplicates": found, "merge_q": merge_q}))
 
 
+# ---------------------------------------------------------------------- SMA-280: Ask AI
+def get_llm():  # type: ignore[no-untyped-def]
+    """LLM seam (``app.dependency_overrides[get_llm]`` in tests)."""
+    from sales0.llm import get_llm_client
+
+    return get_llm_client()
+
+
+@router.post("/companies/{company_id}/ask", response_model=None)
+def ask_ai(
+    request: Request, company_id: PathId, question: str = Form(""), db: Session = Depends(get_db),
+    member: TeamMember | None = Depends(get_acting_member_optional), llm=Depends(get_llm),  # type: ignore[no-untyped-def]
+) -> Response:
+    """One AI call over the company's whole history; the answer replaces the Ask AI card (htmx) or shows on the page."""
+    from sales0.llm import LLMAuthError, LLMError, LLMModelNotFound
+    from sales0.services.research import ask as ask_service
+    from sales0.services.research.ask import AskResult
+    from sales0.web.context import render_html
+
+    try:
+        result = ask_service.ask(db, llm, company_id, question, asker=member.name if member is not None else "the team")
+    except DomainError as exc:
+        db.rollback()
+        if wants_json(request) or exc.http_status == 404:
+            raise
+        result = AskResult(status="failed", question=" ".join(question.split())[:1000], error=exc.message)
+    except LLMError as exc:  # auth / model errors: keep the error llm_calls row
+        db.commit()
+        refused = isinstance(exc, LLMAuthError | LLMModelNotFound)
+        result = AskResult(status="failed", question=" ".join(question.split())[:1000],
+                           error=("The AI service refused the request - check the API key and model." if refused
+                                  else "The AI service is unavailable right now. Try again in a minute."))
+    else:
+        db.commit()
+    if wants_json(request):
+        return envelope_ok({"status": result.status, "question": result.question, "answer": result.answer,
+                            "sources": result.sources, "error": result.error})
+    if is_htmx(request):
+        life = lifecycle.life_view(db, company_id)
+        return HTMLResponse(render_html(request, "pipeline/_ask_ai.html", {"life": life, "ask": result}))
+    ctx = company_context(request, db, company_id, member)
+    ctx.update({"duplicates": companies_service.merge_candidates(db, company_id, ""), "merge_q": "", "ask": result})
+    return pl._page(request, db, "pipeline/company.html", ctx)  # noqa: SLF001
+
+
 # ---------------------------------------------------------------------- actions
 def _act(request: Request, db: Session, company_id: int, message: str | None, action) -> Response:  # type: ignore[no-untyped-def]
     back = f"/companies/{company_id}"

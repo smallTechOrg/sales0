@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from sales0.db.engine import build_engine
 from sales0.db.migrate_check import alembic_config, current_revision, head_revision
 from sales0.db.models import (
-    Client, ContactLink, Enquiry, Flag, Lead, Prospect,
+    Client, ContactLink, Enquiry, Flag, Prospect,
     SheetSource, TimelineEvent,
 )
 from tests.integration.db._drift import assert_inline_fks_cascade, drift
@@ -154,10 +154,17 @@ def _seed_duplicates(url: str) -> dict[str, int]:
         lose2 = _old_prospect(s, name="Beta Corp", origin_enquiry_id=e.id, created_at=t, updated_at=t)
         solo = _old_prospect(s, name="Solo Ltd", origin_enquiry_id=other.id, created_at=t, updated_at=t)
         s.execute(update(Enquiry.__table__).where(Enquiry.__table__.c.id == e.id).values(prospect_id=lose.id))  # a LOSER
-        k_lead = Lead(prospect_id=keep.id, opened_at=t, stage="meeting_scheduled")  # the p9 schema
-        l_lead = Lead(prospect_id=lose.id, opened_at=t, stage="meeting_scheduled")  # second OPEN lead -> must be closed
-        s.add_all([k_lead, l_lead])
-        s.flush()
+        # Core with only these columns: leads gains columns in later revisions (q48 close_reason)
+        lead_cols = ("prospect_id", "opened_at", "stage", "stage_source", "opened_by", "actor", "created_at", "updated_at")
+        leads_t = sa.table("leads", sa.column("id"), *[sa.column(c) for c in lead_cols])
+
+        def _old_lead(pid: int) -> SimpleNamespace:
+            return SimpleNamespace(id=s.execute(insert(leads_t).values(
+                prospect_id=pid, opened_at=t, stage="meeting_scheduled", stage_source="app", opened_by="manual", actor="system",
+                created_at=t, updated_at=t).returning(leads_t.c.id)).scalar_one())
+
+        _old_lead(keep.id)  # the p9 schema
+        l_lead = _old_lead(lose.id)  # second OPEN lead -> must be closed
         # Core insert: the FollowUp model also maps q13's ``channel``, which does not exist yet at this revision.
         s.execute(insert(sa.table("follow_ups", *[sa.column(c) for c in ("prospect_id", "kind", "due_on", "note", "auto", "created_at", "updated_at")])).values(
             prospect_id=lose.id, kind="custom", due_on=date(2026, 11, 1), note="ring", auto=False,

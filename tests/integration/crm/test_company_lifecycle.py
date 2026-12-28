@@ -194,3 +194,39 @@ def test_a_recovered_enquiry_is_back_on_the_enquiries_board(db) -> None:
     db.refresh(co)
     assert (co.off_ramp, co.sub_status) == (None, "contacted")
     assert board_of(co.stage, co.sub_status, co.off_ramp, True, co.pipeline_path) == "enquiries"
+
+
+def test_no_response_and_dormant_are_separate_close_reasons_sma281(db) -> None:
+    """No response (never replied) and Dormant (replied or showed interest, then went quiet) are two close reasons:
+    both cancel the follow-ups and can be reopened, each keeps its own label, and a closed company can be switched."""
+    from sales0.db.models import Lead
+    from sales0.services.activity.reasons import categorize
+
+    assert lifecycle.OFF_RAMPS_BY_STAGE["prospect"] == ("not_interested", "no_response", "dormant", "do_not_contact")
+    assert (lifecycle.OFF_RAMP_LABELS["no_response"], lifecycle.OFF_RAMP_LABELS["dormant"]) == ("No response", "Dormant")
+    _, v, co = _accepted(db)
+    prospects.move_stage(db, v.id, "follow_up")
+    lifecycle.go_off_ramp(db, co.id, "no_response", actor=Actor("Ana", None))
+    db.refresh(co)
+    assert (co.off_ramp, co.stage, co.sub_status) == ("no_response", "prospect", "follow_up")
+    assert db.get(Prospect, v.id).closed_reason == "no_response"
+    # switched to Dormant while closed: the closure says so
+    lifecycle.move_to(db, co.id, "closed:dormant", actor=Actor("Ana", None))
+    db.refresh(co)
+    assert co.off_ramp == "dormant" and db.get(Prospect, v.id).closed_reason == "dormant"
+    lifecycle.reopen(db, co.id)
+    db.refresh(co)
+    assert co.off_ramp is None and co.stage == "prospect"
+    # a lead: Dormant by default; a person can pick No response
+    lifecycle.mark_lead(db, co.id)
+    lifecycle.go_off_ramp(db, co.id, "no_response")
+    db.refresh(co)
+    ld = db.scalar(select(Lead).where(Lead.company_id == co.id).order_by(Lead.id.desc()))
+    assert (co.off_ramp, ld.stage, ld.close_reason) == ("no_response", "no_response", "no_response")
+    assert ld.outcome_note == "No response after the follow-ups"
+    lifecycle.move_to(db, co.id, "closed:dormant")
+    db.refresh(co)
+    db.refresh(ld)
+    assert co.off_ramp == "dormant" and ld.close_reason == "dormant"
+    # metrics sort the two apart
+    assert categorize("Went quiet (dormant)") == "dormant" and categorize("No response after the follow-ups") == "no_response"

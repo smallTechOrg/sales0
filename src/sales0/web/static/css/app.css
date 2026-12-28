@@ -1008,3 +1008,8 @@ a[href*="linkedin.com/"]:not(.btn)::before, a[href*="lnkd.in/"]:not(.btn)::befor
 .oc-range { display: inline-flex; gap: 6px; align-items: center; }
 .oc-sec-target { flex-wrap: nowrap; justify-content: flex-end; }
 .oc-sec-table .oc-target__input { width: 4.5rem; }
+
+/* SMA-280: Ask AI on the company page */
+.ask-ai__form textarea { width: 100%; resize: vertical; }
+.ask-ai__answer { white-space: pre-wrap; line-height: 1.5; margin-top: .75rem; max-height: 32rem; overflow-y: auto; }
+.ask-ai__sources { font-size: .85rem; margin-top: .5rem; }
