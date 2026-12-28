@@ -311,12 +311,13 @@ All tests use a fake scraper0 built on an in-memory HTTP transport with recorded
 ## Contract gaps
 Found while specifying against `sales0-integration.md`; listed for the scraper0 owner, not worked around beyond what is
 stated.
-1. **No idempotency on a submit.** `POST /v2/…/read` has no idempotency key or client reference. If the answer to a
-   submit is lost (connection reset after the request reached scraper0), sales0 cannot learn the job id: a resend
-   creates a second job (refused `runner_busy` / interval 429 at best) and the first job's posts and page loads are
-   orphaned. sales0 therefore never resends a submit that may have reached the server. Wanted: an `idempotency_key`
-   (or `client_ref`) on lookup reads that returns the existing `job_id`, or a way to list a tenant's recent jobs for a
-   `run_as` and action.
+1. **No idempotency on a submit: closed 2026-12-28.** scraper0 takes an `Idempotency-Key` on a local read
+   (`local-runner.md` P3.15) and answers the job the first call queued. sales0 names every submit
+   (`scraper0_adapt.read_key`: run, keyword or profile, pass, try, and a hash of the run's creation time, the person and
+   the input) and sends a submit whose answer was lost again with the same name: inside the step (the client's retries,
+   as for a GET), on the next steps (three unanswered steps in a row end the run, as for a poll) and after a step that
+   died. Ten minutes after the first send without a kept answer the pass ends "its answer never arrived". The one retry
+   after `runner_busy` is a new name (scraper0 queued the first call and ended it); the retry after a 429 keeps it.
 2. **Runner capability is not visible before a call.** `GET /v1/runners` shows `agent_version` but not the plan level
    the agent claims with, so `runner_outdated` is only learnt when a job is refused at claim. Wanted: `plan_level` (or
    a supported-actions list) on `Runner`, so Check scraper0 and the pre-flight can say "update the checkout" first.

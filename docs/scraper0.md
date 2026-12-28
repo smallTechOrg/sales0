@@ -171,7 +171,7 @@ the key, the email or post text.
 
 Listed in `spec/capabilities/scraper0-backend.md` → "Contract gaps". In short:
 
-1. No idempotency key on a submit: sales0 never resends a submit that may have reached scraper0.
+1. (Closed 2026-12-28) A submit carries an `Idempotency-Key`: one whose answer was lost is sent again and finds its job.
 2. `GET /v1/runners` does not show the runner's plan level, so `runner_outdated` is learnt only when a job is refused.
 3. The 429 body shape (`limit`, `retry_after_s`, `cooldown_kind` inside `error`) is assumed; `Retry-After` is the
    fallback.

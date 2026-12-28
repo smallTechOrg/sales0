@@ -571,9 +571,13 @@ def _submit(db: Session, task: WorkerTask, now: datetime, client: Scraper0Client
         return _fail_unclaimed(db, task, now, outcome, message, account_id=account_id)
     if _left(deadline, client) < MIN_REQUEST_S:
         return "waiting"  # the pre-flight used the step's time: the submit goes on the next step, never past the deadline
-    answer = client.submit("company_page_text", adapt.company_input(f"company/{slug}"), target.run_as, deadline=deadline)
-    reaction = adapt.react_v2(answer, now=now)
     busy, waits = _waits(task.outcome)
+    inp = adapt.company_input(f"company/{slug}")
+    # a step that died after the send leaves the task queued: the next one sends the same key and gets the same job.
+    # The one retry after runner_busy is a new call (scraper0 queued the first one and ended it).
+    key = adapt.read_key(f"task-{task.id}/try-{2 if busy else 1}", ensure_utc(task.created_at), target.run_as, inp)
+    answer = client.submit("company_page_text", inp, target.run_as, key=key, deadline=deadline)
+    reaction = adapt.react_v2(answer, now=now)
     task.linkedin_account_id = account_id
     if reaction.kind == "wait":  # scraper0's >= 20 s between calls: the same call later, not an error (at most 5 times)
         if waits >= MAX_INTERVAL_WAITS:

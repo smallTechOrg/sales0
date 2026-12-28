@@ -58,11 +58,14 @@ WORKER_NAME = hosted_runs.SCRAPER0_WORKER_NAME  # scrape_runs.worker_name of a d
 LEASE_SLACK_S = 10.0  # a step's lease = its budget + this (so the lease always outlives the step budget)
 MIN_CALL_S = 3.0  # a unit that needs a scraper0 request starts it only with at least this much of the step left
 LOST_TEXT = "scraper0 runner stopped answering mid-call — retry later"
-SUBMIT_UNCONFIRMED = "submit_unconfirmed"  # Reaction.code: a step died after marking a submit, before its answer was kept
+SUBMIT_UNCONFIRMED = "submit_unconfirmed"  # Reaction.code: a marked submit got no answer within SUBMIT_GIVE_UP_S
 SUBMIT_UNCONFIRMED_TEXT = (
-    "The step that sent this read to scraper0 ended before its answer was saved - not sent again (scraper0 may have "
-    "read it; no idempotency key)"
+    "This read was sent to scraper0 several times and its answer never arrived - given up (scraper0 may have read it)"
 )
+# A submit whose answer was lost (a step died, scraper0 did not answer) is sent again with the same Idempotency-Key:
+# scraper0 answers the job it already queued. This long after the first send it is given up, so that a step that
+# always dies there cannot hold the run for ever.
+SUBMIT_GIVE_UP_S = 600.0
 _TERMINAL_SKIP = ("pending", "wait", "busy")
 # A poll scraper0 does not answer (network / timeout / an HTTP answer without a scraper0 error code, after the client's
 # own retries) keeps the job; this many in a row end the run "scraper0 at <host> did not answer" (scraper0-backend.md).
@@ -419,6 +422,7 @@ class _Unit:
         self.holder, self.clock, self.deadline, self.resolver, self.rng = holder, clock, deadline, resolver, rng
         self.budget = budget
         self.step_text: str | None = None
+        self.first_sent: datetime | None = None  # when the submit now sent again was first sent (see ``_submit``)
 
     # -------------------------------------------------------------- time limit (one clock: architecture.md)
     def _left(self) -> float:
@@ -588,13 +592,19 @@ class _Unit:
     def _submit(self) -> str:
         st = self.st
         run = self.run
+        self.first_sent = None
         if run.cancel_requested:
             st.job_action, st.job_submitted_at = None, None
             self._set_outcome("cancelled")
             st.phase = "complete"
             return "finished"
         if st.job_submitted_at is not None and not st.job_id:
-            return self._unconfirmed_submit()
+            first = ensure_utc(st.job_submitted_at)
+            if (self.now - first).total_seconds() >= SUBMIT_GIVE_UP_S:
+                return self._unconfirmed_submit()
+            # sent before, its answer never kept: the same call (same state, so the same key) is sent again below
+            log.info("scraper0_submit_again", run_id=self.run_id, action=st.job_action, row_id=st.row_id)
+            self.first_sent, st.job_submitted_at = first, None
         if st.row_id is None:
             started = self._start_watch_profile() if self.watch else self._start_keyword()
             if started is not None:
@@ -605,9 +615,9 @@ class _Unit:
         return self._submit_pass()
 
     def _unconfirmed_submit(self) -> str:
-        """A submit was marked (``job_submitted_at`` set, no ``job_id``) but its answer never got saved: the step
-        that sent it died. scraper0 has no idempotency key (contract gap 1), so sending it again could read the same
-        page twice: this pass ends like a ``lost`` call (keyword / profile error, breaker untouched), never resent."""
+        """A submit was marked (``job_submitted_at`` set, no ``job_id``) and, sent again for ``SUBMIT_GIVE_UP_S``,
+        still has no saved answer (every step that sends it dies): this pass ends like a ``lost`` call (keyword /
+        profile error, breaker untouched)."""
         st = self.st
         action = st.job_action or ("recent_activity" if self.watch else "search_posts")
         log.warning("scraper0_submit_unconfirmed", run_id=self.run_id, action=action, row_id=st.row_id)
@@ -703,24 +713,44 @@ class _Unit:
             self._set_outcome("open_failed", error=clip(exc.message, 500))
             st.phase = "upload" if st.pending and not self.watch else "complete"
             return "submitted"
-        # Mark the submit BEFORE it leaves, committed: a crash after the send is then seen by the next step
-        # (``_unconfirmed_submit``) instead of a blind second submit.
-        st.job_id, st.job_action, st.job_submitted_at = None, action, self.now
+        # Mark the submit BEFORE it leaves, committed, with the time of its FIRST send: a crash after the send is then
+        # seen by the next step, which sends the same call again (same key: never a second read of the page).
+        st.job_id, st.job_action, st.job_submitted_at = None, action, self.first_sent or self.now
+        self.first_sent = None
+        run_as = self._run_as()
+        key = self._read_key(run_as, inp)
         self.db.commit()
         try:
-            answer = client.submit(action, inp, self._run_as(), deadline=self._call_deadline(client))
+            answer = client.submit(action, inp, run_as, key=key, deadline=self._call_deadline(client))
         except Scraper0Error as exc:
             st = self.st
+            if exc.kind == "unreachable":
+                st.unreachable_polls = int(st.unreachable_polls or 0) + 1
+                log.warning("scraper0_submit_unreachable", run_id=self.run_id, action=action, count=st.unreachable_polls)
+                if st.unreachable_polls < UNREACHABLE_POLL_LIMIT:
+                    # scraper0 may have queued it: keep the mark and ask again with the same key, as for a poll
+                    st.not_before = self.now + timedelta(seconds=float(self.settings.scraper0_poll_s))
+                    self.step_text = "scraper0 did not answer - asking again shortly"
+                    return "waiting"
+            st.unreachable_polls = 0
             st.job_action, st.job_submitted_at = None, None
             self._set_outcome("open_failed", error=clip(exc.message, 500))
             st.phase = "upload" if st.pending and not self.watch else "complete"
             return "submitted"
         st = self.st
         st.job_submitted_at = None  # the answer is in hand: _react records the job (pending) or ends the call
+        st.unreachable_polls = 0
         reaction = adapt.react_v2(answer, now=self.now)
         st.job_action = action
         self._react(reaction, action)
         return "submitted"
+
+    def _read_key(self, run_as: str, inp: dict) -> str:
+        """The name of the current call. The one retry after ``runner_busy`` is a new call: scraper0 queued the first
+        one and ended it, and would only answer that again. A 429 queued nothing, so its retry keeps the name."""
+        st = self.st
+        name = f"run-{self.run_id}/row-{st.row_id}/pass-{int(st.pass_index or 0) + 1}/try-{2 if st.busy_retried else 1}"
+        return adapt.read_key(name, ensure_utc(st.created_at), run_as, inp)
 
     # -------------------------------------------------------------- poll
     def _poll(self) -> str:

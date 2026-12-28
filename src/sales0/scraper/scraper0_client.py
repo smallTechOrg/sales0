@@ -6,9 +6,10 @@ Binding wire contract: ``web-scraper/spec/sales0-integration.md`` (read only). D
 - Only the three read actions (``ALLOWED_ACTIONS``) can ever be submitted; anything else is a ``ValueError``.
 - Every submit uses ``timeout_s`` 0 (the job is followed with :meth:`Scraper0Client.job`).
 - Retries (``max_retries``, backoff ``min(2**n, 8)`` s ±25 % jitter, never past ``deadline``): GET on transport
-  errors and on 500 / 502 / 504 / a 503 without ``error.code``; a POST only when the request never reached scraper0
-  (``ConnectError`` / ``ConnectTimeout``: contract gap 1, no idempotency key). An answer with an ``error.code`` (any
-  status) and any 429 are answers, never retried here.
+  errors and on 500 / 502 / 504 / a 503 without ``error.code``; a submit with an ``Idempotency-Key`` the same way
+  (scraper0 answers the job the first one queued); any other POST only when the request never reached scraper0
+  (``ConnectError`` / ``ConnectTimeout``). An answer with an ``error.code`` (any status) and any 429 are answers,
+  never retried here.
 - The API key lives only in the ``X-API-Key`` header of the one ``httpx.Client``: never logged, never in an
   exception's text or a ``repr``. ``run_as`` (an email) is never logged either.
 """
@@ -324,10 +325,12 @@ class Scraper0Client:
             log.info("scraper0_call", **fields)
 
     def _request(self, method: str, path: str, *, json: dict | None = None, deadline: float | None = None,
-                 action: str | None = None, job_id: str | None = None) -> httpx.Response:
+                 action: str | None = None, job_id: str | None = None, key: str | None = None) -> httpx.Response:
         """One request with the retry policy above. 401 / 403 → ``Scraper0Error("auth")``; exhausted retries or a
-        non-retryable transport failure → ``Scraper0Error("unreachable")``."""
-        is_get = method == "GET"
+        non-retryable transport failure → ``Scraper0Error("unreachable")``. A submit with an ``Idempotency-Key``
+        (``key``) is resent like a GET: scraper0 answers the job the first one queued."""
+        resend = method == "GET" or key is not None
+        headers = {"Idempotency-Key": key} if key is not None else None
         attempt = 0
         while True:
             attempt += 1
@@ -335,7 +338,7 @@ class Scraper0Client:
                 raise self._unreachable()
             started = self._clock()
             try:
-                resp = self._http.request(method, path, json=json, timeout=self._timeout(deadline))
+                resp = self._http.request(method, path, json=json, headers=headers, timeout=self._timeout(deadline))
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 # never reached scraper0: safe to resend, even a submit
                 self._log(method, path, status=None, code=None, attempt=attempt, started=started, action=action,
@@ -346,8 +349,8 @@ class Scraper0Client:
             except httpx.TransportError as exc:
                 self._log(method, path, status=None, code=None, attempt=attempt, started=started, action=action,
                           job_id=job_id, error=type(exc).__name__)
-                # a POST may have reached scraper0: never resent (contract gap 1)
-                if not is_get or attempt > self._max_retries or not self._backoff(attempt, deadline):
+                # a POST without a key may have reached scraper0: never resent
+                if not resend or attempt > self._max_retries or not self._backoff(attempt, deadline):
                     raise self._unreachable() from None
                 continue
             body = _json_body(resp)
@@ -359,7 +362,7 @@ class Scraper0Client:
             transient = resp.status_code in _RETRY_STATUSES or (resp.status_code == 503 and _error_code(body) is None)
             if not transient:
                 return resp
-            if not is_get or attempt > self._max_retries or not self._backoff(attempt, deadline):
+            if not resend or attempt > self._max_retries or not self._backoff(attempt, deadline):
                 raise self._unreachable()
 
     # -------------------------------------------------------------- API
@@ -386,14 +389,17 @@ class Scraper0Client:
         mine.sort(key=lambda r: (r.status == "online", r.last_seen_at or epoch), reverse=True)
         return mine[0]
 
-    def submit(self, action: str, input: dict, run_as: str, *, deadline: float | None = None) -> V2Answer:
+    def submit(self, action: str, input: dict, run_as: str, *, key: str | None = None,
+               deadline: float | None = None) -> V2Answer:
         """``POST /v2/sites/linkedin-com/actions/{action}/read`` with ``timeout_s`` 0. Every answer that is not a
-        transport failure, a 5xx without a code or 401 / 403 is returned as a ``V2Answer`` (callers react to it)."""
+        transport failure, a 5xx without a code or 401 / 403 is returned as a ``V2Answer`` (callers react to it).
+        ``key`` (``scraper0_adapt.read_key``) names this one call: sent again with it, scraper0 answers the job it
+        already queued, so a lost answer is asked for again instead of given up."""
         if action not in ALLOWED_ACTIONS:
             raise ValueError(f"scraper0 action not allowed: {action!r}")
         path = f"/v2/sites/{SITE_ID}/actions/{action}/read"
         resp = self._request("POST", path, json={"input": dict(input), "run_as": run_as, "timeout_s": 0},
-                             deadline=deadline, action=action)
+                             deadline=deadline, action=action, key=key)
         return V2Answer(status=resp.status_code, body=_json_body(resp),
                         retry_after_header=retry_after_seconds(resp.headers.get("retry-after")))
 

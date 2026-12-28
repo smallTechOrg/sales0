@@ -23,6 +23,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
+from uuid import uuid4
 
 from sales0.clock import local_today, utcnow
 from sales0.config import Settings
@@ -195,9 +196,10 @@ class Scraper0Searcher:
         """Submit one read and follow it to a terminal reaction (interval waits, one busy retry, polling)."""
         client = self._client_or_raise()
         waits = busy = 0
+        key = f"local/{uuid4().hex}"  # one name per call: the client sends it again when its answer is lost
         while True:
             try:
-                reaction = react_v2(client.submit(action, inp, self._run_as), now=utcnow())
+                reaction = react_v2(client.submit(action, inp, self._run_as, key=key), now=utcnow())
                 if reaction.kind == "pending":
                     reaction = self._follow(client, action, reaction)
             except Scraper0Error as exc:
@@ -215,6 +217,7 @@ class Scraper0Searcher:
                 if busy > 1:
                     break  # a second runner_busy: the run fails ("another scraper0 call ... still running")
                 self._sleep(BUSY_WAIT_S)
+                key = f"local/{uuid4().hex}"  # scraper0 queued the first one and ended it: a new call
                 continue
             break
         self.page_loads += reaction.page_loads
