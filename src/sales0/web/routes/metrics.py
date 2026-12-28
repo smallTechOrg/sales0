@@ -4,6 +4,8 @@ POSTs write only ``manual_metrics`` and the ``metrics_target.*`` app_meta keys).
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
@@ -182,7 +184,7 @@ def analytics_insights(request: Request, db: Session = Depends(get_db), member=D
 
 
 # ---------------------------------------------------------------------- SMA-69 outcomes (the rebuilt Metrics page)
-def _outcomes_ctx(request: Request, db: Session, period: str, start: str = "", end: str = ""
+def _outcomes_ctx(request: Request, db: Session, period: str, start: str = "", end: str = "", owner: str = ""
                   ) -> tuple[object, str, str | None, str | None]:
     """(outcomes, the query string that keeps the period, the offering filter's name, a date-range error)."""
     from urllib.parse import urlencode
@@ -191,16 +193,17 @@ def _outcomes_ctx(request: Request, db: Session, period: str, start: str = "", e
     from sales0.web.context import current_offering_id, parse_date
 
     oid = current_offering_id(request, db)
+    owner_id = int(owner) if owner.isdigit() else None  # SMA-274: the company's current owner, for the whole page
     error = None
     if period == outcomes.CUSTOM:  # SMA-144: dates picked from the calendar
         try:
             o = outcomes.build(db, period=period, offering_id=oid, start_date=parse_date(start, label="start date"),
-                               end_date=parse_date(end, label="end date"))
+                               end_date=parse_date(end, label="end date"), owner_id=owner_id)
         except DomainError as exc:
             error = exc.message
-            o = outcomes.build(db, period=outcomes.DEFAULT_PERIOD, offering_id=oid)
+            o = outcomes.build(db, period=outcomes.PAGE_DEFAULT, offering_id=oid, owner_id=owner_id)
     else:
-        o = outcomes.build(db, period=period, offering_id=oid)
+        o = outcomes.build(db, period=period, offering_id=oid, owner_id=owner_id)
     notes.read_in_background()  # anything typed since the last pass is read for the next load
     name = None
     if oid:
@@ -211,49 +214,64 @@ def _outcomes_ctx(request: Request, db: Session, period: str, start: str = "", e
     params = {"period": o.period}  # type: ignore[attr-defined]
     if o.period == outcomes.CUSTOM:  # type: ignore[attr-defined]
         params.update(start=o.start_date.isoformat(), end=o.end_date.isoformat())  # type: ignore[attr-defined]
+    if owner_id is not None:
+        params["owner"] = str(owner_id)
     return o, urlencode(params), name, error
 
 
-def _topline(db: Session, o: object, q: str, pl: str, owner: str, by: str = "") -> tuple[object, str]:
-    """SMA-274: the top line under the page filters, and the query string that keeps them."""
-    from urllib.parse import urlencode
-
+def _toplines(db: Session, o: object, owner: str) -> list[object]:
+    """SMA-274: the results of both pipelines under the page filters."""
     from sales0.services.activity import topline
 
     owner_id = int(owner) if owner.isdigit() else None
-    tl = topline.build(db, o.facts, pipeline=pl, owner_id=owner_id)  # type: ignore[attr-defined]
-    extra = {"pl": tl.pipeline}
-    if owner_id is not None:
-        extra["owner"] = str(owner_id)
-    if by in topline.GROUP_BY:
-        extra["by"] = by
-    return tl, (q + "&" if q else "") + urlencode(extra)
+    return [topline.build(db, o.facts, pipeline=pl, owner_id=owner_id) for pl in topline.PIPELINES]  # type: ignore[attr-defined]
+
+
+TABS = {"targets": "Targets and activity", "people": "Per person", "sources": "Sources and channels", "closed": "Closed reasons"}
 
 
 @router.get("/metrics/outcomes", response_class=HTMLResponse)
-def outcomes_page(request: Request, db: Session = Depends(get_db), period: str = "4w", start: str = "", end: str = "",
-                  sw: str = "4", pr_channel: str = "", pl: str = "enquiry", owner: str = "", by: str = "owner") -> HTMLResponse:
+def outcomes_page(request: Request, db: Session = Depends(get_db), period: str = "", start: str = "", end: str = "",
+                  pr_channel: str = "", owner: str = "", by: str = "", tab: str = "targets", bk: str = "Source") -> HTMLResponse:
     from sales0.clock import local_today
     from sales0.config import get_settings
     from sales0.services.activity import credit, member_log, outcomes, topline
 
-    o, q, offering_name, range_error = _outcomes_ctx(request, db, period, start, end)
-    tl, tq = _topline(db, o, q, pl, owner)
-    by = by if by in topline.GROUP_BY else "owner"
+    o, q, offering_name, range_error = _outcomes_ctx(request, db, period or outcomes.PAGE_DEFAULT, start, end, owner)
+    tls = _toplines(db, o, owner)
+    by = by if by in topline.GROUP_BY else ""
+    tab = tab if tab in TABS else "targets"
+    owner_id = int(owner) if owner.isdigit() else None
+    owner_name = next((n for i, n in topline.owner_choices(db) if i == owner_id), None)
+    # the weekly activity: the 4 complete weeks ending with the one shown (or the latest complete one)
+    tz = get_settings().tz
+    shown_last = (o.end - timedelta(seconds=1)).astimezone(tz).date()  # type: ignore[attr-defined]
+    latest_mon, _ = outcomes.week_dates(0)
+    # the last complete week ending on or before the last day shown
+    last_mon = min(shown_last - timedelta(days=6 if shown_last.weekday() == 6 else shown_last.weekday() + 7), latest_mon)
+    results = credit.build(db, o.start, o.end, channel=pr_channel)  # type: ignore[attr-defined]
+    people = member_log.person_activity(db, o.start, o.end)  # type: ignore[attr-defined]
+    if owner_id is not None:  # SMA-274: the owner filter narrows the per-person tab to that person
+        results.totals = [r for r in results.totals if r.member_id == owner_id]
+        results.by_offering = [(off, [r for r in rows if r.member_id == owner_id]) for off, rows in results.by_offering]
+        people.rows = [r for r in people.rows if r.member_id == owner_id]
+    if offering_name:
+        results.by_offering = [(off, rows) for off, rows in results.by_offering if off == offering_name]
+    results.by_offering = [(off, rows) for off, rows in results.by_offering if rows]
+    bk = bk if bk in o.breakdowns else "Source"  # type: ignore[attr-defined]
     flash = pop_flash(request)
     response = render_page(request, db, "metrics/outcomes.html", {
-        "o": o, "q": q, "periods": outcomes.PERIODS, "groups": outcomes.GROUPS, "low_n": outcomes.LOW_N, "flash": flash,
-        "offering_name": offering_name, "range_error": range_error, "custom": outcomes.CUSTOM,
-        "range_start": start if period == outcomes.CUSTOM else "", "range_end": end if period == outcomes.CUSTOM else "",
-        "today": local_today(get_settings().tz),
-        "sec": _secondary(db, sw), "sec_groups": _secondary_groups(), "sec_week_choices": _secondary_choices(),
+        "o": o, "q": q, "low_n": outcomes.LOW_N, "flash": flash,
+        "offering_name": offering_name, "range_error": range_error, "custom": outcomes.CUSTOM, "periods": outcomes.PERIODS,
+        "weeks": outcomes.week_choices(), "range_start": start if o.period == outcomes.CUSTOM else "",  # type: ignore[attr-defined]
+        "range_end": end if o.period == outcomes.CUSTOM else "", "today": local_today(tz),  # type: ignore[attr-defined]
+        "sec": secondary_build(db, last_mon), "sec_groups": _secondary_groups(),
         "mail_pending": _mail_pending(db), "reply_pending": _reply_pending(db),
-        "people": member_log.person_activity(db, o.start, o.end),  # type: ignore[attr-defined]
-        "results": credit.build(db, o.start, o.end, channel=pr_channel),  # type: ignore[attr-defined]  # SMA-268
-        "result_channels": credit.CHANNELS, "min_contacted": credit.MIN_CONTACTED,
-        # SMA-274: the top line, who is getting responses, where to improve
-        "tl": tl, "tq": tq, "by": by, "pipelines": topline.PIPELINES, "owners": topline.owner_choices(db),
-        "hidden_tiles": outcomes.TOPLINE_TILES,
+        "people": people, "results": results, "result_channels": credit.CHANNELS, "min_contacted": credit.MIN_CONTACTED,
+        # SMA-274: one results table (both pipelines), the owner filter, and the four tabs
+        "tls": tls, "by": by, "owners": topline.owner_choices(db), "owner_id": owner_id, "owner_name": owner_name,
+        "columns": topline.COLUMNS, "tab": tab, "tabs": TABS, "bk": bk,
+        "decks": tls[0].decks,  # type: ignore[attr-defined]
     })
     if flash:
         clear_flash(response)
@@ -343,11 +361,13 @@ def outcomes_drill(request: Request, metric: str, db: Session = Depends(get_db),
 
 
 @router.get("/metrics/outcomes/topline", response_class=HTMLResponse)
-def topline_drill(request: Request, db: Session = Depends(get_db), period: str = "4w", start: str = "", end: str = "",
+def topline_drill(request: Request, db: Session = Depends(get_db), period: str = "", start: str = "", end: str = "",
                   pl: str = "enquiry", owner: str = "", step: str = "", by: str = "", val: str = "", stage: str = "",
                   sort: str = "", desc: str = "") -> Response:
-    """SMA-274: the companies behind a top-line number (or the decks), filtered by current stage, sortable."""
-    from sales0.services.activity import topline
+    """SMA-274: the companies behind a results number (or the decks), filtered by current stage, sortable."""
+    from urllib.parse import parse_qsl, urlencode
+
+    from sales0.services.activity import outcomes, topline
     from sales0.web.envelope import is_htmx
     from sales0.web.templating import get_templates
 
@@ -355,16 +375,17 @@ def topline_drill(request: Request, db: Session = Depends(get_db), period: str =
         return HTMLResponse("")
     if step not in (*topline.STEP_KEYS, *topline.DROPS, "lost", "decks"):
         raise DomainError("not_found", "That number no longer exists — refresh the page.", 404)
-    o, q, _name, _error = _outcomes_ctx(request, db, period, start, end)
-    tl, tq = _topline(db, o, q, pl, owner)
-    base, rows = tl.select(step, by=by, val=val, stage=stage, sort=sort, desc=desc == "1")  # type: ignore[attr-defined]
-    from urllib.parse import parse_qsl, urlencode
-
-    pick = urlencode({k: v for k, v in (("step", step), ("by", by), ("val", val)) if v})
-    hidden = parse_qsl(tq + "&" + pick)
-    ctx = {"tl": tl, "tq": tq, "q": q, "step": step, "label": topline.step_label(tl, step) + (f" · {val}" if val else ""),  # type: ignore[arg-type]
+    o, q, _name, _error = _outcomes_ctx(request, db, period or outcomes.PAGE_DEFAULT, start, end, owner)
+    owner_id = int(owner) if owner.isdigit() else None
+    tl = topline.build(db, o.facts, pipeline=pl, owner_id=owner_id)  # type: ignore[attr-defined]
+    base, rows = tl.select(step, by=by, val=val, stage=stage, sort=sort, desc=desc == "1")
+    pick = urlencode({k: v for k, v in (("pl", tl.pipeline), ("step", step), ("by", by), ("val", val)) if v})
+    label = topline.step_label(tl, step)
+    if step != "decks":
+        label += f" · {topline.PIPELINES[tl.pipeline]}"
+    ctx = {"tl": tl, "q": q, "step": step, "label": label + (f" · {val}" if val else ""),
            "base": base, "rows": rows, "stages": sorted({r.stage for r in base}), "stage": stage, "sort": sort, "desc": desc == "1",
-           "pick": pick, "hidden": hidden, "sorts": topline.SORTS, "period_label": o.period_label}  # type: ignore[attr-defined]
+           "pick": pick, "hidden": parse_qsl(q + "&" + pick), "sorts": topline.SORTS, "period_label": o.period_label}  # type: ignore[attr-defined]
     if is_htmx(request):
         return get_templates().TemplateResponse(request, "metrics/_topline_drill.html", ctx)
     return render_page(request, db, "metrics/topline_page.html", ctx)
@@ -391,14 +412,11 @@ def outcomes_target(
 
 
 # ---------------------------------------------------------------------- SMA-145 secondary (activity) metrics
-def _secondary(db: Session, sw: str):  # type: ignore[no-untyped-def]
+def secondary_build(db: Session, last_monday):  # type: ignore[no-untyped-def]
+    """SMA-274: the weekly activity, the last 4 complete weeks ending with ``last_monday``'s week."""
     from sales0.services.activity import secondary
 
-    try:
-        n = int(sw)
-    except ValueError:
-        n = secondary.DEFAULT_WEEKS
-    return secondary.build(db, n_weeks=n)
+    return secondary.build(db, n_weeks=4, last_monday=last_monday)
 
 
 def _secondary_groups() -> tuple[str, ...]:

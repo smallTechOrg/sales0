@@ -32,7 +32,8 @@ LEVELS = ("Added", "Replied", "Meeting or pricing", "Lead", "Won")  # "Progress"
 STEP_KEYS = ("added", "responded", "engaged", "leads", "won")
 DROPS = {"d0": "No reply yet", "d1": "Replied, but no meeting or pricing interest", "d2": "Showed interest, not yet a lead",
          "d3": "Lead, not yet won"}
-SORTS = ("company", "offering", "pipeline", "owner", "stage", "progress", "change", "date", "moved_by", "why")
+SORTS = ("company", "owner", "stage", "progress", "date", "why")
+COLUMNS = ("Added / contacted", "Responded", "Engaged", "Leads", "Won", "Lost")
 GROUP_BY = ("owner", "offering")
 LOST = ("lost", "no_response")
 
@@ -50,6 +51,7 @@ class Row:
     level: int
     lost: bool
     change: str = ""
+    previous: str = ""  # the stage before the last change
     date: datetime | None = None
     moved_by: str = ""
     why: str = ""
@@ -103,6 +105,20 @@ class TopLine:
     @property
     def drops(self) -> list[tuple[str, str, int]]:
         return [(k, label, sum(1 for r in self.rows if r.level == i)) for i, (k, label) in enumerate(DROPS.items())]
+
+    def cells(self, rows: list[Row] | None = None) -> list[tuple[str, int, int | None]]:
+        """SMA-274: (step key, count, % of the step before) for Added / contacted ... Won, then Lost."""
+        rows = self.rows if rows is None else rows
+        c = self._counts(rows)
+        out = [(STEP_KEYS[i], c[i], round(100 * c[i] / c[i - 1]) if i and c[i - 1] else None) for i in range(len(LEVELS))]
+        return out + [("lost", sum(1 for r in rows if r.lost), None)]
+
+    def split(self, by: str) -> list[tuple[str, list[Row]]]:
+        g: dict[str, list[Row]] = defaultdict(list)
+        for r in self.rows:
+            for name in (r.owner or "No owner",) if by == "owner" else [o.strip() for o in (r.offering or "No offering").split(",")]:
+                g[name].append(r)
+        return sorted(g.items(), key=lambda x: (-len(x[1]), x[0].lower()))
 
     def groups(self, by: str) -> list[tuple[str, list[int]]]:
         g: dict[str, list[Row]] = defaultdict(list)
@@ -226,6 +242,7 @@ def build(db: Session, facts: list[Any], *, pipeline: str = "enquiry", owner_id:
             owner=members.get(owners.get(cid), "") if cid else "", stage=now_stage.get(cid, "Not in pipeline") if cid else "Enquiry, no company yet",
             level=level, lost=bool(cid in lost and cid not in won and cid not in open_lead),
             change=f"{(ev.from_stage or 'new').replace('_', ' ').capitalize()} → {ev.to_stage.replace('_', ' ').capitalize()}" if ev else "",
+            previous=(ev.from_stage or "new").replace("_", " ").capitalize() if ev else "",
             date=ensure_utc(ev.occurred_at) if ev else f.at, moved_by=_who(ev) if ev else f.who, why=(ev.reason_text or "") if ev else f.why,
             href=f"/companies/{cid}" if cid else f.href,
         ))
@@ -241,4 +258,4 @@ def owner_choices(db: Session) -> list[tuple[int, str]]:
     return [(i, n) for i, n in db.execute(select(TeamMember.id, TeamMember.name).order_by(TeamMember.name))]
 
 
-__all__ = ["DROPS", "GROUP_BY", "LEVELS", "PIPELINES", "SORTS", "STEP_KEYS", "Row", "Step", "TopLine", "build", "owner_choices", "step_label"]
+__all__ = ["COLUMNS", "DROPS", "GROUP_BY", "LEVELS", "PIPELINES", "SORTS", "STEP_KEYS", "Row", "Step", "TopLine", "build", "owner_choices", "step_label"]

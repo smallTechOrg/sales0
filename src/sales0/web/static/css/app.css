@@ -977,3 +977,34 @@ a[href*="linkedin.com/"]:not(.btn)::before, a[href*="lnkd.in/"]:not(.btn)::befor
 .pcard__due.is-overdue { color: var(--color-danger); font-weight: 600; }
 .pcard__owner { flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%; display: grid; place-items: center; font-size: 0.7rem; font-weight: 700;
   background: var(--color-primary-soft); color: var(--color-primary-hover); }
+
+/* SMA-274: condensed Metrics - results table, tabs, bars */
+.oc-results td small { display: block; font-size: 11px; color: var(--muted, #697586); }
+.oc-results tr.oc-total td { font-size: 1.5rem; line-height: 1.15; }
+.oc-results tr.oc-total th { font-size: 1rem; }
+.oc-results tr.oc-sub th { padding-left: 1.4rem; font-weight: 400; }
+.oc-n { text-decoration: none; }
+.oc-n:hover { text-decoration: underline; }
+.oc-seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.oc-date { width: auto; }
+.oc-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border, #e1e5ec); padding: 0 12px; flex-wrap: wrap; }
+.oc-tab { padding: 8px 14px; border-bottom: 3px solid transparent; color: var(--muted, #697586); text-decoration: none; }
+.oc-tab.is-active { color: inherit; font-weight: 600; border-bottom-color: var(--accent, #215fd0); }
+.oc-three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.oc-two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+@media (max-width: 760px) { .oc-three, .oc-two { grid-template-columns: 1fr; } }
+.oc-track { display: block; height: 10px; background: #eef1f6; border-radius: 4px; overflow: hidden; }
+.oc-fill { display: block; height: 100%; background: var(--accent, #215fd0); border-radius: 0 4px 4px 0; }
+.oc-rate { display: grid; grid-template-columns: 1fr 90px; gap: 8px; align-items: center; min-width: 170px; }
+.oc-hbar { display: grid; grid-template-columns: minmax(120px, 200px) 1fr 34px; gap: 8px; align-items: center; padding: 4px 0; }
+.oc-cols { display: flex; gap: 3px; align-items: flex-end; height: 26px; margin-top: 14px; }
+.oc-cols i { position: relative; width: 22px; background: var(--accent, #215fd0); border-radius: 4px 4px 0 0; cursor: default; }
+.oc-cols i:hover, .oc-cols i:focus { background: #123f91; outline: none; }
+.oc-cols i:hover::after, .oc-cols i:focus::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%);
+  white-space: nowrap; background: #1c1e22; color: #fff; font: normal 12px/1.4 system-ui, sans-serif; padding: 2px 8px; border-radius: 5px; z-index: 2; }
+.oc-edit summary { cursor: pointer; font-size: 12px; margin-top: 4px; }
+/* the dates show only when "Custom date range" is picked */
+#outcomes-controls:has(#oc-period option[value="custom"]:not(:checked)) .oc-range { display: none; }
+.oc-range { display: inline-flex; gap: 6px; align-items: center; }
+.oc-sec-target { flex-wrap: nowrap; justify-content: flex-end; }
+.oc-sec-table .oc-target__input { width: 4.5rem; }

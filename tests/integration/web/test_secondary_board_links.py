@@ -43,8 +43,8 @@ def test_secondary_metrics_are_weekly_with_targets(client: TestClient) -> None:
         assert rows["out_companies"].this_week == 1 and rows["out_people"].this_week >= 1
         assert rows["enq_linkedin_scraping"].target == 15 and rows["calls_made"].target is None
         assert rows["first_contact"].pct == 4  # 1 of 25
-    page = unescape(client.get("/metrics/outcomes").text)
-    assert 'id="oc-secondary"' in page and "Weekly activity (secondary metrics)" in page
+    page = unescape(client.get("/metrics/outcomes").text)  # SMA-274: the first tab, complete weeks as bars
+    assert 'id="oc-secondary"' in page and "Weekly activity" in page and 'class="oc-cols"' in page and "data-tip=" in page
     for label in ("LinkedIn scraping", "WhatsApp messages sent", "People being tracked", "Contacts from prospects found",
                   "Connections who said yes"):
         assert label in page
@@ -53,7 +53,7 @@ def test_secondary_metrics_are_weekly_with_targets(client: TestClient) -> None:
         assert secondary.targets(db)["calls_made"] == 10
     assert client.post("/metrics/outcomes/secondary-targets", data={"key": "nope", "value": "1"},
                        headers={"Accept": "application/json"}).status_code == 400
-    assert 'id="oc-sw"' in client.get("/metrics/outcomes?sw=8").text
+    assert client.get("/metrics/outcomes?sw=8").status_code == 200
 
 
 def test_the_enquiry_pipeline_has_no_qualified_engaged_or_won_column(client: TestClient) -> None:

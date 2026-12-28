@@ -87,16 +87,20 @@ def test_prospect_outreach_counts_people_once_apart_from_enquiries(client: TestC
         people = {f.person for f in o.drill("outreach_started")}
         assert {"Arjun Mehta", "Priya Shah"} <= people and started.events == len(people) and started.companies == 1
         assert started.unit == "people"
+        n_people = started.events
         assert not [f for f in o.facts if f.metric in ("enquiries_contacted", "enquiries_responded")]  # not mixed in
-    page = unescape(client.get("/metrics/outcomes").text)
-    tile = page.split('id="oc-tile-outreach_started"', 1)[1].split("</div>", 1)[0]
-    assert "people at 1 company" in tile or "person at 1 company" in tile
+    page = unescape(client.get("/metrics/outcomes?period=4w").text)  # SMA-274: one company first contacted, and its people
+    row = page.split('id="oc-row-outreach"', 1)[1].split("</tr>", 1)[0]
+    assert ">1</a>\n" in row.split("</td>")[0] and f"company · {n_people} people" in row
 
 
 def test_every_analytics_view_shows_its_dates(client: TestClient) -> None:
     today = _today()
     fmt = lambda d: f"{d.day} {d:%b %Y}"  # noqa: E731
-    page = unescape(client.get("/metrics/outcomes").text)
+    page = unescape(client.get("/metrics/outcomes").text)  # SMA-274: the latest complete Monday-to-Sunday week
+    sunday = today - timedelta(days=today.weekday() + 1)
+    assert f"Showing the week of {fmt(sunday - timedelta(days=6))} to {fmt(sunday)}" in page
+    page = unescape(client.get("/metrics/outcomes?period=4w").text)
     assert f"Showing {fmt(today - timedelta(days=27))} to {fmt(today)}" in page  # last 4 weeks
     page = unescape(client.get("/metrics/outcomes?period=1w").text)  # it follows the period
     assert f"Showing {fmt(today - timedelta(days=6))} to {fmt(today)}" in page and 'id="oc-sec-range"' in page
