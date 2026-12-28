@@ -11,8 +11,10 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("competitor", ("competitor", "chose another", "went with", "another vendor", "other vendor", "someone else")),
     ("budget", ("budget", "expensive", "too costly", "price too", "no funds", "funding", "can't afford", "cannot afford")),
     ("timing", ("timing", "next quarter", "next year", "later", "not now", "postpone", "on hold", "on_hold", "revisit")),
+    # SMA-281: replied or showed interest earlier, then went quiet - apart from never replying
+    ("dormant", ("dormant", "went quiet", "gone quiet", "went silent", "gone silent", "stopped responding", "stopped replying")),
     ("no_response", ("no response", "no_response", "no reply", "not respond", "didn't respond", "did not respond",
-                     "unresponsive", "ghost", "dormant", "no answer", "not reachable")),
+                     "unresponsive", "ghost", "no answer", "not reachable")),
     ("rejected_by_us", ("rejected by us", "not a fit", "not fit", "do not contact", "do_not_contact", "we declined",
                         "low value", "not worth")),
     ("rejected_by_them", ("not interested", "not_interested", "declined", "rejected", "in-house", "in house",

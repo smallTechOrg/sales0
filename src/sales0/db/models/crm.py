@@ -174,6 +174,9 @@ class Lead(Base):
     proposal_sent_on: Mapped[date | None] = mapped_column(Date)
     value_estimate: Mapped[int | None] = mapped_column(Integer)
     outcome_note: Mapped[str | None] = mapped_column(String(500))
+    # SMA-281: a lead closed as No response says which: ``no_response`` (never replied) or ``dormant`` (went quiet);
+    # None = dormant (a lead showed interest)
+    close_reason: Mapped[str | None] = mapped_column(String(20))
     opened_by: Mapped[str] = mapped_column(String(10), nullable=False, default="manual", server_default="manual")
     actor: Mapped[str] = mapped_column(String(80), nullable=False, default="system", server_default="system")
     actor_member_id: Mapped[int | None] = mapped_column(ForeignKey("team_members.id", ondelete="SET NULL"))

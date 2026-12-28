@@ -29,8 +29,10 @@ _PROSPECT_RANK = {s: i for i, s in enumerate(PROSPECT_STAGES)}
 # the open lead furthest along wins; On hold ranks lowest (any active lead beats a parked one)
 _LEAD_RANK = {"on_hold": -1, "qualified": 0, "engaged": 1}
 STAGE_NAMES = {"prospect": "Prospect", "lead": "Lead", "client": "Customer"}
-# the closed_reason values that mean "they said no"; anything else (no response, sheet "Hold"...) means dormant
+# the closed_reason values that mean "they said no"; anything else (no response, sheet "Hold"...) means no response or
+# dormant (SMA-281: dormant when the company ever replied or became a lead, else no response)
 NOT_INTERESTED_REASONS = frozenset({"not_interested", "lost", "enquiry_discarded"})
+QUIET_REASONS = frozenset({"no_response", "dormant"})
 
 
 @dataclass(frozen=True)
@@ -54,9 +56,18 @@ class Rows:
     clients: int = 0
 
 
-def _off_ramp_for_prospect(reason: str | None) -> str:
+def replied(rows: Rows) -> bool:
+    """SMA-281: did the company ever reply or show interest (a response on a prospect, or any lead)?"""
+    return bool(rows.leads) or any(p.get("responded_at") for p in rows.prospects)
+
+
+def _off_ramp_for_prospect(reason: str | None, ever_replied: bool = False) -> str:
     r = (reason or "").strip().lower()
-    return "not_interested" if r in NOT_INTERESTED_REASONS else "dormant"
+    if r in NOT_INTERESTED_REASONS:
+        return "not_interested"
+    if r in QUIET_REASONS:  # a person picked it
+        return r
+    return "dormant" if ever_replied else "no_response"
 
 
 def derive(rows: Rows) -> Lifecycle | None:
@@ -80,14 +91,16 @@ def derive(rows: Rows) -> Lifecycle | None:
     # nothing live: the company is on an off-ramp - the most recent closure decides which
     closures: list[tuple[datetime, str, str, str, str, str | None]] = []
     epoch = datetime(1970, 1, 1, tzinfo=UTC)
+    ever = replied(rows)
     for p in rows.prospects:
         if p["status"] == "closed":
-            closures.append((p["closed_at"] or p["updated_at"] or epoch, _off_ramp_for_prospect(p["closed_reason"]), "prospect",
+            closures.append((p["closed_at"] or p["updated_at"] or epoch, _off_ramp_for_prospect(p["closed_reason"], ever), "prospect",
                              p["stage"], p["stage_source"], p["closed_reason"]))
     for x in rows.leads:
         if x["closed_at"] is not None and x["stage"] in ("lost", "no_response"):
             sub = "engaged" if x.get("proposal_sent_on") else "qualified"
-            closures.append((x["closed_at"], "not_interested" if x["stage"] == "lost" else "dormant", "lead", sub,
+            off = "not_interested" if x["stage"] == "lost" else ("no_response" if x.get("close_reason") == "no_response" else "dormant")
+            closures.append((x["closed_at"], off, "lead", sub,
                              x["stage_source"], x["stage"]))
     if closures:
         at, off, st, sub, src, why = max(closures, key=lambda c: c[0])
@@ -104,13 +117,14 @@ def _load(conn: Connection, company_id: int) -> Rows:
     pt, lt, ct = Prospect.__table__, Lead.__table__, Client.__table__
     prospects = [
         dict(r._mapping) for r in conn.execute(
-            select(pt.c.id, pt.c.stage, pt.c.status, pt.c.closed_reason, pt.c.closed_at, pt.c.stage_source, pt.c.updated_at)
+            select(pt.c.id, pt.c.stage, pt.c.status, pt.c.closed_reason, pt.c.closed_at, pt.c.stage_source, pt.c.updated_at,
+                   pt.c.responded_at)
             .where(pt.c.company_id == company_id).order_by(pt.c.id)
         )
     ]
     leads = [
         dict(r._mapping) for r in conn.execute(
-            select(lt.c.id, lt.c.stage, lt.c.closed_at, lt.c.stage_source, lt.c.proposal_sent_on)
+            select(lt.c.id, lt.c.stage, lt.c.closed_at, lt.c.stage_source, lt.c.proposal_sent_on, lt.c.close_reason)
             .where((lt.c.company_id == company_id) | lt.c.prospect_id.in_(select(pt.c.id).where(pt.c.company_id == company_id)))
         )
     ]

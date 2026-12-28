@@ -26,7 +26,7 @@ CLOSE_CATEGORIES: tuple[str, ...] = (
 )
 CLOSE_CATEGORY_LABELS: dict[str, str] = {
     "not_relevant": "Not relevant / disqualified", "rejected_by_them": "Rejected by them", "rejected_by_us": "Rejected by us",
-    "no_response": "No response", "competitor": "Chose a competitor", "budget": "Budget", "timing": "Timing",
+    "no_response": "No response", "dormant": "Dormant (went quiet)", "competitor": "Chose a competitor", "budget": "Budget", "timing": "Timing",
     "duplicate": "Duplicate or spam", "other": "Other",
 }
 ACTIVITY_CHANNELS: tuple[str, ...] = ("email", "linkedin", "whatsapp", "call", "text", "meeting", "other")

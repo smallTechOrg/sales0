@@ -30,7 +30,7 @@ from sales0.logging import get_logger
 log = get_logger("sales0.analytics")
 
 PERIODS = {"30": 30, "90": 90, "365": 365, "all": None}
-OFF_LABELS = {"not_interested": "Not interested / Lost", "dormant": "No response", "do_not_contact": "Do not contact",
+OFF_LABELS = {"not_interested": "Not interested / Lost", "no_response": "No response", "dormant": "Dormant", "do_not_contact": "Do not contact",
               "lost_client": "Lost customer"}
 INSIGHTS_KEY = "analytics_insights"
 PROMPT_VERSION = "analytics-insights-v1"

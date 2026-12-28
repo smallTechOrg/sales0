@@ -25,6 +25,7 @@ from sales0.db.models.enums_crm import (
     COMPANY_STAGES,
     COMPANY_SUB_STATUSES,
     OFF_RAMPS,
+    QUIET_OFF_RAMPS,
     PROSPECT_STAGES,
     canonical_stage,
 )
@@ -38,14 +39,16 @@ from sales0.services.crm.stages import STAGE_LABELS as STAGE_LABELS_
 
 STAGE_LABELS = {"prospect": "Prospect", "lead": "Lead", "client": "Customer"}
 SUB_LABELS = {**STAGE_LABELS_, **RETIRED_LABELS, "active": "Active"}
+# SMA-281: the lead's outcome note when a person closes it without typing why (metrics sort closed reasons by this text)
+QUIET_NOTES = {"no_response": "No response after the follow-ups", "dormant": "Went quiet (dormant)"}
 OFF_RAMP_LABELS = {
-    "not_interested": "Not interested", "dormant": "Dormant (no response)", "do_not_contact": "Do not contact",
+    "not_interested": "Not interested", "no_response": "No response", "dormant": "Dormant", "do_not_contact": "Do not contact",
     "lost_client": "Lost customer",
 }
 # off-ramps a person may choose per stage (do_not_contact is always available)
 OFF_RAMPS_BY_STAGE = {
-    "prospect": ("not_interested", "dormant", "do_not_contact"),
-    "lead": ("not_interested", "dormant", "do_not_contact"),
+    "prospect": ("not_interested", "no_response", "dormant", "do_not_contact"),
+    "lead": ("not_interested", "no_response", "dormant", "do_not_contact"),
     "client": ("lost_client", "do_not_contact"),
 }
 
@@ -177,7 +180,7 @@ def mark_lead(db: Session, company_id: int, *, stage: str = "qualified", meeting
         p = ensure_ledger(db, company_id, actor=actor, now=stamp)
         if p.status == "closed":
             prospects.reopen(db, p.id, actor=actor, now=stamp)
-        if co.off_ramp in ("not_interested", "dormant"):
+        if co.off_ramp in ("not_interested", *QUIET_OFF_RAMPS):
             co.off_ramp = None
         new = leads.convert(db, p.id, stage=stage, meeting_at=meeting_at, opened_by="manual", actor=actor, note=note, now=stamp,
                             require_contact=False)
@@ -231,7 +234,7 @@ def mark_client(db: Session, company_id: int, *, actor: Actor = TEAM, note: str 
 
 def go_off_ramp(db: Session, company_id: int, off_ramp: str, *, reason: str | None = None, actor: Actor = TEAM,
                 now: datetime | None = None) -> Company:
-    """Close the company: not_interested | dormant | do_not_contact | lost_client. Remembers where it stood so a reopen
+    """Close the company: not_interested | no_response | dormant | do_not_contact | lost_client. Remembers where it stood so a reopen
     restores it."""
     if off_ramp not in OFF_RAMPS:
         raise invalid("off_ramp_invalid", "Choose a valid way to close this company.")
@@ -242,7 +245,7 @@ def go_off_ramp(db: Session, company_id: int, off_ramp: str, *, reason: str | No
         return co
     if off_ramp == "lost_client" and co.stage != "client":
         raise DomainError("off_ramp_invalid", "Only a customer can become a lost customer.", 409)
-    if off_ramp in ("not_interested", "dormant") and co.stage not in ("prospect", "lead"):
+    if off_ramp in ("not_interested", *QUIET_OFF_RAMPS) and co.stage not in ("prospect", "lead"):
         raise DomainError("off_ramp_invalid", "A customer is closed as 'Lost customer'.", 409)
     if off_ramp in COMPANY_ONLY_OFF_RAMPS:
         was = (co.stage, co.sub_status, co.off_ramp)
@@ -260,18 +263,41 @@ def go_off_ramp(db: Session, company_id: int, off_ramp: str, *, reason: str | No
         )
     else:
         ld = open_lead_of(db, company_id)
-        reason_code = "not_interested" if off_ramp == "not_interested" else "dormant"
+        reason_code = off_ramp  # not_interested | no_response | dormant (SMA-281)
         if ld is not None:
-            leads.move_stage(db, ld.id, "lost" if off_ramp == "not_interested" else "no_response",
-                             outcome_note=why, actor=actor, now=stamp)
+            quiet = off_ramp != "not_interested"
+            leads.move_stage(db, ld.id, "no_response" if quiet else "lost",
+                             outcome_note=why or (QUIET_NOTES[off_ramp] if quiet else None), actor=actor, now=stamp)
+            ld.close_reason = off_ramp if quiet else None
+            db.flush()
         else:
-            for p in ledger_prospects(db, company_id):
-                if p.status == "open":
-                    prospects.close(db, p.id, reason_code, actor=actor, now=stamp)
+            open_ps = [p for p in ledger_prospects(db, company_id) if p.status == "open"]
+            for p in open_ps:
+                prospects.close(db, p.id, reason_code, actor=actor, now=stamp)
+            if not open_ps and co.off_ramp in QUIET_OFF_RAMPS and off_ramp in QUIET_OFF_RAMPS:
+                _requiet(db, company_id, off_ramp, why=why, actor=actor, now=stamp)
     _refresh(db, co)
     if why and co.off_ramp == off_ramp:
         co.off_ramp_reason = why
     return co
+
+
+def _requiet(db: Session, company_id: int, off_ramp: str, *, why: str | None, actor: Actor, now: datetime) -> None:
+    """SMA-281: a closed company switched between No response and Dormant: its latest closure says which."""
+    pids = [p.id for p in ledger_prospects(db, company_id)]
+    ld = db.scalar(select(Lead).where(Lead.closed_at.is_not(None), Lead.stage == "no_response",
+                                      (Lead.company_id == company_id) | Lead.prospect_id.in_(pids)).order_by(Lead.closed_at.desc()).limit(1))
+    p = db.scalar(select(Prospect).where(Prospect.id.in_(pids), Prospect.status == "closed").order_by(Prospect.closed_at.desc()).limit(1))
+    if ld is not None and (p is None or (p.closed_at or now) <= ld.closed_at):
+        ld.close_reason = off_ramp
+    elif p is not None:
+        p.closed_reason = off_ramp
+    else:
+        return
+    timeline.add_event(db, subject_type="company", subject_id=company_id, kind="stage_change", company_id=company_id, actor=actor,
+                       body=f"Close reason changed to {OFF_RAMP_LABELS[off_ramp]}" + (f" - {why}" if why else ""), data={"close_reason": off_ramp},
+                       occurred_at=now)
+    db.flush()
 
 
 def reopen(db: Session, company_id: int, *, actor: Actor = TEAM, is_admin: bool = False, now: datetime | None = None) -> Company:
@@ -652,7 +678,8 @@ def life_view(db: Session, company_id: int) -> LifeView:
 
 CLOSE_HELP = {
     "not_interested": "Closed: they said no (a lead becomes Lost). It leaves every board; reopen it later from Companies -> Archived.",
-    "dormant": "Closed: no response after the follow-ups (a lead becomes No response). Reopen it later as a new prospect.",
+    "no_response": "Closed: we reached out and followed up, they never replied. Follow-ups are cancelled; reopen it later.",
+    "dormant": "Closed: they replied or showed interest earlier, then went quiet. Follow-ups are cancelled; reopen it later.",
     "do_not_contact": "Closed: never contact again - nothing can be drafted or sent. Only an admin can reopen it.",
     "lost_client": "Closed: a customer that left us. Winning them back makes them a customer again.",
 }

@@ -87,7 +87,11 @@ COMPANY_SUB_STATUSES: dict[str, tuple[str, ...]] = {
     "client": ("active",),
 }
 # Off-ramps: company end states a person can reopen (do_not_contact needs an admin). ``lost_client`` = churned client.
-OFF_RAMPS: tuple[str, ...] = ("not_interested", "dormant", "do_not_contact", "lost_client")
+# SMA-281: ``no_response`` = we reached out and followed up, they never replied; ``dormant`` = they replied or showed
+# interest earlier, then went quiet.
+OFF_RAMPS: tuple[str, ...] = ("not_interested", "no_response", "dormant", "do_not_contact", "lost_client")
+# the close reasons a prospect or lead takes (the rest are company-only)
+QUIET_OFF_RAMPS: tuple[str, ...] = ("no_response", "dormant")
 # Off-ramps only a person sets on the company (the lead/prospect/client rows cannot express them); the projection
 # of the ledger rows never overwrites them.
 COMPANY_ONLY_OFF_RAMPS: tuple[str, ...] = ("do_not_contact", "lost_client")

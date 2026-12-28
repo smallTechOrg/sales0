@@ -49,11 +49,24 @@ def test_client_or_a_won_lead_wins_over_everything() -> None:
 def test_closed_prospect_is_an_off_ramp_that_remembers_where_it_stood() -> None:
     gone = derive(Rows(prospects=[prospect("follow_up", status="closed", reason="no_response", closed_at=T)]))
     assert (gone.stage, gone.sub_status, gone.off_ramp, gone.resume_stage, gone.resume_sub_status) == (
-        "prospect", "follow_up", "dormant", "prospect", "follow_up")
+        "prospect", "follow_up", "no_response", "prospect", "follow_up")  # SMA-281: never replied
     no = derive(Rows(prospects=[prospect("contacted", status="closed", reason="not_interested", closed_at=T)]))
     assert no.off_ramp == "not_interested"
     assert derive(Rows(prospects=[prospect(status="closed", reason="enquiry_discarded", closed_at=T)])).off_ramp == "not_interested"
-    assert derive(Rows(prospects=[prospect(status="closed", reason="sheet: Hold", closed_at=T)])).off_ramp == "dormant"
+    assert derive(Rows(prospects=[prospect(status="closed", reason="sheet: Hold", closed_at=T)])).off_ramp == "no_response"
+
+
+def test_no_response_and_dormant_are_apart_sma281() -> None:
+    # a free-text close: dormant when the company ever replied, else no response; a picked reason is kept as picked
+    replied = {**prospect("follow_up", status="closed", reason="sheet: Hold", closed_at=T), "responded_at": T}
+    assert derive(Rows(prospects=[replied])).off_ramp == "dormant"
+    picked = prospect("follow_up", status="closed", reason="dormant", closed_at=T)
+    assert derive(Rows(prospects=[picked])).off_ramp == "dormant"
+    quiet = {**prospect("follow_up", status="closed", reason="no_response", closed_at=T), "responded_at": T}
+    assert derive(Rows(prospects=[quiet])).off_ramp == "no_response"
+    # a lead closed as No response: dormant unless a person picked No response
+    ld = {**lead("no_response", closed_at=T), "close_reason": "no_response"}
+    assert derive(Rows(prospects=[prospect(status="converted")], leads=[ld])).off_ramp == "no_response"
 
 
 def test_lost_and_no_response_leads_are_off_ramps_from_the_lead_stage() -> None:

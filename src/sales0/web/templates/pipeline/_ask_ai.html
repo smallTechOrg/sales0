@@ -1,0 +1,26 @@
+{# SMA-280: Ask AI about this company. Needs: life; ask (AskResult|None) optional. #}
+{% set ask = ask if ask is defined else none %}
+<section class="card" id="ask-ai-card" aria-labelledby="ask-ai-title">
+  <div class="row-between">
+    <h2 id="ask-ai-title">Ask AI</h2>
+    <details class="info-tip" id="ask-ai-info"><summary aria-label="About Ask AI">i</summary><p class="info-tip__body">One AI call over this company's whole history: every prospect record, all our notes in full, the follow-up log, meetings (notes and transcripts), emails, replies and the timeline. The answer is shown here and not saved.</p></details>
+  </div>
+  <form method="post" action="/companies/{{ life.company_id }}/ask" hx-post="/companies/{{ life.company_id }}/ask" hx-target="#ask-ai-card"
+        hx-swap="outerHTML" hx-indicator="#ask-ai-indicator" hx-disabled-elt="#btn-ask-ai" class="stack ask-ai__form">
+    <label for="ask-ai-q" class="visually-hidden">Your question</label>
+    <textarea id="ask-ai-q" name="question" rows="2" maxlength="1000" required
+              placeholder="e.g. What did they need, who decides, and what did we promise them?">{{ ask.question if ask else "" }}</textarea>
+    <div class="row">
+      <button class="btn" id="btn-ask-ai" type="submit">Ask</button>
+      <span class="htmx-indicator" id="ask-ai-indicator" role="status"><span class="spinner" aria-hidden="true"></span>&nbsp;Reading the whole history... this can take up to a minute.</span>
+    </div>
+  </form>
+  {% if ask %}
+    {% if ask.status == "done" %}
+      <div class="ask-ai__answer" id="ask-ai-answer" aria-live="polite">{{ ask.answer }}</div>
+      {% if ask.sources %}<p class="muted ask-ai__sources" id="ask-ai-sources">Based on: {{ ask.sources|join("; ") }}</p>{% endif %}
+    {% else %}
+      <p class="flash flash--error" id="ask-ai-error" role="alert">{{ ask.error }}</p>
+    {% endif %}
+  {% endif %}
+</section>
