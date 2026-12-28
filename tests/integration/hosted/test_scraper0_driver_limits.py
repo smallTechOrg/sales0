@@ -4,7 +4,7 @@ architecture.md -> "Hosted step driver": ONE clock gives each advance its deadli
 step (find_runner, submit, job, cancel) and of a company-page task carries it; the lease outlives the step budget; a run
 claim waits while a scraper0 company-page task of the same account is in flight; an upload batch stays in the saved
 state until ``upload_posts`` has applied it; a submit is marked (committed) before it leaves, so a crash after the send
-never leads to a blind second submit. All against the in-memory fake scraper0 and a fake monotonic clock.
+is seen and the same call is sent again with the same Idempotency-Key. All against the in-memory fake scraper0 and a fake monotonic clock.
 """
 
 # ruff: noqa: F811  (the ``rig`` / ``fake_scraper0`` fixtures are imported from the discovery driver tests)
@@ -479,35 +479,113 @@ def test_the_submit_mark_is_committed_before_the_request_leaves(rig: Rig) -> Non
     assert st.job_id is not None and st.phase == "poll"
 
 
-def test_a_crash_after_the_send_is_never_resubmitted_blindly(rig: Rig) -> None:
+def _posts(f) -> list:  # noqa: ANN001
+    return [(r.idem_key, r.json) for r in f.submits]
+
+
+def test_a_submit_whose_answer_was_lost_is_sent_again_and_finds_its_job(rig: Rig) -> None:
+    """scraper0 queued the job, then the step died before the answer was kept: the next step sends the same call with
+    the same key, gets that job, and the keyword is read once."""
+    seed_keywords("hiring ai trainer", "ai workshop")
+    f = rig.fake
+    f.queue_job("search_posts", f.succeeded(f.feed(posts=[f.post(1)])))
+    f.queue_job("search_posts", f.succeeded(f.feed(posts=[f.post(2)])))
+    f.lose_answers(RuntimeError)  # not a transport error: the step itself dies
+    run_id = queue_run()
+    report = rig.advance()
+    assert "error" in [s.did for s in report.steps]
+    st = state(run_id)
+    assert st.job_submitted_at is not None and st.job_id is None  # the mark survived the crash
+    assert rig.drive(run_id) == "succeeded"
+    (key1, body1), (key2, body2), (key3, body3) = _posts(f)
+    assert key1 and (key1, body1) == (key2, body2)  # the same call again
+    assert key3 != key1 and body3 != body1  # the next keyword is its own call
+    c = counters(run_id)
+    assert (c["rows"]["hiring ai trainer"][0], c["rows"]["ai workshop"][0], c["new"]) == ("done", "done", 2)
+
+
+def test_a_submit_scraper0_does_not_answer_is_asked_for_again_on_the_next_steps(rig: Rig) -> None:
+    """The answer stays away for a whole step (all the client's retries): the run goes on, with the same key."""
+    seed_keywords("hiring ai trainer")
+    f = rig.fake
+    f.queue_job("search_posts", f.succeeded(f.feed(posts=[f.post(1)])))
+    f.lose_answers(*[httpx.ReadTimeout])
+    run_id = queue_run()
+    tick = rig.mono.tick
+    down: list[bool] = [True]
+
+    def hook(request: httpx.Request) -> None:
+        tick(request)
+        if request.method == "POST" and down[0] and len(f.submits) > 1:
+            raise httpx.ReadTimeout("synthetic: no answer", request=request)
+
+    f.on_request = hook
+    rig.advance()
+    st = state(run_id)
+    assert (st.job_submitted_at is not None, st.job_id, st.unreachable_polls) == (True, None, 1)
+    assert run_status(run_id) == "running"
+    down[0] = False
+    assert rig.drive(run_id) == "succeeded"
+    assert len({key for key, _ in _posts(f)}) == 1 and counters(run_id)["new"] == 1
+    assert state(run_id).unreachable_polls == 0
+
+
+def test_three_unanswered_submits_in_a_row_end_the_run(rig: Rig) -> None:
+    seed_keywords("hiring ai trainer")
+    f = rig.fake
+    run_id = queue_run()
+
+    def hook(request: httpx.Request) -> None:
+        rig.mono.tick(request)
+        if request.method == "POST":
+            raise httpx.ReadTimeout("synthetic: no answer", request=request)
+
+    f.on_request = hook
+    assert rig.drive(run_id) == "failed"
+    assert (run_info(run_id)["msg"] or "").startswith("scraper0 at 127.0.0.1:5999 did not answer")
+    assert len({key for key, _ in _posts(f)}) == 1
+
+
+def test_a_step_that_always_dies_at_the_submit_gives_the_keyword_up_in_the_end(rig: Rig) -> None:
     seed_keywords("hiring ai trainer", "ai workshop")
     f = rig.fake
     f.queue_job("search_posts", f.succeeded(f.feed(posts=[f.post(1)])))
     run_id = queue_run()
     tick = rig.mono.tick
-    crashed: list[bool] = []
 
     def hook(request: httpx.Request) -> None:
         tick(request)
-        if request.method == "POST" and "/v2/" in request.url.path and not crashed:
-            crashed.append(True)
+        if request.method == "POST" and request.url.path.endswith("/read") and b"hiring ai trainer" in request.content:
             raise RuntimeError("synthetic crash: the request left, its answer is never seen")
 
     f.on_request = hook
-    report = rig.advance()
-    assert "error" in [s.did for s in report.steps]
-    st = state(run_id)
-    assert st.job_submitted_at is not None and st.job_id is None  # the mark survived the crash
-    assert run_status(run_id) != "queued"
-    final = rig.drive(run_id)
-    assert final in ("succeeded", "failed")
-    assert f.submitted_actions == ["search_posts", "search_posts"]  # one per keyword: the lost one was NOT resent
+    rig.advance()
+    sent = state(run_id).job_submitted_at
+    rig.now += timedelta(seconds=40)
+    rig.advance()
+    assert state(run_id).job_submitted_at == sent and len(f.submits) == 2  # counted from the first send
+    rig.now += timedelta(seconds=scraper0_driver.SUBMIT_GIVE_UP_S)
+    with session_scope() as db:
+        db.get(ScrapeRun, run_id).heartbeat_at = rig.now  # not the stale rule: this test is about the submit
+    assert rig.drive(run_id) in ("succeeded", "failed")
     rows = counters(run_id)["rows"]
-    assert rows["hiring ai trainer"][0] == "error"
-    assert rows["ai workshop"][0] == "done"
+    assert (rows["hiring ai trainer"][0], rows["ai workshop"][0]) == ("error", "done")
     with session_scope() as db:
         msg = db.scalar(select(ScrapeRunKeyword.error_message).where(ScrapeRunKeyword.keyword_text == "hiring ai trainer"))
-    assert msg and "not sent again" in msg
+    assert msg and "its answer never arrived" in msg
+
+
+def test_the_retry_after_a_busy_runner_is_a_new_call_and_the_one_after_an_interval_is_not(rig: Rig) -> None:
+    """runner_busy ended a job, so the same key would only answer that again; a 429 queued nothing."""
+    seed_keywords("hiring ai trainer")
+    f = rig.fake
+    f.on_submit("search_posts", f.v2_error(429, "runner_rate_limited", limit="interval", retry_after_s=14),
+                f.v2_error(503, "runner_busy", job_id="job_busy"))
+    f.queue_job("search_posts", f.succeeded(f.feed(posts=[f.post(1)])))
+    run_id = queue_run()
+    assert rig.drive(run_id) == "succeeded"
+    keys = [key for key, _ in _posts(f)]
+    assert len(keys) == 3 and keys[0] == keys[1] != keys[2]
 
 
 def test_two_sessions_one_driver_run_and_the_state_row_is_the_only_memory(rig: Rig) -> None:
@@ -531,7 +609,7 @@ def test_two_sessions_one_driver_run_and_the_state_row_is_the_only_memory(rig: R
                                     resolver=rig.resolver)
     finally:
         db.close()
-    assert len(f.submits) == 1
+    assert len(f.submits) == 2 and len({r.idem_key for r in f.submits}) == 1  # the same call, sent again
     with session_scope() as db:
         row = db.scalar(select(ScrapeRunKeyword).where(ScrapeRunKeyword.run_id == run_id))
         assert row is not None and row.status in ("running", "error")

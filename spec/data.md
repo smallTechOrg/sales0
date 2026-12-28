@@ -678,14 +678,14 @@ this phase). See `capabilities/scraper0-backend.md` and `architecture.md` → `#
 | outcome | JSON NULL | the `CompleteRequest` fields to send at `complete` (`outcome`, `kind`, `url`, `row_id`, `cap_kind`, `error`) |
 | job_id | varchar(64) NULL | the scraper0 job in flight |
 | job_action | varchar(20) NULL | its action |
-| job_submitted_at | datetime NULL | when the current job was submitted. Set with `job_id` NULL = the submit is marked (committed before the request leaves) but its answer is not yet kept: a step that finds this mark never resends (the call ends `lost`, "… not sent again …") |
+| job_submitted_at | datetime NULL | when the current job was submitted. Set with `job_id` NULL = the submit is marked (committed before the request leaves, with the time of its first send) but its answer is not yet kept: a step that finds this mark sends the same call again with the same `Idempotency-Key`, for 10 minutes |
 | next_poll_at | datetime NULL | |
 | not_before | datetime NULL | keyword / profile pause, interval 429 wait, 30 s busy retry |
 | cancel_sent | bool NOT NULL default false | the one cancel of a Stop was sent |
 | busy_retried | bool NOT NULL default false | `runner_busy` was retried once for the current call |
 | interval_waits | int NOT NULL default 0 | interval 429 waits of the current call (≤ 5) |
 | consecutive_errors | int NOT NULL default 0 | page errors in a row (the breaker) |
-| unreachable_polls | int NOT NULL default 0 | polls of the job in flight scraper0 did not answer, in a row (q45); the 3rd ends the run "scraper0 at <host> did not answer"; reset by an answered poll and with every new job |
+| unreachable_polls | int NOT NULL default 0 | submits or polls of the current call scraper0 did not answer, in a row (q45); the 3rd ends the run "scraper0 at <host> did not answer"; reset by an answered poll and with every new job |
 | page_loads | int NOT NULL default 0 | scraper0 page loads of this run (`page_loads_of`), mirrored to `scrape_runs.page_loads` |
 | lease_until | datetime NULL | step lease (conditional UPDATE) |
 | created_at, updated_at | datetime | |

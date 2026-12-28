@@ -631,6 +631,19 @@ def test_a_crashed_submit_frees_the_accounts_slot_when_its_lease_ends(fake: Fake
         assert linkedin_page.advance_scraper0_task(db, tid, now=t0 + timedelta(seconds=31)) == "submitted"
 
 
+def test_a_company_page_submit_whose_answer_was_lost_finds_its_job_on_the_next_step(fake: FakeScraper0) -> None:
+    t0 = utcnow()
+    job = fake.queue_job("company_page_text", fake.running())
+    fake.lose_answers(RuntimeError)  # the step dies: scraper0 has queued the job, its id was never kept
+    tid, _ = queue(make_prospect(website=None), t0)
+    assert (task(tid).status, task(tid).scraper0_job_id) == ("queued", None)
+    with session_scope() as db:
+        assert linkedin_page.advance_scraper0_task(db, tid, now=t0 + timedelta(seconds=120)) == "submitted"
+    assert task(tid).scraper0_job_id == job
+    first, second = fake.submits
+    assert first.idem_key and first.idem_key == second.idem_key and first.json == second.json
+
+
 def test_the_lease_covers_a_longer_step_deadline_than_the_budget(fake: FakeScraper0) -> None:
     t0 = utcnow()
     fake.queue_job("company_page_text", fake.running())

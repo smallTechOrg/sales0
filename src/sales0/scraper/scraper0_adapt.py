@@ -19,6 +19,8 @@ short-link resolver of :func:`resolve_links`.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import threading
 from collections.abc import Callable, Sequence
@@ -70,6 +72,18 @@ def _clamp(value: Any, lo: int, hi: int) -> int:
 def _setting(settings: Any, name: str, default: int) -> int:
     value = getattr(settings, name, default)
     return value if isinstance(value, int) and not isinstance(value, bool) else default
+
+
+# ------------------------------------------------------------------ the name of one call
+
+
+def read_key(name: str, since: datetime, run_as: str, inp: dict[str, Any]) -> str:
+    """The ``Idempotency-Key`` of one submit: the same for every resend of that call, computed from saved state only
+    (a new process gets the same one). ``name`` says which call it is (``run-812/row-3/pass-1/try-1``). ``since``
+    (when its run or task was made) keeps two databases that use one scraper0 workspace apart; the person and the
+    input are part of it, so a call that changed is a new call and never gets the answer to the old one."""
+    raw = json.dumps([since.isoformat(), run_as.strip().lower(), inp], sort_keys=True, default=str)
+    return f"{name}/{hashlib.sha256(raw.encode()).hexdigest()[:20]}"
 
 
 # ------------------------------------------------------------------ inputs

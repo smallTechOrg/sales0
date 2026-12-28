@@ -172,14 +172,42 @@ def test_submit_is_resent_only_when_it_never_reached_scraper0() -> None:
 
 
 @pytest.mark.parametrize("failure", [httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.WriteError, 502, 503, 500])
-def test_submit_that_may_have_reached_scraper0_is_never_resent(failure) -> None:
+def test_a_submit_with_a_key_is_resent_with_the_same_key(failure) -> None:
+    fake = FakeScraper0()
+    fake.on_submit("search_posts", fake.accepted("job_1"))
+    fake.fail_next(failure, failure)
+    with _client(fake) as client:
+        answer = client.submit("search_posts", {"keywords": "x"}, RUN_AS, key="run-1/row-1/pass-1/try-1/abc")
+    assert (answer.status, answer.body) == (202, {"data": {"job_id": "job_1"}})
+    assert [r.idem_key for r in fake.requests] == ["run-1/row-1/pass-1/try-1/abc"] * 3
+
+
+def test_a_lost_answer_is_asked_for_again_and_gives_the_job_already_queued() -> None:
+    fake = FakeScraper0()
+    fake.on_submit("search_posts", fake.accepted("job_1"), fake.accepted("job_2"))
+    fake.lose_answers(httpx.ReadTimeout)
+    with _client(fake) as client:
+        answer = client.submit("search_posts", {"keywords": "x"}, RUN_AS, key="k")
+    assert answer.body == {"data": {"job_id": "job_1", "replayed": True}} and len(fake.requests) == 2
+
+
+def test_a_submit_with_a_key_gives_up_after_the_retries() -> None:
+    fake = FakeScraper0()
+    fake.fail_next(*[httpx.ReadTimeout] * 10)
+    with _client(fake, max_retries=3) as client, pytest.raises(Scraper0Error) as exc:
+        client.submit("search_posts", {"keywords": "x"}, RUN_AS, key="k")
+    assert exc.value.kind == "unreachable" and len(fake.requests) == 4
+
+
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.WriteError, 502, 503, 500])
+def test_a_submit_without_a_key_that_may_have_reached_scraper0_is_never_resent(failure) -> None:
     fake = FakeScraper0()
     fake.on_submit("search_posts", fake.accepted("job_1"))
     fake.fail_next(failure)
     with _client(fake) as client, pytest.raises(Scraper0Error) as exc:
         client.submit("search_posts", {"keywords": "x"}, RUN_AS)
     assert exc.value.kind == "unreachable"
-    assert len(fake.requests) == 1  # contract gap 1: no idempotency key, so never a second job
+    assert len(fake.requests) == 1 and fake.requests[0].idem_key is None  # no key: it could be a second job
 
 
 @pytest.mark.parametrize("status", [401, 403])

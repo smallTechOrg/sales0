@@ -16,7 +16,9 @@ Usage::
 ``on_submit(action, *answers)`` queues ``/v2`` answers for an action (``Answer`` from :meth:`FakeScraper0.accepted`,
 :meth:`FakeScraper0.v2_error`, :meth:`FakeScraper0.v2_ok`); ``job(job_id, *answers)`` queues successive
 ``GET /v1/jobs/{id}`` answers (the last one repeats). An action with nothing queued fails the test loudly
-(``AssertionError`` out of the transport). ``fail_next(...)`` injects a transport error or a bare status.
+(``AssertionError`` out of the transport). ``fail_next(...)`` injects a transport error or a bare status;
+``lose_answers(...)`` lets a submit queue its job and loses the answer. A submit repeated with its ``Idempotency-Key``
+answers the job it queued before.
 
 Every request is recorded (:attr:`FakeScraper0.requests`: ``method``, ``path``, ``json``, ``key_present``,
 ``key_ok``). The key itself is only compared with the expected sentinel, never stored.
@@ -67,6 +69,7 @@ class Recorded:
     json: Any
     key_present: bool
     key_ok: bool
+    idem_key: str | None = None  # the Idempotency-Key header
 
     @property
     def action(self) -> str | None:
@@ -100,6 +103,8 @@ class FakeScraper0:
         self._jobs: dict[str, deque[Answer]] = {}
         self._last_job: dict[str, Answer] = {}
         self._failures: deque[Any] = deque()
+        self._by_key: dict[tuple[str, str], tuple[Any, Answer]] = {}  # (action, Idempotency-Key) → (body, its job)
+        self._lost: deque[type[Exception]] = deque()
         self._cancel_hook: dict[str, Answer] = {}
         self._ids = itertools.count(1)
         self.backoff_sleeps: list[float] = []
@@ -166,6 +171,11 @@ class FakeScraper0:
         """The next requests fail: an httpx exception (class or instance) is raised, an int answers that bare
         status (no JSON code), an ``Answer`` is sent as is."""
         self._failures.extend(failures)
+        return self
+
+    def lose_answers(self, *failures: type[Exception]) -> FakeScraper0:
+        """The next submits REACH scraper0 (their job is queued) but their answer is lost on the way back."""
+        self._lost.extend(failures)
         return self
 
     # -------------------------------------------------------------- builders: runners
@@ -335,7 +345,9 @@ class FakeScraper0:
             except ValueError:
                 body = request.content.decode("utf-8", "replace")
         path = request.url.path
-        self.requests.append(Recorded(request.method, path, body, key_present=bool(key), key_ok=key == self.api_key))
+        idem_key = request.headers.get("idempotency-key")
+        self.requests.append(Recorded(request.method, path, body, key_present=bool(key), key_ok=key == self.api_key,
+                                      idem_key=idem_key))
         if self.on_request is not None:
             self.on_request(request)
         if self._failures:
@@ -360,10 +372,23 @@ class FakeScraper0:
         if request.method == "POST" and len(parts) == 6 and parts[:2] == ["v2", "sites"] and parts[3] == "actions" \
                 and parts[5] == "read":
             action = parts[4]
+            known = self._by_key.get((action, idem_key)) if idem_key else None
+            if known is not None:  # scraper0's P3.15: the job the first call queued; another call is refused
+                sent, answer = known
+                if sent != body:
+                    return self.v2_error(422, "invalid_input", "this Idempotency-Key was already used").response(request)
+                data = {**answer.body["data"], "replayed": True}
+                return Answer(answer.status, {"data": data}, answer.headers).response(request)
             q = self._submits.get(action)
             if not q:
                 raise AssertionError(f"fake scraper0: no answer queued for a {action} submit")
-            return q.popleft().response(request)
+            answer = q.popleft()
+            if idem_key and answer.status in (200, 202):  # a refusal queued nothing: its key stays free
+                self._by_key[(action, idem_key)] = (body, answer)
+            if self._lost:
+                lost = self._lost.popleft()
+                raise lost("fake lost answer", request=request) if issubclass(lost, httpx.RequestError) else lost("fake lost answer")
+            return answer.response(request)
 
         if len(parts) >= 3 and parts[:2] == ["v1", "jobs"]:
             job_id = parts[2]
