@@ -128,7 +128,32 @@ def board_of(stage: str | None, sub_status: str | None, off_ramp: str | None, ha
 
 
 # ---------------------------------------------------------------------------- filters
-def _filtered(stmt, *, q, characteristic_id, priority_filter, category, flag, offering_id=None):  # type: ignore[no-untyped-def]
+FOLLOW_UP_FILTERS = ("set", "none")  # SMA-285
+
+
+def companies_with_open_follow_up():  # type: ignore[no-untyped-def]
+    """SMA-285: ids of the companies with an open follow-up (every follow-up has a date; overdue ones count), on one
+    of their prospects or on a lead (of the company or of one of its prospects)."""
+    open_fu = and_(FollowUp.done_at.is_(None), FollowUp.cancelled_at.is_(None))
+    by_prospect = select(Prospect.company_id).join(FollowUp, FollowUp.prospect_id == Prospect.id).where(open_fu, Prospect.company_id.is_not(None))
+    by_lead = select(func.coalesce(Lead.company_id, Prospect.company_id)).select_from(FollowUp).join(Lead, Lead.id == FollowUp.lead_id).outerjoin(
+        Prospect, Prospect.id == Lead.prospect_id).where(open_fu, func.coalesce(Lead.company_id, Prospect.company_id).is_not(None))  # NOT IN: no NULLs
+    return by_prospect.union(by_lead)
+
+
+def follow_up_clause(company_id_col, follow_up: str | None):  # type: ignore[no-untyped-def]
+    """``set`` / ``none`` -> the clause on a company id column (a missing company has no follow-up), else None."""
+    if follow_up == "set":
+        return company_id_col.in_(companies_with_open_follow_up())
+    if follow_up == "none":
+        return or_(company_id_col.is_(None), company_id_col.not_in(companies_with_open_follow_up()))
+    return None
+
+
+def _filtered(stmt, *, q, characteristic_id, priority_filter, category, flag, offering_id=None, follow_up=None):  # type: ignore[no-untyped-def]
+    fu = follow_up_clause(Company.id, follow_up)
+    if fu is not None:
+        stmt = stmt.where(fu)
     if offering_id:
         from sales0.services.crm import company_offerings
 
@@ -282,11 +307,11 @@ def _stage_stmt(stage: str, sub: str):  # type: ignore[no-untyped-def]
 
 def tab_board(db: Session, tab: str, *, now: datetime | None = None, q: str | None = None, characteristic_id: int | None = None,
               priority_filter: str | None = None, category: str | None = None, flag: str | None = None, sort: str | None = None,
-              per_column: int = 50, offering_id: int | None = None) -> CompanyBoard:
+              per_column: int = 50, offering_id: int | None = None, follow_up: str | None = None) -> CompanyBoard:
     """The board of the Prospects or Leads tab: one column per status, nothing from another board (no Became lead /
     Won / Closed lanes - a company is only ever on one board)."""
     f = dict(q=q, characteristic_id=characteristic_id, priority_filter=priority_filter, category=category, flag=flag,
-             offering_id=offering_id)
+             offering_id=offering_id, follow_up=follow_up)
     stage, subs = ("prospect", PROSPECT_STAGES) if tab == "prospects" else ("lead", COMPANY_SUB_STATUSES["lead"])
     return CompanyBoard(columns=[_column(db, sub, lifecycle.sub_label(sub), _stage_stmt(stage, sub), f, sort, per_column) for sub in subs])
 
@@ -294,7 +319,7 @@ def tab_board(db: Session, tab: str, *, now: datetime | None = None, q: str | No
 def company_list(db: Session, *, stage: str | None = None, sub_status: str | None = None, closed: bool | None = False,
                  q: str | None = None, characteristic_id: int | None = None, priority_filter: str | None = None,
                  category: str | None = None, flag: str | None = None, sort: str | None = None, page: int = 1,
-                 page_size: int | None = None, offering_id: int | None = None) -> CompanyListPage:
+                 page_size: int | None = None, offering_id: int | None = None, follow_up: str | None = None) -> CompanyListPage:
     page, size = page_params(page, page_size)
     stmt = select(Company).where(Company.stage.is_not(None))
     if stage in COMPANY_STAGES:
@@ -308,7 +333,7 @@ def company_list(db: Session, *, stage: str | None = None, sub_status: str | Non
         if stage == "prospect":
             stmt = stmt.where(~on_enquiries_board())
     stmt = _filtered(stmt, q=q, characteristic_id=characteristic_id, priority_filter=priority_filter, category=category, flag=flag,
-                     offering_id=offering_id)
+                     offering_id=offering_id, follow_up=follow_up)
     total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     rows = list(db.scalars(stmt.order_by(*_order(sort)).limit(size).offset((page - 1) * size)))
     return CompanyListPage(items=cards_for(db, rows), total=total, page=page, page_size=size)
@@ -341,7 +366,7 @@ def _enquiry_on_board():  # type: ignore[no-untyped-def]
 
 def enquiry_board(db: Session, *, q: str | None = None, characteristic_id: int | None = None, priority_filter: str | None = None,
                   category: str | None = None, per_column: int = 50, offering_id: int | None = None,
-                  owner: int | Literal["none"] | None = None) -> EnquiryBoard:
+                  owner: int | Literal["none"] | None = None, follow_up: str | None = None) -> EnquiryBoard:
     """``owner`` (SMA-172): a member id keeps the enquiries whose company that member owns; ``"none"`` keeps those
     whose company has no owner, and those with no company (nobody owns them)."""
     cols: list[EnquiryColumn] = []
@@ -364,6 +389,9 @@ def enquiry_board(db: Session, *, q: str | None = None, characteristic_id: int |
             from sales0.services.crm import company_offerings
 
             stmt = stmt.where((Enquiry.offering_id == offering_id) | Enquiry.company_id.in_(company_offerings.companies_with(offering_id)))
+        fu = follow_up_clause(Enquiry.company_id, follow_up)  # SMA-285
+        if fu is not None:
+            stmt = stmt.where(fu)
         if owner == "none":  # SMA-172
             stmt = stmt.where(or_(Enquiry.company_id.is_(None), Company.owner_member_id.is_(None)))
         elif owner is not None:

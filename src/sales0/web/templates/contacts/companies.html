@@ -8,6 +8,7 @@
 {% block content %}
   <div class="stack">
     {{ flash_banner(flash) }}
+    {% include "contacts/_new_company.html" %}
     <form class="filters" id="company-filters" method="get" action="/companies" role="search"
           hx-get="/companies" hx-target="#company-results" hx-push-url="true" hx-trigger="change, input changed delay:300ms from:#company-search, submit">
       <div class="field"><label class="field__label" for="company-view">Show</label>

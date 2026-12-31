@@ -1013,3 +1013,11 @@ a[href*="linkedin.com/"]:not(.btn)::before, a[href*="lnkd.in/"]:not(.btn)::befor
 .ask-ai__form textarea { width: 100%; resize: vertical; }
 .ask-ai__answer { white-space: pre-wrap; line-height: 1.5; margin-top: .75rem; max-height: 32rem; overflow-y: auto; }
 .ask-ai__sources { font-size: .85rem; margin-top: .5rem; }
+
+/* SMA-286: New company on the Companies page */
+.new-company > summary { list-style: none; display: inline-flex; cursor: pointer; }
+.new-company > summary::-webkit-details-marker { display: none; }
+.new-company__form { margin-top: .75rem; padding: 1rem; border: 1px solid var(--color-border, #d0d4da); border-radius: 8px; max-width: 56rem; }
+.new-company__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .75rem; }
+.new-company__similar { padding: .75rem; border-radius: 6px; background: #fff4e0; color: #5a3a00; }
+.new-company__similar ul { margin: .25rem 0 .5rem 1.25rem; }

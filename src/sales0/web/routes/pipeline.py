@@ -225,6 +225,8 @@ def _normalise(raw: dict[str, Any], default_offering: int | None = None) -> dict
         "characteristic": str(raw.get("characteristic") or "") if _id_of(raw.get("characteristic")) is not None else "",
         "priority": raw.get("priority") if raw.get("priority") in ("high", "medium", "low", "none") else "",
         "owner": owner,
+        # SMA-285: follow-up set or not, Enquiries and Prospects tabs
+        "fu": raw.get("fu") if raw.get("fu") in ("set", "none") and tab in ("enquiries", "prospects") else "",
         "category": raw.get("category") if raw.get("category") in ("relevant_prospect", "channel_partner", "competitor") else "",
         "offering": offering_filter.resolve(raw.get("offering"), default_offering)[0],
         "sort": "priority" if raw.get("sort") == "priority" else "",
@@ -291,7 +293,7 @@ def _pipeline_ctx(db: Session, raw: dict[str, Any], default_offering: int | None
         ctx.update(owner_options=owner_options, owner_filter=owner_filter)
         ctx.update(layout="board", enquiry_board=company_pipeline_service.enquiry_board(
             db, q=params["q"] or None, characteristic_id=trait, priority_filter=params["priority"] or None,
-            category=params["category"] or None, offering_id=offering_id, owner=owner_filter),
+            category=params["category"] or None, offering_id=offering_id, owner=owner_filter, follow_up=params["fu"] or None),
             deal_options=[(k, deals_service.deal_label(k)) for k in deals_service.SETTABLE
                           if k not in NOT_ON_ENQUIRY_BOARD],  # SMA-138
             research_overview=research_auto.overview(db))
@@ -303,7 +305,7 @@ def _pipeline_ctx(db: Session, raw: dict[str, Any], default_offering: int | None
         ctx["layout"] = layout
         common = dict(q=params["q"] or None, characteristic_id=trait, priority_filter=params["priority"] or None,
                       category=params["category"] or None, flag=params["flag"] or None, sort=params["sort"] or None,
-                      offering_id=offering_id)
+                      offering_id=offering_id, follow_up=params["fu"] or None)
         if layout == "board":
             ctx["company_board"] = company_pipeline_service.tab_board(db, tab, **common)
         else:

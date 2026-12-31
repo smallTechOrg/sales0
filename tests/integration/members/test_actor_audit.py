@@ -53,6 +53,7 @@ EXEMPT_PREFIX = {
     "/metrics/outcomes/secondary-targets": "SMA-145: weekly secondary-metric target stored in app_meta (shared setting, no actor column)",
     "/tracked/{profile_id}/pause": "pauses/resumes the watch of one profile (state on the profile row, no actor column)",
     "/offering-filter": "sets the viewer's own offering-filter cookie (a view preference; nothing stored)",
+    "/companies/new/check": "SMA-286: read-only duplicate check while typing a new company (a POST only for the form fields; nothing stored)",
 }
 
 
