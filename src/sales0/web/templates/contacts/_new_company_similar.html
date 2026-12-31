@@ -1,0 +1,10 @@
+{# SMA-286: companies the new one may duplicate. Needs: similar; nc.allow optional. #}
+{% if similar %}
+  <div class="new-company__similar" id="new-company-matches" role="status">
+    <p><strong>Already in sales0 - is it one of these?</strong> Open it instead of adding a duplicate.</p>
+    <ul>
+      {% for c in similar %}<li><a href="/companies/{{ c.id }}">{{ c.name }}</a>{% if c.website %} <span class="muted">· {{ c.website }}</span>{% endif %}{% if c.city %} <span class="muted">· {{ c.city }}</span>{% endif %}</li>{% endfor %}
+    </ul>
+    <label class="checkbox"><input type="checkbox" name="allow_duplicate" value="1" id="nc-allow"{% if nc is defined and nc and nc.allow %} checked{% endif %}> It is a different company - create it anyway (not possible with the exact same name)</label>
+  </div>
+{% endif %}

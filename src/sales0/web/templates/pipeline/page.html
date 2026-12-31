@@ -28,6 +28,13 @@
           <label class="field__label" for="pipeline-search">Search</label>
           <input class="input" id="pipeline-search" type="search" name="q" value="{{ params.q }}" placeholder="Search company or person…" autocomplete="off">
         </div>
+        {% if params.tab in ("enquiries", "prospects") %}
+          <div class="field"><label class="field__label" for="f-fu">Follow-up</label>
+            <select class="input" id="f-fu" name="fu">
+              {% for key, label in (("", "All"), ("set", "Follow-up set"), ("none", "No follow-up set")) %}
+                <option value="{{ key }}"{% if key == params.fu %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select></div>
+        {% endif %}
         {% if params.tab == "prospects" %}
           <div class="field"><label class="field__label" for="f-flag">Flag</label>
             <select class="input" id="f-flag" name="flag"><option value="">Any</option>

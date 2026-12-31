@@ -238,6 +238,59 @@ def companies_page(request: Request, db: Session = Depends(get_db)) -> Response:
     return _page(request, db, "contacts/companies.html", ctx)
 
 
+# ---------------------------------------------------------------------- SMA-286: New company
+def _new_company_form(name: str, website: str, linkedin_url: str, city: str, allow: str) -> dict[str, Any]:
+    return {"name": name.strip()[:200], "website": website.strip()[:300], "linkedin_url": linkedin_url.strip()[:500],
+            "city": city.strip()[:100], "allow": bool(allow), "open": True}
+
+
+@router.post("/companies/new/check", response_class=HTMLResponse)
+def new_company_check(request: Request, name: str = Form(""), website: str = Form(""), linkedin_url: str = Form(""),
+                      allow_duplicate: str = Form(""), db: Session = Depends(get_db)) -> Response:
+    """The companies the one being typed may duplicate (htmx swaps them under the form while typing)."""
+    similar = companies_service.similar_companies(db, name[:200], website=website[:300] or None, linkedin_url=linkedin_url[:500] or None)
+    if wants_json(request):
+        return envelope_ok([s.model_dump(mode="json") for s in similar])
+    nc = _new_company_form(name, website, linkedin_url, "", allow_duplicate)
+    return HTMLResponse(render_html(request, "contacts/_new_company_similar.html", {"similar": similar, "nc": nc}))
+
+
+@router.post("/companies/new", response_model=None)
+def new_company(
+    request: Request, name: str = Form(""), website: str = Form(""), linkedin_url: str = Form(""), city: str = Form(""),
+    allow_duplicate: str = Form(""), db: Session = Depends(get_db), member: TeamMember | None = Depends(get_acting_member_optional),
+) -> Response:
+    """Create a company; a same-name / same-website / same-LinkedIn company is shown instead of a duplicate."""
+    nc = _new_company_form(name, website, linkedin_url, city, allow_duplicate)
+    try:
+        co = companies_service.create_company(db, name, website=website or None, linkedin_url=linkedin_url or None, city=city or None,
+                                              allow_duplicate=bool(allow_duplicate), actor=actor_of(member))
+    except DomainError as exc:
+        db.rollback()
+        if wants_json(request):
+            raise
+        similar = companies_service.similar_companies(db, nc["name"], website=nc["website"] or None, linkedin_url=nc["linkedin_url"] or None)
+        ctx = {"nc": {**nc, "error": exc.message}, "similar": similar}
+        if is_htmx(request):
+            return HTMLResponse(render_html(request, "contacts/_new_company.html", ctx))
+        return companies_page_with(request, db, ctx)
+    db.commit()
+    return crm_done(request, f"/companies/{co.id}", f"{co.name} added. Use Add to pipeline when you start working on it.",
+                    data=co.model_dump(mode="json"))
+
+
+def companies_page_with(request: Request, db: Session, extra: dict[str, Any]) -> Response:
+    """The Companies page (default filters) with the New company form open and its answer."""
+    params = {"q": "", "characteristic": "", "view": "", "page": 1}
+    params["offering"], offering_id = offering_filter.resolve(None, current_offering_id(request, db))
+    page = companies_service.list_companies(db, page=1, offering_id=offering_id)
+    from sales0.services import offerings as offerings_service
+
+    ctx = {"page": page, "params": params, "characteristic_options": characteristics_service.list_characteristics(db),
+           "offering_options": offerings_service.list_offerings(db, include_inactive=True), "is_admin": False, **extra}
+    return _page(request, db, "contacts/companies.html", ctx)
+
+
 @router.post("/companies/research", response_class=HTMLResponse, response_model=None)
 def research_companies(
     request: Request,

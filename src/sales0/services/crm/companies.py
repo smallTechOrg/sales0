@@ -28,6 +28,7 @@ from sales0.db.models import (
     TimelineEvent,
     WorkerTask,
 )
+from sales0.errors import DomainError
 from sales0.services._common import now_or, not_found
 from sales0.services.crm import _keys, timeline
 from sales0.services.crm._common import UNSET, invalid, page_params
@@ -401,6 +402,62 @@ def update_company(
     return _view(row)
 
 
+def similar_companies(db: Session, name: str | None, *, website: str | None = None, linkedin_url: str | None = None,
+                      limit: int = 8) -> list[CompanyView]:
+    """SMA-286: the companies a new one would duplicate: same name, same website domain or same LinkedIn page first,
+    then names that look alike ("Acme Pvt Ltd" ~ "ACME Private Limited")."""
+    found: dict[int, Company] = {}
+    for row in (by_name(db, name), by_domain(db, website), by_linkedin(db, linkedin_url)):
+        if row is not None:
+            found.setdefault(row.id, row)
+    words = [w for w in _keys.company_core(name).split(" ") if w]
+    if words and len(found) < limit:
+        ids = [oid for oid, other in db.execute(select(Company.id, Company.name))
+               if oid not in found and all(w in _keys.company_core(other).split(" ") for w in words)][: limit - len(found)]
+        for row in db.scalars(select(Company).where(Company.id.in_(ids)).order_by(Company.name_key)):
+            found[row.id] = row
+    return [_view(r) for r in list(found.values())[:limit]]
+
+
+def exact_duplicate(db: Session, name: str | None, *, website: str | None = None, linkedin_url: str | None = None) -> Company | None:
+    """The company that is certainly the same one: same name, website domain or LinkedIn company page."""
+    return find_match(db, name, website=website, linkedin_url=linkedin_url)
+
+
+def create_company(
+    db: Session, name: str, *, website: str | None = None, linkedin_url: str | None = None, city: str | None = None,
+    allow_duplicate: bool = False, actor: Actor = TEAM, now: datetime | None = None,
+) -> CompanyView:
+    """SMA-286: a new company from the Companies page (on no board; "Add to pipeline" on its page puts it on one).
+
+    Refuses a company with the same name (names are unique). A same website domain or LinkedIn page refuses too,
+    unless ``allow_duplicate`` (a person saw the match and said it is a different company)."""
+    clean = _keys.collapse(name)[:200]
+    if not clean:
+        raise invalid("company_invalid", "A company needs a name.")
+    web = _keys.collapse(website)[:300] or None
+    if web and not _keys.website_key(web):
+        raise invalid("company_invalid", "That website does not look like a web address (e.g. acme.com).")
+    lk = _keys.collapse(linkedin_url)[:500] or None
+    if lk and not _keys.company_linkedin_key(lk):
+        raise invalid("company_invalid", "Use the LinkedIn company page link (linkedin.com/company/...).")
+    same = by_name(db, clean)
+    if same is not None:
+        raise DomainError("company_exists", f"{same.name} already exists - open it instead of adding it again.", 409)
+    other = by_domain(db, web) or by_linkedin(db, lk)
+    if other is not None and not allow_duplicate:
+        raise DomainError("company_exists", f"{other.name} has the same website or LinkedIn page - is it the same company?", 409)
+    stamp = now_or(now)
+    row = Company(name=clean, name_key=_keys.name_key(clean), city=_keys.collapse(city)[:100] or None, created_at=stamp, updated_at=stamp)
+    _set_website(row, web)
+    _set_linkedin(row, lk)
+    db.add(row)
+    db.flush()
+    timeline.add_event(db, subject_type="company", subject_id=row.id, kind="created", body=f"Company added: {clean}.",
+                       data={"name": clean, "manual": True}, actor=actor, occurred_at=stamp)
+    return _view(row)
+
+
 def merge(db: Session, keep_id: int, drop_id: int, *, actor: Actor = TEAM, now: datetime | None = None) -> CompanyView:
     """Fold the duplicate ``drop_id`` into ``keep_id``: every record pointing at it moves, empty fields are filled,
     the duplicate is deleted and both timelines keep a trace."""
@@ -507,7 +564,7 @@ def merge_candidates(db: Session, company_id: int, q: str | None = None, *, limi
 
 
 __all__ = [
-    "duplicate_candidates", "merge_candidates", "find_match", "get_company", "get_or_none", "get_or_create", "get_or_create_row", "list_companies", "merge",
+    "create_company", "duplicate_candidates", "exact_duplicate", "merge_candidates", "similar_companies", "find_match", "get_company", "get_or_none", "get_or_create", "get_or_create_row", "list_companies", "merge",
     "update_company",
 ]
 

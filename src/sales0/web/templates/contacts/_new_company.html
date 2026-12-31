@@ -1,0 +1,25 @@
+{# SMA-286: "New company" on the Companies page. Needs: nc (dict: name, website, linkedin_url, city, error, open, allow),
+   similar (list of CompanyView). #}
+{% set nc = nc if nc is defined and nc else {} %}
+{% set similar = similar if similar is defined and similar else [] %}
+<details class="new-company" id="new-company"{% if nc.open %} open{% endif %}>
+  <summary class="btn btn--primary" id="btn-new-company">New company</summary>
+  <form class="stack new-company__form" method="post" action="/companies/new" hx-post="/companies/new" hx-target="#new-company" hx-swap="outerHTML">
+    {% if nc.error %}<p class="flash flash--error" role="alert" id="new-company-error">{{ nc.error }}</p>{% endif %}
+    <div class="new-company__grid">
+      <div class="field"><label class="field__label" for="nc-name">Company name</label>
+        <input class="input" id="nc-name" name="name" required maxlength="200" value="{{ nc.name or '' }}" autocomplete="off"
+               hx-post="/companies/new/check" hx-trigger="input changed delay:400ms" hx-target="#new-company-similar" hx-include="closest form"></div>
+      <div class="field"><label class="field__label" for="nc-website">Website</label>
+        <input class="input" id="nc-website" name="website" maxlength="300" placeholder="acme.com" value="{{ nc.website or '' }}" autocomplete="off"
+               hx-post="/companies/new/check" hx-trigger="input changed delay:400ms" hx-target="#new-company-similar" hx-include="closest form"></div>
+      <div class="field"><label class="field__label" for="nc-linkedin">LinkedIn company page</label>
+        <input class="input" id="nc-linkedin" name="linkedin_url" maxlength="500" placeholder="linkedin.com/company/…" value="{{ nc.linkedin_url or '' }}" autocomplete="off"
+               hx-post="/companies/new/check" hx-trigger="input changed delay:400ms" hx-target="#new-company-similar" hx-include="closest form"></div>
+      <div class="field"><label class="field__label" for="nc-city">City</label>
+        <input class="input" id="nc-city" name="city" maxlength="100" value="{{ nc.city or '' }}" autocomplete="off"></div>
+    </div>
+    <div id="new-company-similar">{% include "contacts/_new_company_similar.html" %}</div>
+    <div class="row"><button class="btn btn--primary" type="submit" id="btn-create-company">Create company</button></div>
+  </form>
+</details>
